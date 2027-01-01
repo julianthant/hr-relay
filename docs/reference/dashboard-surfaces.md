@@ -470,7 +470,7 @@ shows the reason without a confirmation form.
 
 When Logs shows an earlier attempt, the Queue band and mark follow the latest attempt. The
 Queue row and its open button name the latest state and the attempt on screen. The row labels
-the earlier reason with its attempt number and opens those same Logs.
+the earlier reason and opens those same Logs. Both numbers follow the day’s attempt menu.
 
 The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
 earlier-run link, without an answer form or buttons.

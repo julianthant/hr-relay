@@ -28,6 +28,12 @@ function buildGroup(key: string, unsorted: readonly QueueSurfaceWire[]): QueueIt
   return { key, attempts, representative, dayNumberByRunId };
 }
 
+export function queueAttemptNumber(group: QueueItemGroup, runId: string): number {
+  const number = group.dayNumberByRunId.get(runId);
+  if (number === undefined) throw new Error(`queue run has no day number: ${runId}`);
+  return number;
+}
+
 export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): readonly QueueItemGroup[] {
   const groups = new Map<string, QueueSurfaceWire[]>();
   for (const surface of surfaces) {

@@ -117,13 +117,13 @@ function historicalQueueRow(runId: string, latest: "running" | "done") {
   if (!row?.querySelector(`[data-queue-mark="${badge}"]`)) return undefined;
   const line = row.querySelector("[data-queue-line]")?.textContent;
   const title = row.querySelector("[data-demo-row-title]")?.textContent;
-  const label = `${title} · Latest ${latest} · Viewing attempt 1 (interrupted)`;
+  const label = `${title} · Latest #2 ${latest} · Viewing #1 (interrupted)`;
   const open = row.querySelector<HTMLButtonElement>("[data-queue-open]");
   assert.ok(open);
   assert.equal(row.getAttribute("aria-label"), label);
   assert.equal(open.getAttribute("aria-label"), label);
   assert.equal(open.getAttribute("aria-pressed"), "true");
-  assert.ok(line?.startsWith(`Latest ${latest} · Viewing attempt 1 (interrupted) · `), line);
+  assert.ok(line?.startsWith(`Latest #2 ${latest} · Viewing #1 (interrupted) · `), line);
   assert.ok(line?.includes("The worker could not start"), line);
   assert.equal(row.parentElement?.previousElementSibling?.getAttribute("data-queue-band"), latest === "done" ? "finished" : "active");
   assert.equal(document.querySelectorAll("[data-demo-row-id]").length, 1);

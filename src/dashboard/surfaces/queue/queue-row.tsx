@@ -11,6 +11,7 @@ import {
   NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowStatusName, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { queueAttemptNumber } from "./queue-items-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { RowMembers, RowProgress, RowText } from "./queue-row-details.js";
 import { RowHeading } from "./queue-row-header.js";
@@ -104,16 +105,19 @@ function rowSentence(row: QueueRowProps, derived: Pick<RowDerived, "view" | "att
   return cardSentence({ lead: [...attemptContext, ...lead], line: view.line, full: view.full, ...(rollup === undefined ? {} : { rollup }) });
 }
 
+function latestAttempt({ itemGroup, membersOf, surface }: QueueRowProps) {
+  const latest = itemGroup?.representative;
+  if (latest === undefined || latest.runId === surface.runId) return undefined;
+  return { surface: latest, need: memberNeed(latest, membersOf?.get(latest.runId) ?? NO_MEMBERS, membersOf) };
+}
+
 function deriveRow(row: QueueRowProps): RowDerived {
   const { surface, batch, itemGroup } = row;
   const members = row.members ?? NO_MEMBERS;
   const actionsOf = row.actionsOf ?? NO_ACTIONS;
   const actions = batch === undefined ? actionsOf(surface) : [];
   const workflowLabel = row.workflowLabelOf(surface.workflowId);
-  const representative = itemGroup?.representative;
-  const latest = representative !== undefined && representative.runId !== surface.runId
-    ? { surface: representative, need: memberNeed(representative, row.membersOf?.get(representative.runId) ?? NO_MEMBERS, row.membersOf) }
-    : undefined;
+  const latest = latestAttempt(row);
   const solo = batch === undefined && surface.surfaceKind === "operation" ? soloMember(surface, members, row.membersOf) : undefined;
   const view = rowPresentation(surface, {
     batch,
@@ -123,9 +127,9 @@ function deriveRow(row: QueueRowProps): RowDerived {
     ...(latest === undefined ? {} : { latest }),
   });
   const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
-  const attemptContext: RowDerived["attemptContext"] = latest === undefined ? undefined : [
-    `Latest ${queueRowStatusName(latest.surface, view.badge.status).toLowerCase()}`,
-    `Viewing attempt ${String(surface.attempt)} (${queueRowStatusName(surface, view.status).toLowerCase()})`,
+  const attemptContext: RowDerived["attemptContext"] = itemGroup === undefined || latest === undefined ? undefined : [
+    `Latest #${queueAttemptNumber(itemGroup, latest.surface.runId)} ${queueRowStatusName(latest.surface, view.badge.status).toLowerCase()}`,
+    `Viewing #${queueAttemptNumber(itemGroup, surface.runId)} (${queueRowStatusName(surface, view.status).toLowerCase()})`,
   ];
   const sentence = rowSentence(row, { view, attemptContext }, rowLine(row, members, solo, view), workflowLabel);
   const damage = hasDamagedFiling(solo) ? DAMAGED_ENDING : "";

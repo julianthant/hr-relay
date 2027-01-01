@@ -6,6 +6,7 @@ import { it } from 'vitest';
 import { linkedRunLinks, rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, STATE_TEXT } from '../../../../src/dashboard/surfaces/queue/queue-row-text.js';
 import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
+import { groupQueueAttempts } from '../../../../src/dashboard/surfaces/queue/queue-items-model.js';
 import type { QueueItemGroup } from '../../../../src/dashboard/surfaces/queue/queue-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
@@ -245,13 +246,15 @@ it.each([
   'queued',
   'interrupted',
 ])('distinguishes an interrupted selection from the %s latest attempt', latest => {
-  const earlier = surfaceWith({ status: 'interrupted', cardLine: 'The worker could not start', attempt: 1 });
-  const representative = surfaceWith({ status: latest, liveMessage: absent, attempt: 2,
+  const earlier = surfaceWith({ status: 'interrupted', cardLine: 'The worker could not start', attempt: 7, startedAt: '2026-08-03T16:00:00.000Z' });
+  const representative = surfaceWith({ status: latest, liveMessage: absent, attempt: 9, startedAt: '2026-08-03T16:10:00.000Z',
     runId: earlier.runId === FIXTURE_DAY_WIRE.queueSurfaces[0].runId ? FIXTURE_DAY_WIRE.queueSurfaces[1].runId : FIXTURE_DAY_WIRE.queueSurfaces[0].runId });
-  const host = draw(earlier, [], { key: 'retry', attempts: [earlier, representative], representative, dayNumberByRunId: new Map() });
+  const [item] = groupQueueAttempts([representative, earlier]);
+  const host = draw(earlier, [], item);
+  assert.equal(host.querySelector('[aria-label^="Attempts for "]')?.textContent, '#1');
   const group = host.querySelector('[role="group"]');
   const open = group?.querySelector('[data-queue-open]');
-  const context = `Latest ${latest} · Viewing attempt 1 (interrupted)`;
+  const context = `Latest #2 ${latest} · Viewing #1 (interrupted)`;
   assert.equal(mark(host)?.getAttribute('data-queue-mark'), latest);
   assert.ok(group?.getAttribute('aria-label')?.endsWith(` · ${context}`));
   assert.equal(open?.getAttribute('aria-label'), group?.getAttribute('aria-label'));
