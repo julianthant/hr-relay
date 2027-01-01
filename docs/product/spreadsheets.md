@@ -20,8 +20,10 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 ## Records
 
 Settings → Records shows what each workflow recorded on each Pacific day.
-Choose dates, a workflow and a result. The dates dropdown offers today, yesterday, the last 7 days,
-the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field
+Choose dates and check any number of workflows and results. Within each filter, a record can match
+any checked value. With both filters set, it must match both. Choose All workflows or All results
+to clear that filter. The dates dropdown offers today, yesterday, the last 7 days, the last 30 days,
+this month, last month and Custom date. Custom date shows a Start and an End field
 on the line under the toolbar: type a date or pick one day from the field's calendar. Choose up to
 31 days through today in Pacific time. Records reads when a date is finished: on leaving the field,
 on Enter or on picking a day. A day the month does not have empties the field and is not read. Rows
@@ -33,8 +35,8 @@ people. When some records are not fully identified, select that count to see how
 unidentified, restricted, from older evidence or not verified. Each row says why a person's name is
 unavailable.
 
-Any change to the search, dates, workflow, result or page shows loading until its records arrive. Earlier
-records never stand in for them.
+Changes to search, dates, filters or order start on the first page. While Relay reads a new page,
+the earlier rows and counts disappear and paging, sorting and downloads wait for the answer.
 
 Search finds records by any words of the person's name, in any order, without regard to accents or
 capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
@@ -42,7 +44,10 @@ chosen dates, not only the page on screen; the counts, the pages and Export foll
 clear it. Relay keeps the text in memory only, so it is there again when you come back from a run and
 gone after a reload.
 
-Records of all workflows stand in one list, newest first, and every row names its person. Time is
+Records start newest first. Select Person, Workflow, Result or Time to sort all matching records
+in descending order before paging. Select the same heading again for ascending order and a third time to restore
+newest first. The arrow shows the active direction. With one workflow selected, the Workflow
+column is hidden and a workflow sort returns to normal. Every row names its person. Time is
 when the record started, with the date when several days are chosen. Select a row for its evidence, to open the
 run or to copy the run ID. The evidence of a Separations record names the employment record
 number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
@@ -51,9 +56,12 @@ unreadable-run alert gives the short run ID and the workflow label when availabl
 that run. If Records changes while you page or export, choose Refresh before trying again.
 
 Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the
-menu asks for one first. The chosen dates include
-all matching pages and need records that match the selected workflow, dates, result and search. Workbook
-includes all retained dates for that workflow, result and search, even when the selected dates are empty. Export is off while Relay has no records at all.
+menu asks for one first. With several workflows checked, choose one of them and wait for the new
+selection to load. CSV follows the selected order. Excel keeps the newest day first and follows
+that order on each tab. The chosen dates include all matching pages and need records that match
+the selected workflow, dates, results and search. Workbook includes all retained dates for that
+workflow, results and search, even when the selected dates are empty. Export is off while Relay
+has no records at all.
 Downloads use the same workflow names, result labels and action words as Records. Records is read-only.
 Employee names and job numbers appear in Records and its downloads.
 

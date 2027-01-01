@@ -29,15 +29,8 @@ const pressButton = (host: HTMLElement, label: string) => act(async () => {
   [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
 });
 
-async function chooseFiling(host: HTMLElement) {
-  await act(async () => host.querySelector<HTMLElement>('[aria-label="All workflows Workflow"]')?.click());
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Made-up filing"]')?.click());
-}
-
-async function chooseFailed(host: HTMLElement) {
-  await act(async () => host.querySelector<HTMLElement>('[aria-label="All results Result"]')?.click());
-  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]')?.click());
-}
+const chooseFiling = (host: HTMLElement) => checkFilter(host, "Workflow", ["Made-up filing"]);
+const chooseFailed = (host: HTMLElement) => checkFilter(host, "Result", ["Failed"]);
 
 async function chooseExport(host: HTMLElement, item: number) {
   await vi.waitFor(() => expect(host.querySelector("button.ds-menu-trigger[disabled]")).toBeNull());
@@ -58,6 +51,97 @@ it("lists the records of all workflows newest first, in the order the server sen
     expect(names(host)).toEqual(Array.from({ length: 100 }, (_, index) => `Example, Person ${RECORDS_ON_FILE - 1 - index}`));
     const workflows = [...host.querySelectorAll("tbody tr")].map(row => row.querySelectorAll("td")[1]?.textContent);
     expect(workflows.slice(0, 4)).toEqual(["Made-up filing", "Made-up transfer", "Made-up filing", "Made-up transfer"]);
+  }));
+
+async function checkFilter(host: HTMLElement, kind: string, labels: string[]) {
+  await act(async () => host.querySelector<HTMLElement>(`button[aria-label$=" ${kind}"]`)?.click());
+  for (const label of labels) {
+    const option = document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${label}"]`);
+    if (!option) throw new Error(`Missing ${label}`);
+    await act(async () => option.click());
+    expect(option.getAttribute("aria-checked")).toBe("true");
+  }
+  await act(async () => host.querySelector<HTMLElement>(`button[aria-label$=" ${kind}"]`)?.click());
+}
+
+it("pages a grouped selection in server order and binds a narrowed export to its new digest", () =>
+  withSearchableRecords(async ({ host, exchanges, hold, downloads, view }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await checkFilter(host, "Workflow", ["Made-up transfer", "Made-up filing"]);
+    await checkFilter(host, "Result", ["Pending", "Failed"]);
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const filters = { workflowIds: ["made-up-filing", "made-up-transfer"], outcomes: ["failed", "pending"] };
+    expect(view().dailyRecords).toMatchObject(filters);
+    expect(text(host)).toContain("2 workflows");
+    expect(text(host)).toContain("2 results");
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(text(host)).toContain("101–103 of 103"));
+    const release = hold();
+    const time = host.querySelector<HTMLButtonElement>(".records-time button");
+    await act(async () => time?.focus());
+    await pressButton(host, "Time");
+    expectLoading(host);
+    expect(time?.getAttribute("aria-disabled")).toBe("true");
+    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("none");
+    expect(host.querySelector<HTMLButtonElement>("button.ds-menu-trigger:disabled")?.textContent).toBe("Export");
+    await pressButton(host, "Time");
+    expect(view().dailyRecords?.sort).toBeUndefined();
+    await release();
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 103"));
+    expect(document.activeElement === time).toBe(true);
+    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+    await pressButton(host, "Time");
+    await vi.waitFor(() => expect(names(host)[0]).toBe(FOUND));
+    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(names(host)).toEqual(["Example, Person 100", "Example, Person 101", "Example, Person 102"]));
+    const page = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(page).toMatchObject({ ...filters, sort: "time-asc", offset: 100, selectionDigest: expect.any(String) });
+    await pressButton(host, "Export");
+    const options = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+    expect(options.map(item => item.textContent)).toEqual(["Made-up filing", "Made-up transfer"]);
+    await act(async () => options[0]?.click());
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    expect(downloads).toHaveLength(0);
+    expect(view().dailyRecords?.workflowIds).toBeUndefined();
+    expect(host.querySelector("thead .records-workflow")).toBeNull();
+    await chooseExport(host, 0);
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+    const request = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(request.selection).toMatchObject({ workflow: "made-up-filing", outcomes: filters.outcomes, sort: "time-asc" });
+    expect(request.selection.selectionDigest).not.toBe(page.selectionDigest);
+    expect((await exportedRows(downloads[0], "xlsx")).map(row => row[2])).toEqual(names(host));
+    await checkFilter(host, "Result", ["All results"]);
+    await checkFilter(host, "Workflow", ["All workflows"]);
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    expect(view().dailyRecords?.outcomes).toBeUndefined();
+    expect(view().dailyRecords?.workflow).toBeUndefined();
+    await pressButton(host, "Time");
+    await vi.waitFor(() => expect(names(host)[0]).toBe("Example, Person 102"));
+    expect(time?.closest("th")?.getAttribute("aria-sort")).toBe("none");
+  }));
+
+it.each(["Person", "Workflow", "Result"])("cycles %s through both directions and normal order", column =>
+  withSearchableRecords(async ({ host, view }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const heading = [...host.querySelectorAll("thead th")].find(cell => cell.textContent === column);
+    for (const direction of ["descending", "ascending", "none"]) {
+      await pressButton(host, column);
+      await vi.waitFor(() => expect(heading?.getAttribute("aria-sort")).toBe(direction));
+      const sort = direction === "none" ? undefined : `${column.toLowerCase()}-${direction === "ascending" ? "asc" : "desc"}`;
+      expect(view().dailyRecords?.sort).toBe(sort);
+      expect(heading?.querySelector("svg")?.classList.contains("invisible")).toBe(direction === "none");
+      expect(heading?.querySelector("svg")?.classList.contains("lucide-arrow-up")).toBe(direction === "ascending");
+    }
+    expect(names(host)[0]).toBe("Example, Person 102");
+    if (column === "Workflow") {
+      await pressButton(host, column);
+      await vi.waitFor(() => expect(heading?.getAttribute("aria-sort")).toBe("descending"));
+      await chooseFiling(host);
+      await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+      expect(view().dailyRecords?.sort).toBeUndefined();
+      expect(host.querySelector("thead .records-workflow")).toBeNull();
+    }
   }));
 
 it("finds a person beyond the loaded page by name or employee ID and keeps the typed text out of every address", () =>

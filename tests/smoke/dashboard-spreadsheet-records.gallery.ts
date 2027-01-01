@@ -26,6 +26,32 @@ function brokenWords(cell: Element, name: string) {
   return [...name.matchAll(/\S+/gu)].filter(word => lines(word) > 1).map(([word]) => word);
 }
 
+for (const width of [1024, 1440]) {
+  test(`keeps the Records controls compact and keyboard accessible at ${width}px`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openRecords(page, mount, "people");
+    const workflows = page.getByRole("button", { name: "All workflows Workflow" });
+    const toolbar = page.locator(".ds-toolbar-row").first();
+    const before = await toolbar.boundingBox();
+    await workflows.press("Enter");
+    const menu = page.getByRole("menu", { name: "Workflow" });
+    await menu.getByRole("menuitemcheckbox", { name: "Separations" }).press("Enter");
+    await menu.getByRole("menuitemcheckbox", { name: "Work-Study" }).press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "2 workflows Workflow" })).toBeFocused();
+    await expect(page.getByText("4 records · 3 people")).toBeVisible();
+    expect(await toolbar.boundingBox()).toEqual(before);
+    await page.getByRole("button", { name: "Export", exact: true }).press("Enter");
+    await expect(page.getByRole("menuitem")).toHaveText(["Separations", "Work-Study"]);
+    await page.keyboard.press("Escape");
+    const time = page.getByRole("button", { name: "Time", exact: true });
+    await time.press("Enter");
+    await expect(page.getByRole("columnheader", { name: "Time" })).toHaveAttribute("aria-sort", "descending");
+    await expect(time).toBeFocused();
+    await expect(time.locator(".lucide-arrow-down")).toBeVisible();
+  });
+}
+
 test("keeps the column names in view and names the person on every one of 96 records", async ({ mount, page }) => {
   await openRecords(page, mount, "loaded");
   await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);

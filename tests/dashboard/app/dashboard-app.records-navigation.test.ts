@@ -141,9 +141,10 @@ it("returns from an opened run to the same Records filters with a fresh first pa
     const picker = host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]');
     if (!picker) throw new Error("Missing Result picker");
     await act(async () => picker.click());
-    const outcome = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]');
+    const outcome = document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Failed"]');
     if (!outcome) throw new Error("Missing Failed result");
     await act(async () => outcome.click());
+    await act(async () => picker.click());
     const saved = { ...selection, outcome: "failed" };
     expect(view()).toMatchObject({ dailyRecords: saved });
     expect(params().get("settings")).toBe("records");

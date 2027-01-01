@@ -1,11 +1,55 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
+
+export type SortColumn = "person" | "workflow" | "result" | "time";
+type RecordSort = DailyRecordsQuery["sort"];
+
+export function sortDirection(column: SortColumn, sort: RecordSort) {
+  if (sort === `${column}-desc`) return "descending";
+  if (sort === `${column}-asc`) return "ascending";
+  return "none";
+}
+
+function nextSort(column: SortColumn, sort: RecordSort): RecordSort {
+  const direction = sortDirection(column, sort);
+  if (direction === "none") return `${column}-desc`;
+  return direction === "descending" ? `${column}-asc` : undefined;
+}
+
+function useRecordsSort(owner: object, query: DailyRecordsQuery, change: ReturnType<typeof useRecordsQuery>["change"]) {
+  const [newestFirst, setNewestFirst] = useState<object>();
+  const sort = query.sort ?? (newestFirst === owner ? "time-desc" : undefined);
+  const sortBy = (column: SortColumn) => {
+    const next = nextSort(column, sort);
+    setNewestFirst(next === "time-desc" ? owner : undefined);
+    const requested = next === "time-desc" ? undefined : next;
+    if (requested !== query.sort || query.offset !== undefined) change({ sort: requested });
+  };
+  const displayedSort = (value: DailyRecordsWire | undefined) => {
+    if (!value) return undefined;
+    return value.selection.sort ?? (sort === "time-desc" ? sort : undefined);
+  };
+  return { sortBy, displayedSort };
+}
+
+function settlePage(section: HTMLElement | null, result: Snapshot, paged: boolean, sorted: boolean) {
+  const pager = section?.querySelector('nav[aria-label="Record pages"]');
+  if (result.failure && pager?.contains(document.activeElement)) section?.focus({ preventScroll: true });
+  if (result.value && (sorted || paged)) {
+    const frame = section?.querySelector(".records-frame");
+    if (frame) {
+      frame.scrollTop = 0;
+      if (paged) frame.scrollLeft = 0;
+    }
+  }
+  if (paged) section?.scrollIntoView({ block: "start", behavior: "instant" });
+}
 
 function useServedRecords(storeOwner: object, value: DailyRecordsWire | undefined) {
   const served = useRef<{ storeOwner: object; metadata: DailyRecordsWire }>(undefined);
@@ -22,6 +66,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
   const valid = parsed.success;
+  const sorting = useRecordsSort(owner, query, change);
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
@@ -33,16 +78,16 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const snapshot: Snapshot = valid && typing ? { loading: true } : read;
   const metadata = useServedRecords(owner, read.value);
   const { today, settled, showToday, forget } = useRecordsToday({
-    clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
+    owner, clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
   const turned = useRef<number>(undefined);
   onSettled.current = result => {
-    const pager = section.current?.querySelector('nav[aria-label="Record pages"]');
-    if (result.failure && pager?.contains(document.activeElement)) section.current?.focus({ preventScroll: true });
-    if (turned.current !== undefined && turned.current === query.offset) section.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    const paged = turned.current !== undefined && turned.current === query.offset;
+    settlePage(section.current, result, paged, metadata?.selection.sort !== query.sort);
     turned.current = undefined;
     settled(result);
   };
+  const sortBy = (column: SortColumn) => { forget(); sorting.sortBy(column); };
   const page = (offset: number) => {
     if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       turned.current = offset;
@@ -53,12 +98,10 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     if (query.selectionDigest !== undefined) change({});
     else store.read();
   };
-  const edit = (patch: Parameters<typeof change>[0]) => {
-    forget();
-    change(patch);
-  };
+  const edit = (patch: Parameters<typeof change>[0]) => { forget(); change(patch); };
   return {
-    query, searchField, today, valid, snapshot, turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
+    query, searchField, today, valid, snapshot, sort: sorting.displayedSort(snapshot.value), sortBy, listed: authority?.bootstrap.workflows,
+    turning: !typing && snapshot.loading && query.offset !== undefined, metadata, change: edit, page, retry,
     showToday: () => showToday(store.read), download: store.download, cancelDownload: store.cancelDownload, readOnly,
   };
 }

@@ -1,4 +1,4 @@
-import { DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
+import { matchesDailyRecordFilters, DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { RECORD_DIGEST, RECORD_RUN } from "./daily-records-fixture.js";
 
@@ -40,7 +40,7 @@ export function peopleRecordsFixture({ month, offset = 0, selectionDigest: _dige
   const words = plain(search ?? "").split(/\s+/u).filter(Boolean);
   const rows = PEOPLE.map((person, index) => personRow(person, index, selection.to))
     .filter(row => words.every(word => plain(row.person?.label ?? "").includes(word)))
-    .filter(row => selection.workflow === undefined || row.workflowId === selection.workflow);
+    .filter(row => matchesDailyRecordFilters(row, selection));
   const identified = rows.filter(row => row.person !== null);
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: "2026-12-21", month, coverage: { firstDay: "2026-12-01", lastDay: "2026-12-21" },

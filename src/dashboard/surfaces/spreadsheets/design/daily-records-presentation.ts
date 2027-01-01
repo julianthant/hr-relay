@@ -1,6 +1,7 @@
 import type { DsStatus } from "../../../ds/ui.js";
 import { DAILY_RECORD_ACTION_LABELS, DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DailyRecordsSelectionSchema, recordIdentityLabel,
   type DailyRecord, type DailyRecordsQuery, type DailyRecordsWire } from "../../../../models/dashboard/daily-records.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { recordJobLabel, type DailyRecordsViewModel } from "./daily-records-model.js";
@@ -14,7 +15,35 @@ export const RESULT_STATUS: Readonly<Record<DailyRecord["outcome"], DsStatus>> =
   "observed-existing": "verifiedDone", "verified-submission": "verifiedDone", "verified-recovery": "verifiedDone", unknown: "parked",
 });
 
-export const RESULTS = [{ value: "", label: "All results" }, ...DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }))];
+export const RESULTS = DailyRecordSchema.shape.outcome.options.map(value => ({ value, label: DAILY_RECORD_RESULT_LABELS[value] }));
+
+export function chosen<T>(single: T | undefined, group: T[] | undefined): T[] {
+  return group ?? (single === undefined ? [] : [single]);
+}
+
+export function workflowOptions({ query, metadata, listed }: DailyRecordsViewModel) {
+  const options = metadata?.workflows.map(({ workflowId, label }) => ({ value: workflowId, label })) ?? [];
+  for (const value of chosen(query.workflow, query.workflowIds)) {
+    if (options.some(option => option.value === value)) continue;
+    const label = metadata ? UNAVAILABLE_WORKFLOW_LABEL : listed?.find(workflow => workflow.id === value)?.label ?? "Selected workflow";
+    options.push({ value, label });
+  }
+  return options;
+}
+
+export function exportWorkflows({ query, snapshot }: DailyRecordsViewModel) {
+  if (isStale(snapshot) || !snapshot.value) return [];
+  const { workflowIds } = query;
+  return snapshot.value.workflows.filter(({ workflowId }) => workflowIds?.includes(workflowId) ?? true);
+}
+
+export function workflowPatch(values: DailyRecord["workflowId"][], sort: DailyRecordsQuery["sort"]) {
+  const workflow = values.length === 1 ? values[0] : undefined;
+  return {
+    workflow, workflowIds: values.length > 1 ? values : undefined,
+    sort: workflow && sort?.startsWith("workflow-") ? undefined : sort,
+  };
+}
 
 export function isStale({ loading, failure, exportFailure }: DailyRecordsViewModel["snapshot"]): boolean {
   return loading || Boolean(failure) || exportFailure?.kind === "stale";
@@ -66,7 +95,7 @@ export const NOTHING_KEPT = "No records yet";
 export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string, search?: string): string {
   if (coverage.firstDay === null) return NOTHING_KEPT;
   if (search !== undefined) return "No records found";
-  if (selection.workflow || selection.outcome) return "No records match these filters";
+  if (selection.workflow || selection.workflowIds || selection.outcome || selection.outcomes) return "No records match these filters";
   return selection.from === today && selection.to === today ? "No records today" : "No records in this period";
 }
 
@@ -93,8 +122,10 @@ export function evidenceNames(rows: readonly DailyRecord[]): ReadonlyMap<string,
 const dayLabel = (day: string) => formatDay(`${day}T00:00:00Z`, "UTC");
 
 export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire | undefined) {
-  const { from, to, outcome } = value?.selection ?? query;
-  const only = `${outcome ? ` · ${DAILY_RECORD_RESULT_LABELS[outcome]} only` : ""}${query.search === undefined ? "" : " · matching the search"}`;
+  const { from, to, outcome, outcomes } = value?.selection ?? query;
+  const selected = chosen(outcome, outcomes);
+  const names = selected.length > 2 ? `${selected.length} results` : selected.map(result => DAILY_RECORD_RESULT_LABELS[result]).join(" and ");
+  const only = `${names ? ` · ${names} only` : ""}${query.search === undefined ? "" : " · matching the search"}`;
   const count = value ? ` · ${value.totals.records} ${value.totals.records === 1 ? "record" : "records"}` : "";
   const dates = from === to ? { scope: "day" as const, label: dayLabel(from) } : { scope: "range" as const, label: `${dayLabel(from)} – ${dayLabel(to)}` };
   return [{ ...dates, label: `${dates.label}${count}${only}` }, { scope: "workbook" as const, label: `Workbook · all dates${only}` }];
