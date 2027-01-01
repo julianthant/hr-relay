@@ -137,11 +137,16 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
 
 
 function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
-  const { readModel, publish } = createReadModel(send);
+  let issued = 0;
+  const { readModel, publish } = createReadModel(request => {
+    if ("request" in request) issued = request.request;
+    send(request);
+  });
   const listeners = new Set<(frame: ModelFrame) => void>();
   const emit = (frame: ModelFrame) => {
-    publish(frame);
-    for (const listener of listeners) listener(frame);
+    const reply = frame.state === "live" && frame.acknowledged === 0 ? { ...frame, acknowledged: issued } : frame;
+    publish(reply);
+    for (const listener of listeners) listener(reply);
   };
   const live: Extract<ModelFrame, { state: "live" }> = { state: "live", seq, acknowledged: 0, views: [], removed: [] };
   const stream = {
@@ -367,7 +372,10 @@ it("leaves a newer pin alive when a delayed refusal acknowledges only the older 
     assert.equal(hub.subscriberCount(), 1);
     const day = world.projection.buildLaneDay(DAY);
     const seq = ++day.f.position;
-    emit({ ...live, seq, acknowledged: current.request, views: [{ key: `queue-day:${DAY}`, pinned: true, body: JSON.stringify(day) }] });
+    const views = [{ key: `queue-day:${DAY}` as const, pinned: true, body: JSON.stringify(day) }];
+    emit({ ...live, seq, acknowledged: prior.request, views });
+    assert.equal(second.pending, 0);
+    emit({ ...live, seq, acknowledged: current.request, views });
     const update = await second.next();
     assert.ok(update?.type === "snapshot" && update.position === seq);
   } finally {
@@ -404,8 +412,15 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
     assert.ok(observe);
     revision += 1;
     observe({ kind: "snapshot", cursor: projection.takeCursor(), position: snapshot.position });
-    const panelOpen = requests.filter(request => request.kind === "model-open" && request.key === `run-panel:${run}`).at(-1);
+    const panelOpens = requests.filter(request => request.kind === "model-open" && request.key === `run-panel:${run}`);
+    assert.equal(panelOpens.length, 2);
+    const panelOpen = panelOpens.at(-1);
     assert.ok(panelOpen?.kind === "model-open" && panelOpen.request > initialPanel.request && panelOpen.facts === runFacts());
+    emit({ ...live, seq: snapshot.position, acknowledged: initialPanel.request, views: [{
+      key: `run-panel:${run}`, body: "obsolete-worker-lifetime", pinned: true,
+    }] });
+    assert.equal(connection.pending, 0);
+    assert.equal(panel.mock.calls.length, 0);
     emit({ ...live, seq: snapshot.position, acknowledged: panelOpen.request, views: [{
       key: `run-panel:${run}`, body: "updated-worker-lifetime", pinned: true,
     }] });
