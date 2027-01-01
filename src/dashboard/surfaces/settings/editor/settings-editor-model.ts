@@ -43,17 +43,17 @@ function useStreamedRows(binding: Binding) {
   const subscribeRows = useCallback((listener: () => void) => rowStore?.subscribe(listener) ?? noRows(), [rowStore]);
   const readRows = useCallback(() => rowStore?.settings(), [rowStore]);
   const streamed = useSyncExternalStore(subscribeRows, readRows, readRows);
-  const stream = useRef([rowStore, streamStopped] as const);
-  stream.current = [rowStore, streamStopped];
+  const stream = useRef(dayState);
+  stream.current = dayState;
   const rowWaiters = useRef(new Set<() => void>());
   useEffect(() => {
     for (const check of [...rowWaiters.current]) check();
   }, [rowStore, streamStopped]);
   const rowAt = (revision: number) => {
-    const [rows] = stream.current;
-    return settingsRowAt(rows, revision, () => stream.current[0] !== rows || stream.current[1], rowWaiters.current);
+    const rows = stream.current?.rows;
+    return settingsRowAt(rows, revision, () => stream.current?.rows !== rows || stream.current?.connection.state === "stopped", rowWaiters.current);
   };
-  return [streamed, rowAt, () => stream.current[0]?.settings()?.document] as const;
+  return [streamed, rowAt, () => stream.current?.rows.settings()?.document, stream] as const;
 }
 function withStreamFailure(unavailable: boolean, editor: EditableSettingsState): EditableSettingsState {
   return unavailable && editor.state === "loading" ? { state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) } : editor;
@@ -67,7 +67,7 @@ function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUnce
   const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request, isLive);
   const [reportedProblem, setReadProblem] = useState<string>();
   const acceptedRequest = useRef<object | undefined>(undefined);
-  const [streamed, rowAt, heldRow] = useStreamedRows(binding);
+  const [streamed, rowAt, heldRow, stream] = useStreamedRows(binding);
   const streamUnavailable = streamed?.unavailable === true;
   const editor = useMemo(() => withStreamFailure(streamUnavailable, shownEditor), [streamUnavailable, shownEditor]);
   const show = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
@@ -95,7 +95,7 @@ function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUnce
     }
   }, [client, resource, isLive, show, setCredentialsUncertain]);
   const previous = useRef<EditorVisit | undefined>(undefined);
-  useEffect(() => startEditorRead(resource, { refresh, stale }, previous, setEditor), [resource, stale, refresh, setEditor]);
+  useEffect(() => startEditorRead(resource, { refresh, stale, stream, isLive, show }, previous, setEditor), [resource, stale, refresh, stream, isLive, show, setEditor]);
   const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
   useEffect(() => {
     const document = streamed?.document;

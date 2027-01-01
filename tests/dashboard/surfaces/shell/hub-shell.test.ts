@@ -29,7 +29,7 @@ it("keeps the served assistant closed until requested and preserves its close an
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
       settingsOpen: false, onOpenSettings: () => {},
     })) })));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await act(async () => vi.dynamicImportSettled());
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
     assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
@@ -37,7 +37,7 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
     await act(async () => launcher.focus());
     await act(async () => launcher.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await act(async () => vi.dynamicImportSettled());
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
     assert.equal(document.activeElement?.textContent, "Sign in");

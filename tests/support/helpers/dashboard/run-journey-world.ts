@@ -101,6 +101,40 @@ function clientForWindow(origin: string) {
   } });
 }
 
+type Dashboard = Awaited<ReturnType<typeof startDashboardJourneyProcess>>;
+function connect(dashboard: Omit<Dashboard, "restart">, screen: ReturnType<typeof createDashboardAppMount>,
+  cleanups: (() => Promise<void> | void)[]) {
+  const { origin } = dashboard;
+  let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
+  const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
+    output: dashboard.output().slice(-6_000) });
+  const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
+    `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
+  return { ...dashboard, client: clientForWindow(origin), waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+    async secondWindow() {
+      const other = createDashboardAppMount();
+      cleanups.push(() => other.dispose());
+      const client = clientForWindow(origin);
+      await other.mountSurface(client, createElement(DashboardApp));
+      return client;
+    },
+    waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
+      waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
+    async ends(runId: string, outcome: string) {
+      const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
+      assert.equal(run.outcome, outcome, diagnostics());
+    },
+    queueRow: (runId: string) => openQueueRow(shown?.client, runId),
+    async show(runId?: string, section?: "review", day = systemClock.todayLocal()) {
+      await screen.dispose();
+      window.history.replaceState(null, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
+      const client = clientForWindow(origin);
+      shown = runId === undefined ? undefined : { client, runId };
+      await screen.mountSurface(client, createElement(DashboardApp));
+      await loadLazyPages();
+    } };
+}
+
 export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
@@ -113,43 +147,20 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
-    const { origin } = dashboard;
-    let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
-    const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
-      output: dashboard.output().slice(-6_000) });
-    const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
-      `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
-    return { ...dashboard, client: clientForWindow(origin), waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
-      async secondWindow() {
-        const other = createDashboardAppMount();
-        cleanups.push(other.dispose);
-        const client = clientForWindow(origin);
-        await other.mountSurface(client, createElement(DashboardApp));
-        return client;
-      },
-      waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
-        waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
-      async ends(runId: string, outcome: string) {
-        const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
-        assert.equal(run.outcome, outcome, diagnostics());
-      },
-      queueRow: (runId: string) => openQueueRow(shown?.client, runId),
-      async show(runId?: string, section?: "review") {
-        await screen.dispose();
-        window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
-        const client = clientForWindow(origin);
-        shown = runId === undefined ? undefined : { client, runId };
-        await screen.mountSurface(client, createElement(DashboardApp));
-        await loadLazyPages();
-      } };
+    const { restart, ...dashboard } = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
+    return { ...connect(dashboard, screen, cleanups), async restart() {
+      await screen.dispose();
+      return connect({ ...dashboard, ...await restart() }, screen, cleanups);
+    } };
   }
 
   async function cleanup() {
-    await screen.dispose();
-    vi.unstubAllGlobals();
-    window.sessionStorage.clear();
-    for (const step of cleanups.splice(0).reverse()) await step();
+    const failures: unknown[] = [];
+    const steps = [() => screen.dispose(), () => vi.unstubAllGlobals(), () => window.sessionStorage.clear(), ...cleanups.splice(0).reverse()];
+    for (const step of steps) {
+      try { await step(); } catch (error) { failures.push(error); }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, "dashboard journey cleanup failed");
   }
   return { open, cleanup };
 }
