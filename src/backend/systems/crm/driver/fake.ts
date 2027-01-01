@@ -1,6 +1,6 @@
 import type { CrmDiscoveredRecord } from "../../../../models/systems/crm/search-onboarding-records.js";
-import { CrmIdocsBytesSchema, type CrmIdocsBytes } from "../../../../models/systems/crm/documents.js";
-import { crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
+import { CrmDownloadIssue, CrmIdocsBytesSchema, CrmIdocsReadInputSchema, type CrmIdocsBytes } from "../../../../models/systems/crm/documents.js";
+import { crmDocumentIndices, matchesCrmDocumentSubject, sameCrmDocumentIdentity } from "../../../../rules/crm-doc-download/documents.js";
 import { CrmHireDataSchema, type CrmHireData } from "../../../../models/systems/crm/read-hire-data.js";
 import {
   ReadOnboardingDatesOutputSchema,
@@ -24,10 +24,14 @@ function documentReads(documents: readonly CrmIdocsBytes[] | undefined): Pick<Cr
       if (matches?.length !== 1) throw new Error("CRM fixture requires one explicit matching document identity");
       return CrmIdocsBytesSchema.parse(matches[0]).identity;
     },
-    async readIdocs(request) {
-      const matches = documents?.filter(value => value.identity.recordId === request.recordId && matchesCrmDocumentSubject(request.subject, value.identity));
+    async readIdocs(raw) {
+      const request = CrmIdocsReadInputSchema.parse(raw);
+      const matches = documents?.filter(value => value.identity.recordId === request.recordId);
       if (matches?.length !== 1) throw new Error("CRM fixture requires explicit identity-bound iDocs data");
       const selected = CrmIdocsBytesSchema.parse(matches[0]);
+      if (!sameCrmDocumentIdentity(selected.identity, request) || !matchesCrmDocumentSubject(request.subject, selected.identity)) {
+        throw new CrmDownloadIssue("identity", "CRM document identity mismatch");
+      }
       return CrmIdocsBytesSchema.parse({ ...selected, documents: crmDocumentIndices(selected.totalDocuments, request.docIndices).map(index => {
         const document = selected.documents.find(value => value.index === index);
         if (document === undefined) throw new Error("CRM fixture has no bytes for the selected document");

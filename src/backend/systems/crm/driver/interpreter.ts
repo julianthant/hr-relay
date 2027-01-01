@@ -1,3 +1,4 @@
+import { isAuthenticatedCrmUrl } from "../session.js";
 import { readOathWitnessOnRecord } from "./oath-operation.js";
 import { CrmDiscoveredRecordSchema, CrmRecordIdentityDriftError, type CrmDiscoveredRecord } from "../../../../models/systems/crm/search-onboarding-records.js";
 import type { Page } from "playwright";
@@ -13,7 +14,7 @@ import { CRM_ONBOARDING_DISPLAYED_EID, CrmOnboardingDatesReadSchema, CrmOnboardi
 import type { CrmOnboardingDatesRead, CrmOnboardingDriver, CrmOnboardingRecordRead } from "../../../../models/ui/crm-onboarding.js";
 import { readCrmHireDataOnPage } from "./hire-operation.js";
 import { findCrmDocumentRecordOnPage, readCrmIdocsOnPage } from "./idocs-operation.js";
-import type { CrmDocumentSubject, CrmIdocsReadInput } from "../../../../models/systems/crm/documents.js";
+import { CrmSessionLost, type CrmDocumentSubject, type CrmIdocsReadInput } from "../../../../models/systems/crm/documents.js";
 
 import { ExactRecordSchema, openAndReadCrmRecord, parseCrmDateOnly, searchCrmOnboardingRows,
   type CrmOnboardingSearchRow, type ExactCrmOnboardingRecord } from "./onboarding-page.js";
@@ -290,6 +291,25 @@ async function discoverRecords(assertCurrent: () => void, page: Page, input: Rea
   }));
 }
 
+async function readDocuments<T>(assertCurrent: () => void, page: Page, read: () => Promise<T>) {
+  let crashed = false;
+  const onCrash = () => { crashed = true; };
+  page.once("crash", onCrash);
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof CrmSessionLost) throw error;
+    try { assertCurrent(); }
+    catch { throw new CrmSessionLost("CRM session lost", { cause: error }); }
+    if (crashed || page.isClosed() || page.context().browser()?.isConnected() === false || !isAuthenticatedCrmUrl(page.url())) {
+      throw new CrmSessionLost("CRM session lost", { cause: error });
+    }
+    throw error;
+  } finally {
+    page.off("crash", onCrash);
+  }
+}
+
 export function createCrmOnboardingDriver(assertCurrent: () => void, page: Page): CrmOnboardingDriver {
   return Object.freeze(CrmOnboardingDriverSchema.parse({
     system: "crm",
@@ -303,8 +323,8 @@ export function createCrmOnboardingDriver(assertCurrent: () => void, page: Page)
       return { binding: CrmSubjectBindingSchema.parse({ state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID,
         expectedEid: input.emplId, observedEid: resolution.record.observedEid }), output };
     },
-    findDocumentRecord: (input: CrmDocumentSubject) => findCrmDocumentRecordOnPage(assertCurrent, page, input),
-    readIdocs: (input: CrmIdocsReadInput) => readCrmIdocsOnPage(assertCurrent, page, input),
+    findDocumentRecord: (input: CrmDocumentSubject) => readDocuments(assertCurrent, page, () => findCrmDocumentRecordOnPage(assertCurrent, page, input)),
+    readIdocs: (input: CrmIdocsReadInput) => readDocuments(assertCurrent, page, () => readCrmIdocsOnPage(assertCurrent, page, input)),
     readHireData: (input: Readonly<{ email: string }>) => readCrmHireDataOnPage(assertCurrent, page, input.email),
     searchOnboardingRecords: (input: Readonly<{ name?: string; eid?: string }>) => discoverRecords(assertCurrent, page, input),
     async verifyOnboardingRecord(input: CrmDiscoveredRecord) {
