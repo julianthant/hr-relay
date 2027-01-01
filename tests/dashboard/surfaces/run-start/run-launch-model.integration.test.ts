@@ -14,7 +14,7 @@ import { createRunLaunchService, runLaunchAppliedToast } from "../../../../src/d
 import { DashboardDayWireSchema, QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
-import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose(); });
@@ -58,7 +58,7 @@ describe("Start enqueue verification through the actual command and day transpor
   it.each(["none", "queued", "done"] as const)("records Start after cancellation before claim with companion %s", async other => {
     const w = await setup();
     const plan = await w.launch.preview({ workflowId: w.h.descriptor.id, dryRun: true, browserMode: "headless", captureBrowserScreenshots: false,
-      submissions: other === "none" ? [{ eid: "10812345" }] : [{ eid: "10812345" }, { eid: "10812346" }] });
+      submissions: other === "none" ? [{ eid: WRITE_FIXTURE_EID }] : [{ eid: "10812346" }, { eid: WRITE_FIXTURE_EID }] });
     const accepted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     w.client.executeCommand = async input => {
       const reply = await w.h.client.executeCommand(input);
