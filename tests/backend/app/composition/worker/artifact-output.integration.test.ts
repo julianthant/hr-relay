@@ -53,15 +53,18 @@ it.each(["single", "collection", "crm-collection"] as const)("publishes a task's
     const artifactProjector = composeWorkerArtifactProjector({ admission: f.profile.admission, database: f.db, artifacts, clock: f.clock });
     const workflow = kind === "crm-collection" ? crmNamedFileOutputDescriptor : descriptor;
     const ports = testWorkerPorts(f.db, f.clock, { path: f.path, descriptor: workflow, poolIndex: 1 });
-    const slot = f.db.authority.workerSlots.list(workflow.id).find(row => row.poolIndex === 1); assert.ok(slot);
+    const slot = f.db.authority.workerSlots.list(workflow.id).find(row => row.poolIndex === 1);
+    assert.ok(slot);
     const runId = randomUUID();
     f.db.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, runId, itemId: runId, workflow: workflow.id, contractFingerprint: workflow.contractFingerprint,
       traceId: TraceIdSchema.parse("wj-170000-2222"), configSnapshotId: f.snapshot.configSnapshotId, configFingerprint: f.snapshot.fingerprint, resolvedInstance: {} },
       input: { raw: { name: "Synthetic batch" }, parsed: { schemaHash: deriveSchemaHash(workflow.canonicalInput, "output"), value: { name: "Synthetic batch" }, protectedBindings: [] }, ingressSchemaHash: "a".repeat(64) } });
-    const claimed = ports.claimNext({ commandId: randomUUID(), workflow: workflow.id, workerId: slot.workerId }); assert.equal(claimed.state, "applied");
+    const claimed = ports.claimNext({ commandId: randomUUID(), workflow: workflow.id, workerId: slot.workerId });
+    assert.equal(claimed.state, "applied");
     if (claimed.state !== "applied") throw new Error("synthetic output run was not claimed");
     const sessions = await sessionManagerFor(happySessionHarness(), f.clock);
-    const result = await executeClaimedRun({ descriptor: workflow, lifecycle: testRunLifecycle(f.db, f.clock), stores: defineTaskStoreRegistry([defineWorkflowStore(workflow.id, { publishArchive: task })],
+    const result = await executeClaimedRun({ descriptor: workflow, lifecycle: testRunLifecycle(f.db, f.clock),
+      stores: defineTaskStoreRegistry([defineWorkflowStore(workflow.id, { publishArchive: task })],
       { scenarioIds: [scenario], tasks: [{ id: contract.id, effect: "read" }] }), authority: f.db, sessions, emitter: recordingEmitter().emitter, clock: f.clock,
       ids: sequentialIdFactory("f"), scheduler: new ManualScheduler(f.clock, 0), taskDeadlineMs: 60_000, log: recordingLogger().log, artifacts, artifactProjector },
       { run: claimed.run, claim: { workerId: slot.workerId, claimGeneration: claimed.run.claimGeneration }, signal: new AbortController().signal });
