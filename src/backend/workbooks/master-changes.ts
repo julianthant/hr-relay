@@ -116,21 +116,23 @@ function transferPositionOwnership(sheet: Sheet, next: Sheet, { index: position,
   }
   return true;
 }
-function hidesProtectedRow(sheet: Sheet, next: Sheet, ownership: WorkbookOwnership, witnesses: WorkbookReplayContext['witnesses']) {
-  if ((sheet.headerRow ?? 1) === (next.headerRow ?? 1)) return false;
+function hidesProtectedRow(sheet: Sheet, next: Sheet, owners: ReturnType<typeof decodeOwnerAddress>[], witnesses: WorkbookReplayContext['witnesses']) {
   const excluded = new Set(sheet.rows.slice(sheet.headerRow ?? 1).map(row => row.id));
   for (const row of next.rows.slice(next.headerRow ?? 1)) excluded.delete(row.id);
-  if (!excluded.size) return false;
-  if (witnesses.some(item => item.sheetId === sheet.id && excluded.has(item.rowId))) return true;
-  return Object.keys(ownership).some(key => {
-    const [sheetId, rowId] = decodeOwnerAddress(key);
-    return sheetId === sheet.id && excluded.has(rowId);
-  });
+  return excluded.size > 0 && (witnesses.some(item => item.sheetId === sheet.id && excluded.has(item.rowId))
+    || owners.some(([sheetId, rowId]) => sheetId === sheet.id && excluded.has(rowId)));
 }
 function changesProtectedBinding(before: EditableWorkbookWire, next: ReturnType<typeof replaceWorkbookContent>, ownership: WorkbookOwnership,
   witnesses: WorkbookReplayContext['witnesses']) {
-  if (Object.keys(ownership).length === 0 && witnesses.length === 0) return false;
+  const addresses = Object.keys(ownership);
+  if (addresses.length === 0 && witnesses.length === 0) return false;
   const incoming = workbookLookup(next.workbook);
+  const headerMoves = before.sheets.flatMap(sheet => {
+    const edited = incoming.sheet(sheet.id);
+    return edited && (sheet.headerRow ?? 1) !== (edited.headerRow ?? 1) ? [{ sheet, edited }] : [];
+  });
+  const owners = headerMoves.length ? addresses.map(decodeOwnerAddress) : [];
+  if (headerMoves.some(({ sheet, edited }) => hidesProtectedRow(sheet, edited, owners, witnesses))) return true;
   const keys = new Map<string, Set<string>>();
   for (const { sheetId, keyFieldId } of witnesses) {
     const fields = keys.get(sheetId) ?? new Set<string>();
@@ -139,7 +141,6 @@ function changesProtectedBinding(before: EditableWorkbookWire, next: ReturnType<
   }
   return before.sheets.some(sheet => {
     const nextSheet = incoming.sheet(sheet.id), old = bindingPositions(sheet), updated = bindingPositions(nextSheet);
-    if (nextSheet && hidesProtectedRow(sheet, nextSheet, ownership, witnesses)) return true;
     const indexes = new Map(sheet.columnBindings?.map((binding, index) => [binding.id, index]));
     return [...new Set([...old.keys(), ...updated.keys()])].some(field => {
       const previous = old.get(field), current = updated.get(field);
