@@ -109,7 +109,7 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
       settle(browseFailure(error));
     };
     queueMicrotask(() => {
-      if (!active || !current()) return;
+      if (!current()) return;
       void browseResource.read(async signal => {
         const read = await client.readActivityPopulation(selection, browseInput.data, signal);
         if (!current()) throw new SettingsReadSuperseded();
