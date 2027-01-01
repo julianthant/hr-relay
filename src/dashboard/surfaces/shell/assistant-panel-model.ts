@@ -81,6 +81,7 @@ function dispatchDirect({ served, value, progress, onReceived }: SendRound, uplo
 
 async function sendWork(round: SendRound): Promise<AssistantConversation> {
   const { value, conversation, served, ports, canDispatch, progress } = round;
+  if (!canDispatch()) return conversation;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
   const { upload, reconciled } = await uploadForSend(value, served, { ...press, onReceived: round.onReceived });
   const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
@@ -168,7 +169,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     const progress: SendProgress = { requested: false, result: 'stopped' };
     const isShown = () => identity === generation.current;
     const isCurrent = () => isShown() && authority === current.current.authorityKey;
-    const canDispatch = () => isCurrent() && current.current.canCompose;
+    const canDispatch = () => isCurrent() && current.current.canCompose && served.canDispatch();
     const received = () => {
       releaseUploads(value.files);
       if (isShown()) setError(shown => shown === ASSISTANT_UNKNOWN_NOTICE ? null : shown);

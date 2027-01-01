@@ -62,6 +62,8 @@ it.each(['send', 'retry'] as const)('refuses retained %s after authentication fa
       notify();
     });
     assert.equal(current.canCompose, true);
+    await act(async () => { retained({ type }); });
+    assert.equal(requests, before);
     await act(async () => { current.onAction({ type: 'send' }); });
     assert.equal(requests, before + 1);
     assert.equal(current.state.messages.at(-1)?.text, 'Synthetic answer');

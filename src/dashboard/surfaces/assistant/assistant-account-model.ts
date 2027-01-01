@@ -4,6 +4,7 @@ import { useContext, useSyncExternalStore } from 'react';
 import { ASSISTANT_API_KEY_UNAVAILABLE, ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../settings/general/chatgpt-account-model.js';
 import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
+import { systemClock } from '../../../rules/time/clock.js';
 import type { AssistantAccessView } from '../../../models/dashboard/chatgpt-account.js';
 
 const noSubscribe = () => () => undefined;
@@ -16,6 +17,10 @@ export type AccountAccess = Readonly<{
   readOnlyReason?: string; accountBinding: AssistantAccessView | ChatGptAccountSnapshot | undefined; readChecking: () => boolean; checking: boolean;
 }>;
 
+function composeBinding(port: ChatGptAccountPort, account: ChatGptAccountSnapshot, access: AssistantAccessView | undefined): AccountAccess['accountBinding'] {
+  return access?.mode === 'api-key' ? access : port.getAssistantAccountBinding?.() ?? account;
+}
+
 export function useAccountAccess(foreground: boolean): AccountAccess {
   const accountPort = useContext(ChatGptAccountContext);
   const readOnlyReason = useDashboardReadOnlyReason();
@@ -27,7 +32,7 @@ export function useAccountAccess(foreground: boolean): AccountAccess {
   const account = useSyncExternalStore(accountSubscription, accountPort.getSnapshot, accountPort.getSnapshot);
   const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
   const checking = useSyncExternalStore(subscribe, readChecking, readChecking);
-  const accountBinding = usingApiKey ? access : accountPort.getAssistantAccountBinding?.() ?? account;
+  const accountBinding = composeBinding(accountPort, account, access);
   return {
     readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable: usingApiKey && access.apiKeyAvailable, accountBinding, readChecking, checking,
   };
@@ -49,10 +54,19 @@ function canCompose({ accountPort, account, usingApiKey, apiKeyAvailable, checki
   return accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
 }
 
-export function readCanCompose(accountPort: ChatGptAccountPort): boolean {
+function hasSubscriptionTime(port: ChatGptAccountPort, snapshot: ChatGptAccountSnapshot): boolean {
+  const account = snapshot.state === 'unavailable' ? snapshot.account : snapshot;
+  const deadline = account?.state === 'connected' ? account.expiresAt : undefined;
+  return deadline === undefined || (port.getAssistantNowMs?.() ?? systemClock.nowMs()) < Date.parse(deadline);
+}
+
+export function readCanCompose(accountPort: ChatGptAccountPort, binding: AccountAccess['accountBinding']): boolean {
   const choice = accountPort.getAssistantAccess?.();
+  const account = accountPort.getSnapshot();
+  if (composeBinding(accountPort, account, choice) !== binding) return false;
   const usingApiKey = choice?.mode === 'api-key';
-  return canCompose({ accountPort, account: accountPort.getSnapshot(), usingApiKey,
+  if (!usingApiKey && !hasSubscriptionTime(accountPort, account)) return false;
+  return canCompose({ accountPort, account, usingApiKey,
     apiKeyAvailable: usingApiKey && choice.apiKeyAvailable, checking: !usingApiKey && (accountPort.getChecking?.() ?? false) },
   accountResource(accountPort).usageUnread);
 }

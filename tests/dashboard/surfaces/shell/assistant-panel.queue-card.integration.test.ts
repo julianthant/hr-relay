@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { ChatGptAccountContext } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
 import { createSessionDraft } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { PersonPreferencesContext } from '../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../src/dashboard/state/person-preferences-model.js';
@@ -12,6 +13,7 @@ import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { ChatNotice, QueueCard } from '../../../../src/dashboard/surfaces/shell/assistant-thread.js';
 import type { AssistantTurnQueue } from '../../../../src/models/dashboard/assistant.js';
+import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -51,7 +53,8 @@ async function mountQueue(historyNotice?: string) {
   const mounted = createRoot(host);
   root = mounted;
   const show = (items: AssistantTurnQueue['items'], canCompose = true) => act(async () => {
-    mounted.render(createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items, canCompose }))));
+    mounted.render(createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount },
+      createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(TooltipProvider, null, createElement(Harness, { items, canCompose })))));
   });
   await show([FIRST, SECOND]);
   const press = (label: string, index = 0) => act(async () => {

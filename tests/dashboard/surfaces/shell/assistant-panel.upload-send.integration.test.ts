@@ -183,7 +183,7 @@ it('holds the draft when the live provider changes during staging before the pan
 
   await panel.show(false);
   await panel.press('Send message');
-  assert.equal(panel.queued.mock.calls.length, 1);
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
   assert.deepEqual(panel.uploaded, ['report.pdf']);
 });
 
