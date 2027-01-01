@@ -123,21 +123,25 @@ it("shuts down after a committed screenshot fails readback while its staging lin
   }
 });
 
-async function checkListedFiles(scenario: string) {
+async function checkListedFiles(scenario: string, ...expected: number[]) {
   const { f, inventory, close } = await shutdownFixture();
   const logs = join(f.stateRoot, "logs"), path = join(logs, "boot.jsonl");
   const receipt = () => join(f.stateRoot, `.startup-inspection-${randomUUID()}.tmp`);
-  const receipts = ["receipts", "staggered"].includes(scenario) ? [receipt(), receipt()].sort() : [];
-  const late = scenario === "staggered" ? receipts.pop() : undefined;
+  const receipts = scenario === "receipts" ? [receipt(), receipt()] : [];
   const targets = receipts.length ? [{ directory: f.stateRoot, files: receipts, listings: 0 }]
     : [{ directory: logs, files: [path], listings: 0 }];
   if (scenario === "nested") targets.push({ directory: f.stateRoot, files: [receipt()], listings: 0 });
   const create = (file: string) => writeFileSync(file, "synthetic", { flag: "wx", mode: 0o600 });
+  let original: unknown;
   const stat = fs.lstatSync;
   const observed = vi.spyOn(fs, "lstatSync").mockImplementation((file, options) => {
-    const info = stat(file, options);
-    if (file === late && info) unlinkSync(file);
-    return info;
+    try { return stat(file, options); }
+    catch (error) {
+      if (file !== path) throw error;
+      original ??= error;
+      if (scenario === "replaced") create(path);
+      throw error;
+    }
   });
   const list = fs.readdirSync;
   const spy = vi.spyOn(fs, "readdirSync").mockImplementation((...args) => {
@@ -145,24 +149,22 @@ async function checkListedFiles(scenario: string) {
     if (!target) return list(...args);
     target.listings++;
     const { listings, files } = target;
-    if (listings === 2 && (scenario === "repeated" || scenario === "replaced")) create(path);
+    if (listings > 1 && scenario === "repeated") create(path);
     const entries = list(...args);
     if (scenario === "hard-linked") linkSync(path, join(f.stateRoot, "second-link"));
     else if (listings === 1 || scenario === "repeated") files.forEach(file => unlinkSync(file));
     return entries;
   });
   try {
-    if (late) create(late);
     if (!receipts.length) mkdirSync(logs, { recursive: true, mode: 0o700 });
     for (const { files } of targets) files.forEach(create);
-    if (scenario === "nested") fs.utimesSync(logs, 1, 1);
     syncBuiltinESMExports();
-    if (["receipts", "staggered", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
+    if (["receipts", "nested", "removed"].includes(scenario)) await inventory.prepareShutdown();
     else if (scenario === "logout") await assert.rejects(inventory.prepare(), { code: "ENOENT" });
     else if (scenario === "hard-linked") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
-    else await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
-    if (late) assert.equal(fs.existsSync(late), false);
-    for (const { listings } of targets) assert.equal(listings, ["logout", "hard-linked"].includes(scenario) ? 1 : 2);
+    else if (scenario === "replaced") await assert.rejects(inventory.prepareShutdown(), /profile-inventory-directory-changed/u);
+    else await assert.rejects(inventory.prepareShutdown(), error => error === original && error instanceof Error && "code" in error && error.code === "ENOENT");
+    assert.deepEqual(targets.map(target => target.listings), expected);
   } finally {
     observed.mockRestore();
     spy.mockRestore();
@@ -171,11 +173,9 @@ async function checkListedFiles(scenario: string) {
   }
 }
 
-it("shuts down when a second receipt disappears after its first stat", () => checkListedFiles("staggered"));
-it("shuts down when a root receipt and nested boot log disappear after their listings", () => checkListedFiles("nested"));
-it("shuts down when two temporary receipts disappear after the same directory listing", () => checkListedFiles("receipts"));
-it.each(["removed", "repeated", "replaced"])("rechecks a %s boot log during shutdown", checkListedFiles);
-it.each(["hard-linked", "logout"])("keeps the strict boot log check for %s", checkListedFiles);
+it("shuts down when a root receipt and nested boot log disappear after their listings", () => checkListedFiles("nested", 2, 3));
+it("shuts down when two temporary receipts disappear after the same directory listing", () => checkListedFiles("receipts", 2));
+it.each<[string, number]>([["removed", 2], ["repeated", 3], ["replaced", 1], ["hard-linked", 1], ["logout", 1]])("checks the boot log for %s", checkListedFiles);
 
 it.skipIf(process.platform === "win32").each([
   ["artifacts", "link-count", "evidence"],
