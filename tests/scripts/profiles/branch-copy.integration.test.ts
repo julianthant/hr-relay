@@ -2,7 +2,8 @@ import { DISPOSABLE_PROFILE_CLONE_MARKER } from "../../../src/backend/storage/co
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, vi } from "vitest";
 import { importProfileLibrary } from "../../../scripts/profiles/profile-copy.js";
 import { runBranchCopy } from "../../../scripts/profiles/branch-copy.js";
@@ -13,10 +14,15 @@ import type { RuntimeAdmission } from "../../../src/backend/storage/admission/ad
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { readProfileDatabaseBinding } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { CURRENT_AUTHORITY_SCHEMA_VERSION, QUEUE_FACTS_SCHEMA_VERSION } from "../../../src/models/config/authority-schema-versions.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { CONFIG_SNAPSHOT } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { QUEUED_RUN } from "../../support/fixtures/phase1f-run-fixtures.js";
-import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { restoreSchema59WorkbookLayout } from "../../support/fixtures/storage/workbook-library-layout.js";
+import { createBoundProfileFixture, prepareUnenrolledPredecessor } from "../../support/helpers/admission-fixture.js";
+import { storageTree } from "../../support/helpers/integration/storage-recovery-fixture.js";
 import { rehearsalControlFiles } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { branchProfilesRoot, currentApplicationDataHostFacts, installedApplicationDataWorkspace, validateSeededStoreDirectory as validatePreviewStoreDirectory } from "../../../src/backend/app/config/launch-workspace.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -50,7 +56,17 @@ function openProfile(person: RuntimeAdmission) {
     { clock: systemClock, credentials });
 }
 
-async function stoppedSource(reason: "shutdown" | "update" = "shutdown") {
+function restoreSchema64(profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) {
+  prepareUnenrolledPredecessor(profile.machine, profile.admission.profileBinding.profileId);
+  using database = new DatabaseSync(profile.path);
+  database.exec("BEGIN EXCLUSIVE");
+  restoreSchema59WorkbookLayout(database);
+  for (const statement of WORKBOOK_RUN_VERSIONS_MIGRATION.statements) database.exec(statement);
+  database.prepare("UPDATE database_states SET schema_version=? WHERE id=1").run(QUEUE_FACTS_SCHEMA_VERSION);
+  database.exec(`PRAGMA user_version=${String(QUEUE_FACTS_SCHEMA_VERSION)}; COMMIT`);
+}
+
+async function stoppedSource(reason: "shutdown" | "update" = "shutdown", predecessor = false) {
   const setup = fixture();
   const profile = await createBoundProfileFixture({ workspace: setup.source });
   try {
@@ -62,8 +78,9 @@ async function stoppedSource(reason: "shutdown" | "update" = "shutdown") {
       database.authority.runs.enqueue({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, configFingerprint: active.configFingerprint } });
       database.authority.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: active.generation, reason });
       expect(activeSettingsConfig(database.authority).paths.browserProfileRoot).toBe(join(stateRoot, "browsers"));
-      return { ...setup, profileId: profile.admission.profileBinding.profileId, path: profile.path };
     } finally { database.close(); }
+    if (predecessor) restoreSchema64(profile);
+    return { ...setup, profileId: profile.admission.profileBinding.profileId, path: profile.path };
   } finally { await profile.closeController(); }
 }
 
@@ -96,6 +113,29 @@ it("opens a branch with its own browser root and preserves the stopped source an
       } finally { person.release(); }
     } finally { machine.release(); }
   } finally { await lock.close(); }
+});
+
+it("upgrades only the branch when the stopped source uses schema 64", async () => {
+  const { source, root, options, path } = await stoppedSource("shutdown", true);
+  expect(readProfileDatabaseBinding(path).schemaVersion).toBe(QUEUE_FACTS_SCHEMA_VERSION);
+  const before = storageTree(source);
+  await runBranchCopy(options);
+  const copy = join(root, "branch-task-one", relative(source, path));
+  expect(readProfileDatabaseBinding(copy).schemaVersion).toBe(CURRENT_AUTHORITY_SCHEMA_VERSION);
+  expect(storageTree(source)).toEqual(before);
+});
+
+it("leaves no branch or registration when development has no active workspace", async () => {
+  const { source, root, registry, options } = fixture();
+  const lock = await acquireRuntimeLifetimeLock(0);
+  try {
+    const machine = acquireEntrypointAdmission(source, "exclusive", lock);
+    try { expect(machine.readProfileRegistry().activeProfileId).toBeNull(); }
+    finally { machine.release(); }
+  } finally { await lock.close(); }
+  await expect(runBranchCopy(options)).rejects.toThrow("branch-copy-active-workspace-required");
+  expect(existsSync(join(root, "branch-task-one"))).toBe(false);
+  expect(existsSync(registry)).toBe(false);
 });
 
 it("removes the unpublished branch and preserves the registry when settings admission is held", async () => {
