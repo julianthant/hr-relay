@@ -1197,7 +1197,10 @@ checks live protected rows, handles unusable databases and owns any interrupted 
 Until every original person has authenticated version 2 evidence, the registry must match the original plan.
 After conversion, startup accepts new people and checks a removed person’s retained pin, witness and enrollment
 against the original plan without opening a deleted database. A later signed version 2 pending publication
-stays with ordinary stopped recovery. A later registry or operation write can be ahead of its continuity
+stays with ordinary stopped recovery. A settled version 2 publication for a registered person
+can reach cold-start lock cleanup after layout preflight authenticates the pin, witness, enrollment
+and private lock format. The cold-start owner rechecks the exact lock before removing it.
+An incomplete conversion or a pending publication with a witness lock still refuses at layout preflight. A later registry or operation write can be ahead of its continuity
 record. Layout startup validates the publication intent against the visible files without replaying it.
 Ordinary admission finishes the publication. For an interrupted account deletion, layout startup also
 recognizes an unapplied logout publication or a deleted person’s registry change ahead of continuity.

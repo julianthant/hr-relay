@@ -7,7 +7,7 @@ import type { readAuthorityRestoreJournal } from "../admission/installation-reco
 import { StoreWitnessRefused } from "../admission/stopped-store-witness.js";
 import { assertOwner, checkEnrollment, readSignedWitness, same, witnessFiles } from "../admission/store-witness-files.js";
 import { Pin, StoreWitnessSchema } from "../admission/store-witness-schema.js";
-import { readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
+import { assertPrivateFileLockBytes, readPrivateFile, withPrivateFileLock } from "../configuration/credential-safe-file.js";
 import { fileStatus } from "../file-identity.js";
 import { readMetaRow } from "../sqlite/authority-connection.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
@@ -50,7 +50,7 @@ export function legacyLayout(intent: FixedLayoutIntent) {
 type LaterRestore = ReturnType<typeof readAuthorityRestoreJournal>;
 
 function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: FixedLayoutActivation, members?: readonly string[], restore?: LaterRestore) {
-  const { paths, current, pin } = source;
+  const { store, paths, current, pin } = source;
   if (current.generation < plan.preAuthorityGeneration + 1 || pin.upgrade) throw new StoreWitnessRefused("stale");
   checkEnrollment(StoreWitnessRefused, paths, current);
   const published = readSignedWitness(StoreWitnessRefused, paths, "witness", StoreWitnessSchema);
@@ -60,8 +60,14 @@ function assertLaterPublication(source: ReturnType<typeof layoutStore>, plan: Fi
   const next = pin.pending;
   if (!next) {
     if (!same(published, current)) throw new StoreWitnessRefused("stale");
+    const lock = readPrivateFile(join(store.control, paths.lock), { label: "lock", maxBytes: 4_096 });
+    if (lock) {
+      if (!members || removed || restore) throw new StoreWitnessRefused("unproved");
+      assertPrivateFileLockBytes(lock.bytes);
+    }
     return;
   }
+  if (fileStatus(join(store.control, paths.lock), true)) throw new StoreWitnessRefused("unproved");
   if (!members || removed || !same(published, current) && !same(published, next)) throw new StoreWitnessRefused("transition");
   assertLaterSuccessor(source, restore);
 }
@@ -80,13 +86,15 @@ function assertLaterSuccessor({ store, pin, current }: ReturnType<typeof layoutS
 export function needsLayoutConversion(intent: FixedLayoutIntent, laterMembers?: () => readonly string[], restore?: LaterRestore) {
   const sources = intent.profiles.map(plan => {
     const source = layoutStore(intent, plan.profileId);
-    if (fileStatus(join(source.store.control, source.paths.lock), true)) throw new StoreWitnessRefused("unproved");
     if (source.current.version === 1 && originalVersion(intent, plan.profileId) !== 1) throw new StoreWitnessRefused("replay");
     return { plan, source };
   });
   if (sources.some(({ source }) => source.current.version === 1)) {
     if (restore) throw new Error("fixed-layout-restore-pending");
-    for (const { plan, source } of sources) conversionMarker(source, signedPublication(source, plan));
+    for (const { plan, source } of sources) {
+      if (fileStatus(join(source.store.control, source.paths.lock), true)) throw new StoreWitnessRefused("unproved");
+      conversionMarker(source, signedPublication(source, plan));
+    }
     return true;
   }
   const members = laterMembers?.();
