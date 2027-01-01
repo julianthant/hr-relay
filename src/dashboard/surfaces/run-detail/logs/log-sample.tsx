@@ -8,6 +8,7 @@ import { queueRowTitle, type LinkedRunWire } from "../../queue/queue-model.js";
 import { LogPanel, type LogPanelBody, type LogPanelHeader } from "../log-panel.js";
 import type { RunSummary } from "../data/run-data-model.js";
 import { StartedByLine } from "../run-state-chips.js";
+import type { useRunViewState } from "../run-view-model.js";
 import { RunReview } from "../review/review.js";
 import { ReviewDialog } from "../review/review-dialog.js";
 import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
@@ -77,8 +78,8 @@ function bodyOf(input: BodyInput): LogPanelBody {
   };
 }
 
-export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: {
-  selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
+export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked, viewState }: {
+  selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm; viewState?: ReturnType<typeof useRunViewState> } & ServedNavigation) {
   const data = useRunLogData(selection, confirm, initialStepId);
   const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
   const { snapshot, state, retryable, error, onChildRetry, onBatchMemberRetry } = resource;
@@ -104,7 +105,7 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   }),
     [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview, duoWait, shown.waitStepId, selection.row]);
   const title = selection.row.logTitle ?? snapshot?.detail.header.title ?? queueRowTitle(selection.row);
-  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline}
+  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline} viewState={viewState}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>

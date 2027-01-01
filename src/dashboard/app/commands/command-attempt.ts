@@ -1,5 +1,16 @@
 import { attemptTransition,commandAttemptView,type AttemptMove,type AttemptPhase,type AttemptSettlement } from "./command-outcome.js";
-import type { CommandExecutionScope,CommandOutcome,RetainedCommandAttempt,RetainedCommandRequest } from "./command-executor.js";
+import type { BulkRunCommandRequest, DashboardCommandRequest } from "../../../rules/commands/commands.js";
+import type { CommandExecutionScope,CommandOutcome } from "./command-executor.js";
+import { lockKey } from "./command-lock.js";
+
+export type RetainedCommandRequest = DashboardCommandRequest | BulkRunCommandRequest;
+export interface RetainedCommandAttempt {
+  readonly request: RetainedCommandRequest;
+  readonly body: string;
+  readonly scope: CommandExecutionScope;
+  readonly state: "pending" | "settled";
+  readonly outcome?: CommandOutcome;
+}
 
 export interface Attempt {
   readonly request: RetainedCommandRequest;
@@ -34,6 +45,15 @@ export function draftAttempt(request: RetainedCommandRequest, scope: CommandExec
 
 export function retainedAttempt({ request, body, scope, state, outcome }: Attempt): readonly RetainedCommandAttempt[] {
   return state === "absent" ? [] : [Object.freeze({ request, body, scope, state, ...(outcome === undefined ? {} : { outcome }) })];
+}
+
+export function resolveAttempt(attempt: Attempt, outcome: CommandOutcome, reservations: AttemptReservations): CommandOutcome | undefined {
+  if ("targets" in attempt.request) return undefined;
+  const step = attemptTransition(attempt.state, { type: "resolve", retained: commandAttemptView(attempt), outcome });
+  if ("refused" in step) return undefined;
+  enter(attempt, step);
+  reservations.free(lockKey(attempt.request), attempt);
+  return attempt.outcome;
 }
 
 function releases(step: AttemptSettlement, outcome: CommandOutcome): boolean {
