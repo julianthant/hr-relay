@@ -1,4 +1,4 @@
-import { authorizeLaunchRetry } from "../start/recovery-plan.js";
+import { failedLaunchRetryAvailable } from "../lifecycle/failed-launch.js";
 import { selectNewRunIdentity } from "../settings/run-settings.js";
 import { workflowPreflightScope } from "../start/preflight-scope.js";
 import { launchRefusal } from "../start/launch-modes.js";
@@ -15,7 +15,7 @@ import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
@@ -48,19 +48,13 @@ export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkfl
   if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 
-export function launchRetryPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
-  return withCanonicalRunCommandScope(repositories, request,
-    () => ({ scope: failedLaunchRetryScope(dependencies, repositories, request), needsOcr: false }));
-}
-
-function failedLaunchRetryScope(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
+export function failedLaunchRetryScope(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
   const run = requireRun(repositories, request, request.target.runId);
   if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure === undefined) return undefined;
   if (run.version !== request.target.expectedVersion) conflict(request, run.version, "run version changed");
   const descriptor = requireStoredRunWorkflow(dependencies, request, run);
   requireDescriptorMatchesEnvelope(request, descriptor, run);
-  const commandId = lifecycleCommandId("operator-retry", request.commandId);
-  if (!authorizeLaunchRetry(repositories, run, descriptor, { commandId, sourceCommandId: request.commandId })) {
+  if (request.requestedBy !== LOCAL_OPERATOR_ACTOR_ID || !failedLaunchRetryAvailable(repositories, run, descriptor)) {
     reject(request, "policy-refused", "run policy refuses this operation");
   }
   const value = run.input.parsed?.value;

@@ -13,8 +13,10 @@ import { default as assert } from "node:assert/strict";
 import { afterAll, it } from "vitest";
 import { createRuntimePreflightRunners } from "../../../../src/backend/app/preflight/runtime-runners.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
+import { createOperatorCommandIngress } from "../../../../src/backend/runs/commands/operator-command-ingress.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { type RuntimeCapability } from "../../../../src/models/preflight/preflight-contract.js";
+import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { PreflightAdmissionRefusal, PreflightEvidenceExpiredError } from "../../../../src/rules/preflight/preflight-admission.js";
 import { PreflightRunnerTimeoutError } from "../../../../src/models/preflight/preflight.js";
@@ -83,30 +85,35 @@ for (const delayMs of [60_000, 300_000]) it(`Start refreshes readiness through t
   } finally { await dispose(); }
 });
 
+async function expiredLaunch() {
+  const h = await harness();
+  await h.plans.prepare?.(h.ingress, signal());
+  const plan = h.plans.plan(h.ingress);
+  const start = StartCommandRequestSchema.parse(h.command(plan));
+  const { authority } = h.database;
+  const result = await h.service.submit(start);
+  assert.ok(result.state === "applied");
+  const [queued] = authority.runs.listByWorkflow(plan.workflowId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const roster = h.database.withAuthorityTransaction(repositories => [admitFixtureSlot(repositories, plan.workflowId, 1, h.clock.now().toISOString())]);
+  RunRecordService.failedLaunchPort(h.lifecycle)({ submitted: { request: start, result }, candidates: [queued], roster, reason: "ready-timeout" });
+  const runId = queued.envelope.runId;
+  const source = authority.runs.get(runId);
+  assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.launchFailure);
+  const scope = h.preflight.runScope(source.envelope);
+  assert.doesNotThrow(() => h.preflight.admission.assertReady(scope));
+  const advance = () => {
+    h.clock.advanceWall(60_001);
+    h.clock.advanceMonotonic(60_001);
+  };
+  advance();
+  assert.throws(() => h.preflight.admission.assertReady(scope), PreflightEvidenceExpiredError);
+  return { h, plan, authority, runId, source, advance };
+}
+
 it("prepares expired failed-launch Retry once and preserves refusal, source, and successor evidence", async () => {
   try {
-    const h = await harness();
-    await h.plans.prepare?.(h.ingress, signal());
-    const plan = h.plans.plan(h.ingress);
-    const start = StartCommandRequestSchema.parse(h.command(plan));
-    const { authority } = h.database;
-    const result = await h.service.submit(start);
-    assert.ok(result.state === "applied");
-    const [queued] = authority.runs.listByWorkflow(plan.workflowId);
-    assert.ok(queued?.lifecycle.state === "queued");
-    const roster = h.database.withAuthorityTransaction(repositories => [admitFixtureSlot(repositories, plan.workflowId, 1, h.clock.now().toISOString())]);
-    RunRecordService.failedLaunchPort(h.lifecycle)({ submitted: { request: start, result }, candidates: [queued], roster, reason: "ready-timeout" });
-    const runId = queued.envelope.runId;
-    const source = authority.runs.get(runId);
-    assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.launchFailure);
-    const scope = h.preflight.runScope(source.envelope);
-    assert.doesNotThrow(() => h.preflight.admission.assertReady(scope));
-    const advance = () => {
-      h.clock.advanceWall(60_001);
-      h.clock.advanceMonotonic(60_001);
-    };
-    advance();
-    assert.throws(() => h.preflight.admission.assertReady(scope), PreflightEvidenceExpiredError);
+    const { h, plan, authority, runId, source, advance } = await expiredLaunch();
     const retry = () => ({ commandId: randomUUID(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",
       source: "run-detail", family: "run", type: "retry", target: { runId, expectedVersion: source.version } });
     const denied = retry(), initialProbes = h.probes.length;
@@ -148,6 +155,76 @@ it("prepares expired failed-launch Retry once and preserves refusal, source, and
     const settledProbes = h.probes.length;
     assert.equal((await secondService.submit(permitted)).state, "already-applied");
     assert.equal(h.probes.length, settledProbes);
+  } finally { await dispose(); }
+});
+
+it("refreshes expired failed-launch Bulk Retry readiness and replays children under their accepted parents", async () => {
+  try {
+    const { h, plan, authority, runId, source, advance } = await expiredLaunch();
+    const unexpectedAnswer = (): never => { throw new Error("Bulk Retry must not resolve a gate answer"); };
+    const ingress = createOperatorCommandIngress({ clock: h.clock, journal: authority.commands, protectedCommandAcceptedAt: () => undefined,
+      bulkAcceptances: { withTransaction: work => h.database.withAuthorityTransaction(repos => work({ get: repos.commands.getBulk, insert: repos.commands.acceptBulk })) },
+      resolveIdentityGateAnswer: unexpectedAnswer, resolveGateArmAnswer: unexpectedAnswer });
+    const target = { runId, expectedVersion: source.version };
+    const bulk = (bulkCommandId = randomUUID()) => ({ commandId: bulkCommandId, bulkCommandId, family: "run", type: "retry",
+      requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", mode: "best-effort", targets: [target] });
+    const submit = (request: ReturnType<typeof bulk>) => ingress.executeBulk(request, accepted => h.service.executeBulk(accepted));
+
+    const blocked = bulk(), initialProbes = h.probes.length, initialPublications = h.publications;
+    h.faults.add("endpoint.ucpath.prod");
+    const refused = await submit(blocked);
+    assert.ok(refused.state === "vector");
+    const [denial] = refused.results;
+    assert.ok(denial?.outcome === "refused" && denial.code === "capability-unavailable");
+    assert.equal(authority.commands.parentId(denial.commandId), blocked.bulkCommandId);
+    assert.deepEqual(authority.commands.getBulk(blocked.bulkCommandId)?.request, blocked);
+    const refusedAudit = authority.commandAudits.findByCommand(denial.commandId)?.result;
+    assert.ok(refusedAudit?.state === "rejected" && refusedAudit.code === denial.code);
+    assert.ok(h.probes.slice(initialProbes).includes("endpoint.ucpath.prod"));
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), [source]);
+
+    advance();
+    h.faults.clear();
+    const refusedProbes = h.probes.length;
+    assert.deepEqual(await submit(blocked), refused);
+    assert.equal(h.probes.length, refusedProbes);
+    assert.equal(h.publications, initialPublications);
+    const healthy = bulk();
+    const applied = await submit(healthy);
+    assert.ok(applied.state === "vector");
+    const [first] = applied.results;
+    assert.ok(first?.outcome === "applied" && !first.replayed);
+    assert.ok(h.probes.slice(refusedProbes).includes("endpoint.ucpath.prod"));
+    const accepted = authority.commands.getBulk(healthy.bulkCommandId);
+    assert.deepEqual(accepted?.request, healthy);
+    assert.ok(accepted);
+    const child = deriveBulkChildCommand(accepted.request, target);
+    assert.equal(first.commandId, child.commandId);
+    assert.equal(authority.commands.parentId(child.commandId), healthy.bulkCommandId);
+    assert.deepEqual(authority.commands.listBulkChildren(healthy.bulkCommandId).map(row => row.request), [child]);
+    const appliedAudit = authority.commandAudits.findByCommand(child.commandId);
+    assert.ok(appliedAudit?.result.state === "applied");
+    const afterRetry = authority.runs.listByWorkflow(plan.workflowId);
+    assert.equal(afterRetry.length, 2);
+    const successor = afterRetry.find(run => run.envelope.retryOf === runId);
+    assert.ok(successor?.lifecycle.state === "queued");
+    assert.equal(successor.envelope.attempt, source.envelope.attempt + 1);
+    assert.equal(successor.sessionId, source.sessionId);
+    assert.equal(successor.envelope.configSnapshotId, source.envelope.configSnapshotId);
+    assert.deepEqual(authority.runs.get(runId), source);
+    const settledProbes = h.probes.length;
+    advance();
+    const replay = await submit(healthy);
+    assert.ok(replay.state === "vector");
+    const [again] = replay.results;
+    assert.ok(again?.outcome === "applied" && again.replayed);
+    assert.equal(again.commandId, child.commandId);
+    assert.deepEqual(authority.commands.getBulk(healthy.bulkCommandId), accepted);
+    assert.deepEqual(authority.commandAudits.findByCommand(child.commandId), appliedAudit);
+    assert.equal(h.probes.length, settledProbes);
+    assert.equal(h.publications, initialPublications + 1);
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), afterRetry);
+    assert.deepEqual(afterRetry.flatMap(run => authority.writeIntents.listByRun(run.envelope.runId)), []);
   } finally { await dispose(); }
 });
 

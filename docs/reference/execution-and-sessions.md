@@ -948,8 +948,10 @@ Relay verifies the original command, lifecycle evidence, workflow and configurat
 prepares fresh readiness evidence for the failed-launch Retry before opening the enqueue
 transaction. The transaction rechecks authority and readiness before creating a successor.
 A blocked check leaves the interrupted run in place. Replaying the same Retry returns its
-recorded outcome without new readiness probes. Retry keeps the original session. Any later attempt for the same
-workflow and item closes Retry on the original run, even in another session or after deletion.
+recorded outcome without new readiness probes. Bulk Retry follows the same checks for
+each run and keeps each command bound to its original batch. Retry keeps the original
+session. Any later attempt for the same workflow and item closes Retry on the original
+run, even in another session or after deletion.
 
 While any capacity
 step for a workflow is unsettled, that workflow's members that are not live are served as starting and
