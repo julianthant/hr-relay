@@ -8,7 +8,7 @@ import { testProcessImport } from "../../compiled-process.js";
 
 const WitnessStopOrigin = z.enum(["witness-write-admission-release-unproved", "witness-write-exit-code-1", "health-observation-stopped"]);
 const TraceEvent = z.enum([
-  ...WitnessStopOrigin.options, "parent-stop-refused",
+  ...WitnessStopOrigin.options, "parent-stop-refused", "parent-lifetime-closed",
   "health-abort", "parent-request-received", "parent-grant-send", "parent-grant-send-ok", "parent-grant-send-error",
   "parent-ready-received", "parent-failed-received", "parent-cancel-send", "parent-cancel-send-ok", "parent-cancel-send-error",
   "parent-records-send", "parent-records-send-ok", "parent-records-send-error", "parent-disconnected", "parent-close-0", "parent-close-1", "parent-close-other",

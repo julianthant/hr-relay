@@ -157,17 +157,18 @@ function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopL
 }
 
 const lifetime = await RuntimeLifetimeLock.acquire(0);
-if (fault === "witness-admission-cancel" || fault === "witness-admission-silent") {
-  const trace = join(barrier, "witness-admission-trace");
+const witnessTrace = fault === "witness-admission-cancel" || fault === "witness-admission-silent"
+  ? join(barrier, "witness-admission-trace") : undefined;
+if (witnessTrace !== undefined) {
   const assertClosed = lifetime.assertOwnedChildClosed.bind(lifetime);
   mock.method(lifetime, "assertOwnedChildClosed", (child: Parameters<typeof assertClosed>[0]) => {
     const witness = child.spawnargs.some(arg => arg.endsWith("/witness-write-worker.ts"));
     try { assertClosed(child); }
     catch (error) {
-      if (witness) appendFileSync(trace, "parent-closure-unproved\n", { mode: 0o600 });
+      if (witness) appendFileSync(witnessTrace, "parent-closure-unproved\n", { mode: 0o600 });
       throw error;
     }
-    if (witness) appendFileSync(trace, "parent-closure-proved\n", { mode: 0o600 });
+    if (witness) appendFileSync(witnessTrace, "parent-closure-proved\n", { mode: 0o600 });
   });
 }
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
@@ -223,3 +224,4 @@ try {
     throw error;
   });
 } finally { await lifetime.close(); }
+if (witnessTrace !== undefined) appendFileSync(witnessTrace, "parent-lifetime-closed\n", { mode: 0o600 });

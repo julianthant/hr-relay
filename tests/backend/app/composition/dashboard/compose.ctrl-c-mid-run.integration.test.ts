@@ -6,10 +6,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
+import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { resolveConfigWithProvenance } from "../../../../../src/backend/app/config/resolve.js";
 import { executeSettingsCommand } from "../../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../../src/backend/runs/commands/settings-service.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
+import { readLocalDebugLog } from "../../../../../src/backend/storage/events/local-debug-log.js";
 import { StoppedAuthorityBackupManifestSchema } from "../../../../../src/backend/storage/sqlite/recovery-contracts.js";
 import { subscribeDashboardDay } from "../../../../../src/dashboard/client/subscriptions/subscription.js";
 import { createDashboardTransport } from "../../../../../src/dashboard/client/transport.js";
@@ -556,7 +558,13 @@ it.skipIf(process.platform === "win32").each(["witness-admission-cancel", "witne
     assert.ok(events.includes("parent-closure-proved"), diagnostics());
     assert.ok(!events.some(event => event.startsWith("parent-records-send") || event.startsWith("helper-failed-send")
       || event === "parent-failed-received" || event === "parent-closure-unproved" || event === "helper-barrier-expired"), diagnostics());
-    assert.doesNotMatch(output(), /unhandled-rejection|UnhandledPromiseRejection/iu);
+    assert.equal(events.at(-1), "parent-lifetime-closed", diagnostics());
+    assert.doesNotMatch(output(), /unhandled-rejection|UnhandledPromiseRejection|uncaught-exception|shutdown diagnostic unavailable/iu);
+    const boot = readLocalDebugLog(join(f.workspace, rebuildRuntimeIsolation.stateRoot));
+    const failedStages = (boot.state === "present" ? boot.records : []).flatMap(({ payload: { event } }) =>
+      event.phase === "failed" && (event.area === "dashboard-shutdown" || event.area === "dashboard-process")
+        ? [{ area: event.area, reason: event.reason }] : []);
+    assert.deepEqual(failedStages, [], diagnostics());
 
     if (silent) {
       assert.ok(events.includes("helper-fixture-exit"), diagnostics());
