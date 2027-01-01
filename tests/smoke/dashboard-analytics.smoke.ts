@@ -192,6 +192,29 @@ async function keepsAssistantDatesClear({ dashboard, page }: { dashboard: Dashbo
   expect(box.y + box.height + 2).toBeLessThanOrEqual(area.y + area.height);
 }
 
+async function keepsRunsReachable({ dashboard, page }: { dashboard: DashboardPage; page: Page }) {
+  await dashboard.open();
+  await dashboard.openDataPage("Analytics");
+  const runs = page.getByRole("region", { name: "Runs history", exact: true });
+  const chart = runs.getByRole("figure", { name: "Runs per day" });
+  const cells = chart.getByRole("gridcell");
+  await runs.getByText("30d", { exact: true }).click();
+  await expect(cells).toHaveCount(30);
+  await cells.first().focus();
+  await page.keyboard.press("End");
+  await expect(cells.last()).toBeFocused();
+  await expect(cells.last()).toHaveAttribute("aria-selected", "true");
+  await runs.getByText("7d", { exact: true }).click();
+  await expect(cells).toHaveCount(7);
+  await expect(chart.locator('[role="gridcell"][tabindex="0"]')).toHaveCount(1);
+  await runs.getByRole("button", { name: "All workflows", exact: true }).or(chart.locator("dl button")).last().focus();
+  await page.keyboard.press("Tab");
+  await expect(cells.first()).toBeFocused();
+  await expect(cells.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("ArrowRight");
+  await expect(cells.nth(1)).toBeFocused();
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`analytics at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
@@ -200,28 +223,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     test("Runs shows grouped medians for all workflows and a selected workflow", inspectsGroupedRunTimes);
 
-    test("Runs remains reachable by Tab after shrinking the selected period", async ({ dashboard, page }) => {
-      await dashboard.open();
-      await dashboard.openDataPage("Analytics");
-      const runs = page.getByRole("region", { name: "Runs history", exact: true });
-      const chart = runs.getByRole("figure", { name: "Runs per day" });
-      const cells = chart.getByRole("gridcell");
-      await runs.getByText("30d", { exact: true }).click();
-      await expect(cells).toHaveCount(30);
-      await cells.first().focus();
-      await page.keyboard.press("End");
-      await expect(cells.last()).toBeFocused();
-      await expect(cells.last()).toHaveAttribute("aria-selected", "true");
-      await runs.getByText("7d", { exact: true }).click();
-      await expect(cells).toHaveCount(7);
-      await expect(chart.locator('[role="gridcell"][tabindex="0"]')).toHaveCount(1);
-      await runs.getByRole("button", { name: "All workflows", exact: true }).or(chart.locator("dl button")).last().focus();
-      await page.keyboard.press("Tab");
-      await expect(cells.first()).toBeFocused();
-      await expect(cells.first()).toHaveAttribute("aria-selected", "true");
-      await page.keyboard.press("ArrowRight");
-      await expect(cells.nth(1)).toBeFocused();
-    });
+    test("Runs remains reachable by Tab after shrinking the selected period", keepsRunsReachable);
 
     test("each Analytics period fits the pane with both calendar fields open", async ({ dashboard, page }) => {
       await dashboard.open();

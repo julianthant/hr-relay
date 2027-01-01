@@ -21,7 +21,9 @@ function watchInspection(plot: HTMLElement, clear: () => void) {
     if (event.target instanceof Node && !plot.contains(event.target)) clear();
   };
   const escape = (event: globalThis.KeyboardEvent) => {
-    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) clear();
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    event.preventDefault();
+    clear();
   };
   document.addEventListener("pointerdown", outside);
   document.addEventListener("keydown", escape);

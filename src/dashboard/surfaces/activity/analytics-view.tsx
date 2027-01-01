@@ -103,8 +103,8 @@ const unavailableActionClass = "aria-disabled:pointer-events-none aria-disabled:
 function preventRunActivation(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key === "Enter" || event.key === " ") event.preventDefault();
 }
-
-function Figure({ label, status, value, note, onOpen, locked = false, inspecting }: { label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean; inspecting?: boolean }) {
+function Figure({ label, status, value, note, onOpen, locked = false, inspecting }: {
+  label: string; status?: DsStatus; value: string; note?: string; onOpen?: () => void; locked?: boolean; inspecting?: boolean }) {
   const number = <span className={`${dsText.display} tabular-nums text-ui-primary`}>{value}</span>;
   return <div className="min-w-0">
     <dt className="flex items-center gap-2 text-body text-ui-secondary">{status && <span aria-hidden className="pointer-events-none flex shrink-0"><StatusDot status={status} /></span>}{label}</dt>

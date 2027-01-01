@@ -193,7 +193,7 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
       freshCell.focus();
       freshCell.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
     });
-    assert.equal(document.activeElement, freshCell.nextElementSibling);
+    assert.ok(document.activeElement === freshCell.nextElementSibling);
     assert.equal(freshCell.nextElementSibling?.getAttribute("aria-selected"), "true");
     await act(async () => freshCell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
     assert.equal(freshCell.getAttribute("aria-selected"), "true");

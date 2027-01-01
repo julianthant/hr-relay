@@ -59,6 +59,16 @@ it("inspects Runs days while links and the export caption keep the selected peri
     assert.equal(shown(), period);
     assert.deepEqual(figures(), full);
 
+    await act(async () => occupied.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    assert.equal(shown(), day);
+    const escape = () => new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    const dismiss = escape();
+    await act(async () => document.body.dispatchEvent(dismiss));
+    assert.ok(dismiss.defaultPrevented);
+    assert.equal(shown(), period);
+    assert.deepEqual(figures(), full);
+    assert.ok(document.body.dispatchEvent(escape()));
+
     await act(async () => occupied.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
     await act(async () => occupied.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, pointerType: "touch", relatedTarget: document.body })));
     assert.equal(shown(), day);
@@ -77,10 +87,10 @@ it("inspects Runs days while links and the export caption keep the selected peri
     assert.equal(dates.getAttribute("aria-label"), `${period} · Last 7 days Dates`);
     assert.equal(dates.getAttribute("aria-description"), null);
     await act(async () => occupied.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })));
-    assert.equal(document.activeElement, cells[0]);
+    assert.ok(document.activeElement === cells[0]);
     assert.equal(shown(), emptyLabel);
     await act(async () => cells[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    assert.equal(document.activeElement, cells[0]);
+    assert.ok(document.activeElement === cells[0]);
     assert.equal(shown(), period);
     assert.deepEqual(figures(), full);
 
