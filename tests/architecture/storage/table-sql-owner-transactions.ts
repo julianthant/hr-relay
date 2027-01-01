@@ -46,7 +46,7 @@ export const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
     "withReadSnapshot: BEGIN": "Pins a sidecar reader's cursor and log rows to one snapshot.",
     "openSidecar: BEGIN IMMEDIATE": "Creates the log schema and owner record together.",
     "apply: BEGIN": "Reads the committed state batch from one authority version.",
-    "writeBatch: BEGIN IMMEDIATE": "Applies a log mutation batch and advances its cursor atomically.",
+    "writeBatch: BEGIN IMMEDIATE": "Commits each log batch and cursor atomically. For run-scoped pruning, also reserves the state writer from the terminal owner recheck through sidecar commit.",
   },
   [`${SQLITE}readonly-authority-snapshot.ts`]: {
     "withReadonlyAuthoritySnapshot: BEGIN": "Pins the isolated copy's rows and metadata while the reader runs.",

@@ -1006,7 +1006,16 @@ request values and private file paths are omitted. HTTP responses retain the cat
 A request whose client disconnected records `request-disconnected` and its cause rows without an
 HTTP status, so a cancelled transfer is never logged as a delivered 500.
 
-`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps, and expire after 7 days (`DEBUG_EVENT_RETENTION_DAYS`) unless pinned or scoped to a run that is not terminal. Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+`logs/debug-events.ts` is the debug event writer. Debug events live in their own `debug_events` table with their own cursor, outside the timeline and the change log, so a debug write wakes no timeline or run reader. Severity is derived from the persisted phase, reason and HTTP status for terminal output and diagnostics reads; no level is stored. Events retain redacted text and per-category size caps. Cleanup skips pinned events and checks unpinned events for expiry after 7 days (`DEBUG_EVENT_RETENTION_DAYS`). Development backend and worker launches mirror inserted events to stderr with time, level, category, phase, code, area, reason and structural IDs. HTTP events also retain method, registered route template and status in that mirror. Client routes, messages, stacks and request values stay out of the mirror. Production builds do not mirror.
+
+Cleanup processes the timeline and debug logs in separate transactions, in that order.
+For run-scoped events, each sidecar stages deletions only when the read-only state connection confirms the run is terminal.
+Before committing any such deletions, a separate connection reserves the `state.db` writer with `BEGIN IMMEDIATE`.
+It verifies the file and profile binding, then rechecks both the stored state and lifecycle of every affected run.
+The reservation blocks competing writers through the sidecar commit.
+If a retry requeues a run between the two checks, the sidecar rolls back its pending deletions.
+For a run with an expired timeline note and debug event, a requeue before timeline cleanup preserves both.
+A requeue between the timeline commit and debug cleanup preserves only the debug event, even after replay.
 
 The shared HTTP response observer records returned refusals, failures and uncertain outcomes, including HTTP 200 envelopes, and failures mapped by the thrown-error handler. It records the registered route template and approved codes, never body values. Asynchronous ChatGPT authorization, worker process/transfer faults and provider failures use the same writer at their terminal owner. A logging failure remains a named unavailable response or retained runtime failure. Asynchronous authorization retains its original completion separately from a diagnostic fault; completion readback shows the catalogued `LOGGING_UNAVAILABLE` error without an unobserved rejection or authorization retry.
 
