@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { act, createElement, useState } from "react";
 import { afterEach, it, vi } from "vitest";
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
+import { applyNotificationReads } from "../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import type { InboxWiring } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
-import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
+import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../src/models/config/settings.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
+import { sampleInbox } from "../../support/fixtures/dashboard/notifications-preview.js";
 import { notificationsSample } from "../../support/fixtures/dashboard/notifications-sample.js";
 import { notificationJourney } from "../../support/fixtures/dashboard/notification-journey.js";
+import { typeDateKeys } from "../../support/helpers/dashboard/date-keys.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
 
@@ -28,7 +33,7 @@ type FetchImpl = NonNullable<Parameters<typeof createDashboardClient>[0]["fetchI
 
 function controlledReads(origin: string) {
   type Hold = { path: string; release: PromiseWithResolvers<void>; decoded: PromiseWithResolvers<void>; request?: RequestInit };
-  let next: Hold | undefined;
+  let next: Hold | undefined, busy: string | undefined;
   const paths: string[] = [];
   let commands = 0;
   const fetchImpl: FetchImpl = async (url, init) => {
@@ -36,6 +41,10 @@ function controlledReads(origin: string) {
     const path = pathname + search;
     paths.push(path);
     if (pathname === "/api/v1/commands") commands++;
+    if (busy === path) {
+      busy = undefined;
+      return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic notification read refusal", retryable: true }, { status: 503 });
+    }
     const hold = next?.path === path ? next : undefined;
     if (hold !== undefined) next = undefined;
     const headers = new Headers(init?.headers);
@@ -60,6 +69,7 @@ function controlledReads(origin: string) {
       next = held;
       return held;
     },
+    refuseOnce(path: string) { busy = path; },
     count: (path: string) => paths.filter(candidate => candidate === path).length,
     commands: () => commands,
   };
@@ -69,6 +79,7 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   const { prepare, notificationId, runId, day } = notificationJourney();
   const relay = await world.open(undefined, undefined, prepare);
   const reads = controlledReads(relay.origin);
+  const { header } = await relay.client.runDetail(runId);
   const bell = () => relay.press(() => document, /^Notifications,/u);
   const notice = () => relay.press(panel, /Run failed/u);
   const target = `/api/v1/notifications/${notificationId}/target`;
@@ -133,55 +144,69 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   await show("hidden");
   await notice();
   assert.equal(reads.count(target), 2);
+  reads.refuseOnce(target);
   await show("visible");
-  await relay.waitFor(() => selected() === runId || undefined, "the verified run route");
-  await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
+  await relay.waitFor(() => [...panel()?.querySelectorAll('[role="status"]') ?? []].find(status => status.textContent === "Could not open this run"),
+    "the visible target refusal");
   assert.equal(reads.count(target), 3);
-  assert.equal(reads.count(historical), 2);
+  assert.equal(reads.count(historical), 1);
+  unread();
+
+  reads.refuseOnce(historical);
+  await notice();
+  await relay.waitFor(() => selected() === runId || undefined, "the verified run route after retry");
+  await relay.waitFor(() => {
+    const logs = document.querySelector('[aria-label="Selected run logs"]');
+    return logs?.querySelector('[aria-label="Run logs"]') && logs.textContent?.includes(header.title) ? logs : undefined;
+  }, "the selected run in visible Logs");
+  assert.equal(new URLSearchParams(window.location.search).get("day"), day);
+  assert.equal(panel(), null);
+  await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the one acknowledged notice");
+  assert.equal(reads.count(target), 4);
+  assert.equal(reads.count(historical), 3);
   assert.equal(reads.commands(), 1);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
 function useSampleSettingsNotice(): InboxWiring {
-  const [read, setRead] = useState(false);
+  const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
   const sample = notificationsSample("centre");
   assert(sample.state === "ready");
-  const items = sample.items.filter(item => item.kind === "chatgpt" && !item.read).map(item => ({ ...item, read }));
-  return {
-    state: { state: "ready", items, pinned: [] },
-    notice: "",
-    canAct: () => true,
-    canClear: () => false,
-    async readAll() {},
-    async clear() { return false; },
-    async clearAll() { return false; },
-    open: (item, navigation) => navigation.navigate(item.destination, () => {
-      navigation.opened();
-      setRead(true);
-    }, navigation.refused, navigation),
-    onPublication: () => () => {},
-  };
+  const base = { ...sample, items: sample.items.filter(item => item.kind === "chatgpt" && !item.read), pinned: [] };
+  return sampleInbox(applyNotificationReads(base, reads), base, setReads);
 }
 
 const sampleComposition = () => ({
   ...PRODUCT_WORKFLOW_COMPOSITION, harness: { useInbox: useSampleSettingsNotice },
 });
 
+async function seedJobEndDate(client: DashboardClient) {
+  const { currentFiscalYear, revision } = await client.editableSettings();
+  const path = `annualDates.FY${String(currentFiscalYear)}.jobEndDate`;
+  const date = `06/29/${String(currentFiscalYear)}`;
+  const patch: SettingsPatch = { [path]: { set: date } };
+  const outcome = await client.applySettings({
+    commandId: randomUUID(), family: "settings", type: "apply-settings", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: systemClock.now().toISOString(), target: { expectedRevision: revision },
+    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+  });
+  assert.equal(outcome.state, "applied");
+  return { path, date, unfinished: `06/dd/${String(currentFiscalYear)}` };
+}
+
 it("keeps the dirty Settings draft and sample notice unread when discard is confirmed while hidden", async () => {
   const relay = await world.open();
+  const { path, date, unfinished } = await seedJobEndDate(relay.client);
   const reads = controlledReads(relay.origin);
   window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&settings=general`);
   await screen.mountSurface(reads.client, createElement(DashboardApp, { workflowComposition: sampleComposition }));
-  const field = () => document.querySelector<HTMLInputElement>('[data-settings-path^="annualDates."] input[type="date"]');
-  const date = await relay.waitFor(field, "the real Settings date field");
-  const originalValue = date.value;
-  const changedValue = originalValue === "2027-06-29" ? "2027-06-28" : "2027-06-29";
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, changedValue);
-    date.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  assert.equal(date.value, changedValue);
+  const part = (key: string) => document.querySelector<HTMLElement>(`[data-settings-path="${path}"] [role="spinbutton"][data-type="${key}"]`);
+  const shown = () => ["month", "day", "year"].map(key => part(key)?.textContent).join("/");
+  await relay.waitFor(() => shown() === date || undefined, "the saved Settings date segments");
+  await typeDateKeys(part("day") ?? assert.fail("Missing Settings day segment"), ["Backspace", "Backspace"], false);
+  assert.equal(shown(), unfinished);
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
 
   const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
   const show = (value: DocumentVisibilityState) => act(async () => {
@@ -196,18 +221,21 @@ it("keeps the dirty Settings draft and sample notice unread when discard is conf
   await relay.press(() => document, /^Notifications, 1 unread$/u);
   await openSample();
   await relay.waitFor(confirm, "the dirty Settings confirmation");
+  assert.equal(shown(), unfinished);
   await show("hidden");
   await discard();
   assert.equal(settingsTarget(), null);
-  assert.equal(field()?.value, changedValue);
+  assert.equal(shown(), unfinished);
   assert.ok(panel()?.querySelector('[data-unread="true"]'));
   assert.equal(reads.commands(), 0);
 
   await show("visible");
   await openSample();
+  await relay.waitFor(confirm, "the fresh visible discard confirmation");
+  assert.equal(shown(), unfinished);
   await discard();
   await relay.waitFor(() => settingsTarget() === "chatgpt.account" || undefined, "the opened ChatGPT Settings destination");
-  assert.equal(field()?.value, originalValue);
+  assert.equal(shown(), date);
   assert.ok(document.querySelector('button[aria-label="Notifications, 0 unread"]'));
   assert.equal(reads.commands(), 0);
   assert.equal(relay.stored.writeIntents(), 0);
