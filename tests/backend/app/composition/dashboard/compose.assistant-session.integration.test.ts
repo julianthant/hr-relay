@@ -33,6 +33,8 @@ import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugi
 import { createAssistantController, useAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
 import { AssistantReplyParts } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { createAssistantHistory } from "../../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
+import { ChatGptAccountContext } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { assistantConnectedAccount } from "../../../../support/fixtures/dashboard/assistant-connected-account.js";
 import type { AssistantTypedProposalPorts } from "../../../../../src/backend/assistant/typed-proposals.js";
 import { readFixtureAuthority } from "./compose.assistant-harness.js";
 
@@ -238,7 +240,9 @@ it.each([
       const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
       return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; } });
     }
-    await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin, beforeUnmount: () => { abort.abort(); } }, () => createElement(OpenConversation), async ({ host }) => {
+    const renderConversation = () => createElement(ChatGptAccountContext.Provider, { value: assistantConnectedAccount }, createElement(OpenConversation));
+    await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin, beforeUnmount: () => { abort.abort(); } }, renderConversation, async ({ host }) => {
+      assert.equal(controller.canCompose, true);
       const started = () => host.querySelector<HTMLAnchorElement>('.reply-list tbody a');
       await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
       await vi.waitFor(async () => {
