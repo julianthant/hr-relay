@@ -106,6 +106,13 @@ function modelHold(model: NonNullable<ModelStream["model"]>, close: (owner: Stre
   };
 }
 
+type OpeningHandoff = Pick<OpeningBaseline, "resumed" | "panelRevision">;
+
+function openingBaseline(owner: StreamOutbox, opening: OpeningHandoff, projection: Sources["projection"]): OpeningBaseline {
+  const frame = owner.entries?.find(entry => entry.kind === "snapshot")?.frame;
+  return { position: frame?.position ?? projection.position(), processRevision: frame?.processRevision, ...opening };
+}
+
 export function subscribeModelStream(stream: ModelStream, sources: Sources, close: (owner: StreamOutbox) => void) {
   const { model, onModelFrame } = stream;
   if (model === undefined || onModelFrame === undefined) throw new DashboardReadModelError();
@@ -146,8 +153,9 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   const hold = modelHold(model, close);
   return {
     unsubscribe, refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
-    connect(owner: StreamOutbox, baseline: OpeningBaseline) {
-      if (!hold(owner)) pinTopics(owner, baseline, stream, { owners, fail });
+    panelRevision: (run: RunId | undefined) => run === undefined ? undefined : stream.queueFacts?.().revision,
+    connect(owner: StreamOutbox, opening: OpeningHandoff) {
+      if (!hold(owner)) pinTopics(owner, openingBaseline(owner, opening, sources.projection), stream, { owners, fail });
       return () => {
         const failure = failures.get(owner);
         if (failure !== undefined) throw failure;
