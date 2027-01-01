@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { FailureIdSchema, type RunId } from "../../../../src/rules/identity/ids.js";
+import type { NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials } from "../../helpers/admission-fixture.js";
 import { runRecordOf } from "../../helpers/backend/dashboard-run-seeds.js";
@@ -35,4 +37,12 @@ export function notificationJourney() {
       count: 1, lastSeenAt: recordedAt, version: 1, createdAt: recordedAt, updatedAt: recordedAt });
   };
   return { prepare, notificationId, runId, day: searchPartitionDay(historical) };
+}
+
+export function sampleFailureNotice(runId: RunId, day: string): NotificationsState {
+  return { state: "ready", pinned: [], items: [{
+    id: "synthetic-failure-link", title: "Run failed", subject: "", workflow: "Person Lookup",
+    detail: "Synthetic failure link", tone: "danger", age: "Just now", action: "Open log", read: false,
+    destination: { kind: "failure", runId, day, failureId: FailureIdSchema.parse("00000000-0000-4000-8000-000000000001") },
+  }] };
 }

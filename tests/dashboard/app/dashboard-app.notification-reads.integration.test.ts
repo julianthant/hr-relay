@@ -10,9 +10,9 @@ import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../src/models/config/settings.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
-import { sampleInbox } from "../../support/fixtures/dashboard/notifications-preview.js";
+import { resolveSampleRun, sampleInbox } from "../../support/fixtures/dashboard/notifications-preview.js";
 import { notificationsSample } from "../../support/fixtures/dashboard/notifications-sample.js";
-import { notificationJourney } from "../../support/fixtures/dashboard/notification-journey.js";
+import { notificationJourney, sampleFailureNotice } from "../../support/fixtures/dashboard/notification-journey.js";
 import { typeDateKeys } from "../../support/helpers/dashboard/date-keys.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
@@ -203,6 +203,56 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
+
+it("keeps the sample failure destination behind the notification click's visibility and cancellation", async () => {
+  const { prepare, runId, day, notificationId } = notificationJourney();
+  const relay = await world.open(undefined, undefined, prepare);
+  const reads = controlledReads(relay.origin);
+  const base = sampleFailureNotice(runId, day);
+  function useFailureInbox() {
+    const [marks, setMarks] = useState<Readonly<Record<string, boolean>>>({});
+    return sampleInbox(applyNotificationReads(base, marks), base, setMarks);
+  }
+  const composition = () => ({
+    ...PRODUCT_WORKFLOW_COMPOSITION, harness: { useInbox: useFailureInbox, resolveRun: resolveSampleRun },
+  });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const show = (value: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const historical = `/api/v1/dashboard?day=${day}`;
+  const detail = `/api/v1/runs/${runId}`;
+  await screen.mountSurface(reads.client, createElement(DashboardApp, { workflowComposition: composition }));
+  await relay.press(() => document, /^Notifications, 1 unread$/u);
+  await show("hidden");
+  const held = reads.hold(historical);
+  await relay.press(panel, /Run failed/u);
+  assert.equal(reads.count(historical), 0);
+
+  await show("visible");
+  const request = await relay.waitFor(() => held.request, "the sample failure's served historical day");
+  assert.ok(request.signal);
+  await show("hidden");
+  await act(async () => {
+    held.release.resolve();
+    await held.decoded.promise;
+  });
+  assert.equal(reads.count(detail), 0);
+  assert.ok(panel()?.querySelector('[data-unread="true"]'));
+
+  await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  assert.equal(request.signal.aborted, true);
+  assert.equal(panel(), null);
+  await show("visible");
+  assert.equal(reads.count(historical), 1);
+  assert.equal(reads.count(detail), 0);
+  assert.equal(selected(), null);
+  assert.equal(reads.commands(), 0);
+  assert.equal(relay.stored.notificationStatus(notificationId), "unread");
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 120_000);
 
 function useSampleSettingsNotice(): InboxWiring {
   const [reads, setReads] = useState<Readonly<Record<string, boolean>>>({});
