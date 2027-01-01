@@ -14,6 +14,7 @@ import { queueStatusMark, queueStatusWord } from "../surfaces/shell/search/searc
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
+import { observeVisibleRead } from "../lib/visible-read.js";
 import { useWorkbookSession } from "./spreadsheet-wiring-adapter.js";
 
 export const searchMessage = (code: "SEARCH_UNAVAILABLE" | "SEARCH_LIBRARY_UNAVAILABLE" | "SEARCH_SUBJECT_UNAVAILABLE") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
@@ -94,7 +95,7 @@ export function workspaceSearchQuery(query: string, workflows: readonly Pick<Wor
 
 export function useLibrarySheets(client: DashboardClient, enabled: boolean, authority?: object): Readonly<{ sheets: readonly PaletteSheet[]; unavailable?: string }> {
   const adapter = useWorkbookSession(client, authority);
-  useEffect(() => { if (enabled) void adapter.loadCatalogOnly(); }, [adapter, enabled, authority]);
+  useEffect(() => { if (enabled) return observeVisibleRead(request => adapter.loadCatalogOnly(request.signal)); }, [adapter, enabled, authority]);
   const catalog = useSyncExternalStore(adapter.subscribe, () => enabled ? adapter.snapshot().catalog : undefined, () => undefined);
   const failed = useSyncExternalStore(adapter.subscribe, () => enabled && adapter.snapshot().catalogReadFailed, () => false);
   const sheets = useMemo(() => catalog === undefined ? [] : paletteSheets(catalog), [catalog]);
