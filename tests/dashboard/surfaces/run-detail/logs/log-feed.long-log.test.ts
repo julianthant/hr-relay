@@ -135,6 +135,34 @@ it("counts the same matches drawn and undrawn for every kind of line", async () 
   assert.deepEqual(long, drawn.map(count => count * 4));
 });
 
+it("cancels a pending step jump when the log feed unmounts", async () => {
+  const root = await mount(feed(longLog(400)));
+  const viewport = region();
+  const heading = viewport.querySelectorAll("h3")[2];
+  assert.equal(heading.textContent, "Part 2 marker");
+  assert.ok(jump);
+  const schedule = window.requestAnimationFrame.bind(window);
+  const requested: number[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+    const id = schedule(callback);
+    requested.push(id);
+    return id;
+  });
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  jump("step-2");
+  assert.equal(requested.length, 1);
+  const [frame] = requested;
+  assert.equal(cancel.mock.calls.some(([id]) => id === frame), false);
+
+  act(() => root.unmount());
+  assert.ok(cancel.mock.calls.some(([id]) => id === frame));
+  const focus = vi.spyOn(heading, "focus");
+  const top = viewport.scrollTop;
+  await frames();
+  assert.equal(focus.mock.calls.length, 0);
+  assert.equal(viewport.scrollTop, top);
+});
+
 it("goes to a linked step, a later step, an entry and the latest line", async () => {
   await mount(feed(longLog(400), "step-1"));
   const block = (id: string) => region().querySelector<HTMLElement>(`[data-log-block="${id}"]`);

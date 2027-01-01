@@ -272,3 +272,27 @@ it.each([
     assert.ok(document.activeElement === trigger, "Escape did not return to the calendar button");
     assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
   }));
+
+it("closes Export on an unfinished date and blocks a single workflow after a failed read", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, server, press }) => {
+    const trigger = () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Export");
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Person Lookup"]')?.click());
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
+    assert.ok(host.querySelector('button[aria-label="Person Lookup Workflow"]'));
+    await chooseRecordDates(host, "Custom date");
+    await act(async () => trigger()?.click());
+    assert.ok(document.querySelector('[role="menu"][aria-label="Export records"]'));
+    await typeRecordDate(host, 1, ["Backspace"], false);
+    assert.equal(trigger()?.disabled, true);
+    assert.ok(document.querySelector('[aria-label="Export records"]') === null);
+    await press();
+    assert.equal(trigger()?.disabled, false);
+    server("2026-12-21", true);
+    await press();
+    assert.match(alertText(host) ?? "", /^Could not load records/u);
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "2", "Enter"], false);
+    assert.equal(datesStatus(host), "End is after today");
+    assert.equal(trigger()?.disabled, true);
+  }));

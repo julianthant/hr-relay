@@ -17,7 +17,6 @@ const FOUND_DAYS = {
   workbook: ["2026-08-03", "2026-08-01", "2026-07-10"],
 };
 const all = `${RECORDS_ON_FILE} records · ${RECORDS_ON_FILE} people`;
-
 function expectLoading(host: HTMLElement) {
   expect(names(host)).toEqual([]);
   expect(text(host)).not.toMatch(/\d+ records? ·|\d+–\d+ of|Previous result/u);
@@ -29,7 +28,6 @@ function expectLoading(host: HTMLElement) {
 const pressButton = (host: HTMLElement, label: string) => act(async () => {
   [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
 });
-
 const chooseFiling = (host: HTMLElement) => checkFilter(host, "Workflow", ["Made-up filing"]);
 const chooseFailed = (host: HTMLElement) => checkFilter(host, "Result", ["Failed"]);
 
@@ -193,6 +191,7 @@ it("hides the earlier rows from the first typed letter, reads once after a pause
     const reads = exchanges.length;
     await type("m");
     expectLoading(host);
+    expect(host.querySelector('[role="status"][aria-label="Searching records"]')).toBeTruthy();
     await type("maria");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 1));
     expectLoading(host);
@@ -398,6 +397,7 @@ it.each([
     await change(host);
     expect(names(host)).toEqual([]);
     expect(text(host)).not.toContain("Preparing download");
+    expect(host.querySelector<HTMLButtonElement>("button.ds-menu-trigger:disabled")?.textContent).toBe("Export");
     await release();
     await chooseRecordFieldDay(host, field, "August 3");
     expect(names(host)).toHaveLength(52);
