@@ -249,6 +249,7 @@ describe("a termination whose Submit did not confirm", () => {
     const sent = vi.spyOn(globalThis, "fetch");
     const execute = vi.spyOn(CommandExecutor.prototype, "execute");
     const notices = () => document.querySelector("[data-log-notices]");
+    const recovery = () => [...document.querySelectorAll('[data-slot="toast"]')].find(toast => toast.textContent?.includes("not confirmed for 1 run"));
     if (lost === "landed") relay.worker.holdSearch();
     try {
       await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
@@ -269,7 +270,7 @@ describe("a termination whose Submit did not confirm", () => {
     const recorded = await relay.waitFor(answeredSave, "the recorded answer in Logs");
     assert.match(recorded.textContent ?? "", lost === "landed" ? /Saved in UCPath/u : /Not saved/u);
     assert.ok(saveCard() === null);
-    await relay.waitFor(() => notices() === null || undefined, "the confirmed answer to clear the Logs notice");
+    await relay.waitFor(() => notices() === null && recovery() === undefined || undefined, "the confirmed answer to clear Logs and Notifications");
     assert.ok(document.querySelector('button[aria-label="Send the same answer again"]') === null);
     const posts = sent.mock.calls.filter(([url, init]) => new URL(url instanceof Request ? url.url : url).pathname === "/api/v1/commands" && init?.method === "POST");
     assert.equal(posts.length, 1);

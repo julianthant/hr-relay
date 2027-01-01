@@ -85,6 +85,7 @@ function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, co
   useEffect(() => {
     const settled = confirmRetainedSave(binding, shown, detail);
     if (settled === undefined) return;
+    binding?.refreshRecovery?.();
     setCommand(current => current?.owner === owner && current.envelope.commandId !== settled.envelope.commandId ? current : settled);
   }, [binding, shown, detail, owner, setCommand]);
   return shown;
