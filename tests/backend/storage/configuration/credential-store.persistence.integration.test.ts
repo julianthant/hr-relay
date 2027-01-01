@@ -5,7 +5,8 @@ import { browserSignInFingerprint } from "../../../../src/backend/runtime/browse
 import { withPrivateFileLock } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { createDuoCredentialStore } from "../../../../src/backend/storage/configuration/duo-credential-store.js";
 import { createChatGptCredentialRepository } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
-import { randomUUID } from "node:crypto";
+import crypto, { randomUUID } from "node:crypto";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { z } from "zod";
 import { rewriteAuthenticatedCredentialFixture } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
@@ -224,7 +225,7 @@ function acrossWriterRelease<T>(f: Profile, read: () => T): T {
   const name = `.${f.admission.profileBinding.profileId}.writer.lock`;
   const list = fs.readdirSync;
   let released = false;
-  vi.spyOn(fs, "readdirSync").mockImplementation((...args: Parameters<typeof list>) => {
+  const listingSpy = vi.spyOn(fs, "readdirSync").mockImplementation((...args: Parameters<typeof list>) => {
     if (released || String(args[0]) !== directory) return list(...args);
     const listing = withPrivateFileLock(directory, name, () => list(...args));
     assert.equal(fs.existsSync(join(directory, name)), false);
@@ -237,7 +238,7 @@ function acrossWriterRelease<T>(f: Profile, read: () => T): T {
     assert.ok(released);
     return result;
   } finally {
-    vi.restoreAllMocks();
+    listingSpy.mockRestore();
     syncBuiltinESMExports();
   }
 }
@@ -256,6 +257,38 @@ it("keeps the worker Duo identity when the writer releases its lock during sign-
   const duo = createDuoCredentialStore(f.admission);
   const expected = duo.identity();
   assert.equal(acrossWriterRelease(f, () => duo.identity()), expected);
+});
+
+it("signs once and advances the Duo counter once across a writer release", async () => {
+  const f = await fixture();
+  const duo = createDuoCredentialStore(f.admission, manualClock(new Date(NOW)));
+  const [key] = duo.credentials();
+  assert.ok(key);
+  const request = { credentialId: key.credentialId, rpId: key.rpId, origin: "https://test.duosecurity.com", challenge: "AQID" };
+  const first = await duo.sign({ ...request, requestId: randomUUID() });
+  const requestId = randomUUID();
+  const directory = join(f.machine.stateRoot, "machine", "credential-keys");
+  const profileId = f.admission.profileBinding.profileId;
+  const sign = vi.spyOn(crypto, "sign");
+  const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+    assert.equal(fs.existsSync(join(directory, `.${profileId}.writer.lock`)), false);
+    return "ok";
+  });
+  try {
+    const signed = await acrossWriterRelease(f, () => duo.sign({ ...request, requestId }));
+    assert.equal(wait.mock.calls.length, 1);
+    assert.equal(sign.mock.calls.length, 1);
+    assert.equal(signed.signCount, first.signCount + 1);
+    const head = CanonicalCredentialHeadSchema.parse(JSON.parse(readFileSync(join(directory, `${profileId}.json`), "utf8")));
+    assert.ok(head.state === "active");
+    const counter = head.counters.find(row => row.credentialId === key.credentialId);
+    assert.equal(counter?.count, signed.signCount);
+    assert.equal(counter?.requests.filter(row => row.requestId === requestId).length, 1);
+  } finally {
+    wait.mockRestore();
+    sign.mockRestore();
+    syncBuiltinESMExports();
+  }
 });
 
 it("reads the OCR account when the writer releases its lock during observation", async () => {
