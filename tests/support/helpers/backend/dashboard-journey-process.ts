@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
+import { CHANGE_LOG_TABLE } from "../../../../src/models/config/authority.js";
+import { ProfileDatabaseBindingSchema } from "../../../../src/models/profiles/profile.js";
+import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
 import { ASSISTANT_JOURNEY_IMPORT } from "../../fixtures/backend/assistant-journey.js";
 import { testProcessImport } from "../../compiled-process.js";
 import { scaledMs } from "../../time-scale.js";
@@ -34,12 +37,30 @@ function listeningOrigin(child: OwnedChild, output: string[]): Promise<string> {
   return listening.promise;
 }
 
+type StoredRead = (sql: string, ...values: (string | number)[]) => Record<string, SQLOutputValue>[];
+
+function authorityObservation(read: StoredRead) {
+  return {
+    authorityPosition() {
+      const [row] = read(`SELECT authority_generation AS generation, installation_id AS installationId, profile_id AS profileId,
+        coalesce((SELECT seq FROM sqlite_sequence WHERE name = ?), 0) AS cursor FROM database_states WHERE id = 1`, CHANGE_LOG_TABLE);
+      assert.ok(typeof row?.generation === "number" && typeof row.cursor === "number");
+      const binding = ProfileDatabaseBindingSchema.parse({ installationId: row.installationId, profileId: row.profileId });
+      return { generation: row.generation, cursor: row.cursor, source: authoritySourceDatabaseIdentity({ kind: "profile", binding }) };
+    },
+    authorityTables: (after: number, through: number) => read(`SELECT table_name AS name, count(*) AS entries FROM ${CHANGE_LOG_TABLE}
+      WHERE seq > ? AND seq <= ? GROUP BY table_name ORDER BY table_name`, after, through)
+      .map(row => ({ name: String(row.name), entries: Number(row.entries) })),
+  };
+}
+
 function storedRows(path: string) {
-  const read = (sql: string, ...values: string[]) => {
+  const read = (sql: string, ...values: (string | number)[]) => {
     using database = new DatabaseSync(path, { readOnly: true });
     return database.prepare(sql).all(...values);
   };
   return {
+    ...authorityObservation(read),
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i

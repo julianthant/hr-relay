@@ -25,7 +25,8 @@ function SkipLink({ regionId, children }: { regionId: string; children: ReactNod
 export function WorkspaceSkipLinks({ workspace: { takeover, route, rows, dayView } }: { workspace: Workspace }) {
   return <>
     <SkipLink regionId={takeover === "settings" ? "dashboard-settings-content" : DASHBOARD_MAIN_REGION_ID}>Skip to content</SkipLink>
-    {takeover === "none" && route.run !== undefined && rows.logRow !== undefined && dayView.valid ? <SkipLink regionId={DASHBOARD_LOGS_REGION_ID}>Skip to run logs</SkipLink> : null}
+    {takeover === "none" && route.run !== undefined && rows.logRow !== undefined && dayView.valid && !dayView.checking
+      ? <SkipLink regionId={DASHBOARD_LOGS_REGION_ID}>Skip to run logs</SkipLink> : null}
   </>;
 }
 

@@ -60,7 +60,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   const visibleKeys = useMemo(() => visibleQueueKeys(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
   const attentionKeys = useMemo(() => attentionQueueKeys(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
   useGlobalKeys({
-    queueVisible: activeTakeover(route) === "none" && dayView.served !== undefined, onStartRun: launch.openStart,
+    queueVisible: activeTakeover(route) === "none" && dayView.served !== undefined && !dayView.checking, onStartRun: launch.openStart,
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
