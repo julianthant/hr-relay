@@ -152,7 +152,7 @@ async function prepareColdCapacity(input: DemandInput, workflowId: string, capac
     const { restored, errors } = restoreRechecks(input, runnable, workflowId, error);
     if (submitted && !restored && !errors.length && error.cause instanceof PreflightAdmissionRefusal && error.cause.reason === "blocked"
       && input.pool.custodySettled(workflowId, input.signal, open < Math.min(shortfall, stopped.length))) {
-      input.lifecycle.failedLaunch({ submitted, candidates: runnable, members: stopped, reason: "preflight-refused" });
+      input.lifecycle.failedLaunch({ submitted, candidates: runnable, roster: stopped, reason: "preflight-refused" });
     }
     if (restored) throw parkedStartupError(failures.length ? new AggregateError([error, ...failures], error.message, { cause: error }) : error);
     rethrowLaunch(error, [...failures, ...errors]);
@@ -185,8 +185,8 @@ async function ensureRunning(input: DemandInput, workflowId: string, submitted?:
     () => members.map(slot => input.ensure(workerPoolMember(slot))));
   const check = retainChecks(input, workflowId, capacity.runnable, failed?.reason);
   if (pollingPossible(input, workflowId, false)) return;
-  if (submitted && reason && !check && input.pool.custodySettled(workflowId, input.signal, deferred)) {
-    input.lifecycle.failedLaunch({ submitted, candidates: capacity.runnable, members, reason });
+  if (submitted && reason && members.length > 0 && !check && input.pool.custodySettled(workflowId, input.signal, deferred)) {
+    input.lifecycle.failedLaunch({ submitted, candidates: capacity.runnable, roster: capacity.stopped, reason });
   }
   assertCapacity(input, workflowId, capacity, { deferred, attempted: members.length, check, failed });
 }
