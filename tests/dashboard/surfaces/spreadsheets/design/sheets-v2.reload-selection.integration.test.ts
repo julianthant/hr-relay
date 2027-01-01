@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { it, vi } from 'vitest';
+import { afterEach, describe, it, vi } from 'vitest';
+import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import { useWorkbookSession } from '../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { newEditableWorkbook } from '../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
+import { FixtureCommandBinding } from '../../../../support/helpers/dashboard/command-binding.js';
+import { createDashboardAppMount } from '../../../../support/helpers/dashboard/dashboard-app-mount.js';
+import { createRunJourneyWorld } from '../../../../support/helpers/dashboard/run-journey-world.js';
 
 type Opened = Awaited<ReturnType<DashboardClient['workbookOpen']>>;
 
@@ -444,4 +450,151 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     assert.deepEqual(proof.mock.calls, [[initial.libraryId]]);
     assert.deepEqual(await client.workbookOpen('plain'), completed);
   });
+});
+
+async function mountVisit(screen: ReturnType<typeof createDashboardAppMount>, client: DashboardClient, spreadsheet: string) {
+  let change: ((id: string, replaceAuthority: boolean) => void) | undefined;
+  function Library() {
+    const [view, setView] = useState<ViewRoute>({ spreadsheet });
+    const [nowIso, setNowIso] = useState<string>();
+    change = (id, replaceAuthority) => {
+      if (replaceAuthority) setNowIso('2026-08-03T10:06:00.000-07:00');
+      setView(current => ({ ...current, spreadsheet: id }));
+    };
+    const adapter = useWorkbookSession(client);
+    const navigation = { view, start: false, setStart: () => undefined,
+      update: (patch: Partial<ViewRoute>) => setView(current => ({ ...current, ...patch })) };
+    return createElement(FixtureCommandBinding, { actorId: 'local-operator', nowIso, children:
+      createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(SheetsV2),
+        createElement('button', { onClick: () => void adapter.list() }, 'Refresh list')) });
+  }
+  await screen.mountSurface(client, createElement(ToastProvider, { hold: true, children: createElement(TooltipProvider, null, createElement(Library)) }));
+  return (id: string, replaceAuthority = false) => act(async () => {
+    assert.ok(change);
+    change(id, replaceAuthority);
+  });
+}
+
+const named = (name: string) => [...document.querySelectorAll('button')].find(node => node.textContent?.trim() === name);
+const field = (name: string) => document.querySelector(`button[aria-label="${name}"]`);
+const alerts = () => [...document.querySelectorAll('[data-slot="toast"][role="alert"]:not([data-ending-style])')]
+  .map(node => node.querySelector('[data-slot="toast-title"]')?.textContent);
+
+type World = ReturnType<typeof createRunJourneyWorld>;
+async function clearId({ waitFor }: Awaited<ReturnType<World['open']>>) {
+  await click(await waitFor(() => field('Employee ID column, Employee ID'), 'the Employee ID mapping'));
+  await click(await waitFor(() => menuChoice('None'), 'the clear option'));
+}
+
+function twoSheets() {
+  const document = newEditableWorkbook(), first = document.sheets[0];
+  const second = { ...first, id: 'sheet-2', name: 'Sheet 2',
+    columnBindings: first.columnBindings?.map(binding => ({ ...binding, id: `second-${binding.id}`, fieldId: null, basis: 'unmapped' as const })) };
+  return { ...document, sheets: [first, second] };
+}
+
+describe('reopening after a mapping conflict', () => {
+  const world = createRunJourneyWorld(), screen = createDashboardAppMount();
+  afterEach(async () => {
+    await screen.dispose();
+    await world.cleanup();
+  }, 60_000);
+
+  async function holdConflict(command: 'save' | 'copy', change: 'current' | 'switch' | 'authority') {
+    const relay = await world.open(), { client } = relay;
+    await client.readProfileSession();
+    const original = await client.workbookCreate({ ...twoSheets(), name: 'First.xlsx' });
+    const other = await client.workbookCreate({ ...newEditableWorkbook(), name: 'Other.xlsx' });
+    const release = Promise.withResolvers<void>();
+    let received: unknown;
+    const hold = (request: Promise<Opened>) => request.catch(async error => {
+      received = error;
+      await release.promise;
+      throw error;
+    });
+    const served = { ...client };
+    const save = vi.spyOn(served, 'workbookSave'), copy = vi.spyOn(served, 'workbookCopyMapping');
+    save.mockImplementationOnce((...args) => hold(client.workbookSave(...args)));
+    copy.mockImplementationOnce((...args) => hold(client.workbookCopyMapping(...args)));
+    const list = vi.spyOn(served, 'workbookList');
+    const select = await mountVisit(screen, served, original.libraryId);
+    await relay.waitFor(() => field('Employee ID column, Employee ID'), 'the original workbook');
+    const newer = await client.workbookSave(original.libraryId, original.version, original.workbook);
+    if (command === 'save') await clearId(relay);
+    else await click(await relay.waitFor(() => named('Use for all 2 worksheets'), 'the copy control'));
+    const refusal = await relay.waitFor(() => received, 'the real client refusal');
+    assert.ok(refusal instanceof DashboardClientError);
+    assert.equal(refusal.kind, 'http');
+    assert.equal(refusal.code, 'WORKBOOK_VERSION_CONFLICT');
+    assert.deepEqual(alerts(), []);
+    if (change === 'switch') {
+      await select(other.libraryId);
+      await relay.waitFor(() => document.querySelector('[role="group"][aria-label="Other.xlsx"] [data-mapping-field]'), 'the other workbook');
+    } else if (change === 'authority') {
+      await select(original.libraryId, true);
+      await relay.waitFor(() => list.mock.calls[1], 'the replacement authority list');
+    }
+    const sent = (command === 'save' ? save : copy).mock.results[0];
+    assert.ok(sent.type === 'return');
+    await act(async () => {
+      release.resolve();
+      await assert.rejects(sent.value, { code: 'WORKBOOK_VERSION_CONFLICT' });
+    });
+    assert.equal(save.mock.calls.length, command === 'save' ? 1 : 0);
+    assert.equal(copy.mock.calls.length, command === 'copy' ? 1 : 0);
+    assert.deepEqual(await client.workbookOpen(original.libraryId), newer);
+    assert.deepEqual(await client.workbookOpen(other.libraryId), other);
+    return { relay, client, original, newer, list, save, copy, select };
+  }
+
+  it.each(['save', 'copy'] as const)('holds a sent %s without feedback when the authority changes before a conflict arrives', async command => {
+    const { list } = await holdConflict(command, 'authority');
+    assert.deepEqual(alerts(), []);
+    assert.ok(named('Reload columns'));
+    assert.equal(document.querySelector('[data-mapping-field]'), null);
+    assert.equal(list.mock.calls.length, 2);
+  }, 180_000);
+
+  it.each([
+    { command: 'save', change: 'current', alert: 'Changed elsewhere, reopen this spreadsheet' },
+    { command: 'copy', change: 'current', alert: 'Changed elsewhere, reopen this spreadsheet' },
+    { command: 'save', change: 'switch', alert: 'Save conflict for First.xlsx, reopen it' },
+    { command: 'copy', change: 'switch', alert: 'Copy conflict for First.xlsx, reopen it' },
+  ] as const)('saves the next edit after one close and reopen following a $command conflict on $change', async ({ command, change, alert }) => {
+    const { relay, client, original, newer, list, save, copy, select } = await holdConflict(command, change);
+    assert.deepEqual(alerts(), [alert]);
+    assert.equal(list.mock.calls.length, 1);
+    const stale = Promise.withResolvers<Awaited<ReturnType<DashboardClient['workbookList']>>>();
+    if (change === 'switch') {
+      await select(original.libraryId);
+      list.mockReturnValueOnce(stale.promise);
+      await click(named('Refresh list'));
+      assert.equal(list.mock.calls.length, 2);
+    }
+    await click(await relay.waitFor(() => named('Spreadsheets'), 'the workbook breadcrumb'));
+    if (command === 'save') await click(await relay.waitFor(() => named('Discard edits'), 'the discard confirmation'));
+    await click(await relay.waitFor(() => document.querySelector<HTMLElement>(`li[data-sheet="${original.libraryId}"]`), 'the workbook row'));
+    if (change === 'switch') {
+      assert.equal(list.mock.calls.length, 3);
+      const previous = list.mock.results[0];
+      assert.ok(previous.type === 'return');
+      await act(async () => stale.resolve(await previous.value));
+    }
+    await clearId(relay);
+    const write = await relay.waitFor(() => save.mock.results[command === 'save' ? 1 : 0], 'the next user edit');
+    assert.ok(write.type === 'return');
+    await act(async () => { await write.value; });
+    await relay.waitFor(() => document.querySelector('aside[aria-label="Columns"]')?.textContent?.includes('Saving') === false
+      && !document.querySelector('[data-column-save]') || undefined, 'the confirmed edit');
+    const stored = await client.workbookOpen(original.libraryId);
+    assert.equal(newer.version, original.version + 1);
+    assert.equal(stored.version, newer.version + 1);
+    assert.deepEqual(stored.workbook.sheets[0].columnBindings?.map(binding => binding.fieldId), ['fullName', null, 'roster.notes']);
+    assert.deepEqual(save.mock.calls.at(-1), [original.libraryId, newer.version, stored.workbook]);
+    assert.equal(save.mock.calls.length, command === 'save' ? 2 : 1);
+    assert.equal(copy.mock.calls.length, command === 'copy' ? 1 : 0);
+    assert.equal(list.mock.calls.length, change === 'switch' ? 3 : 2);
+    assert.deepEqual(alerts(), [alert]);
+    assert.ok(field('Employee ID column, not mapped'));
+  }, 180_000);
 });

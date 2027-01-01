@@ -105,14 +105,15 @@ export function editMapping(
         result = { state: 'refused', reason: latest.heldReason ?? 'Columns not saved, reopen this spreadsheet' };
       } else result = await adapter.save(id, document, ready);
     }
-    if (result && result.state !== 'confirmed' && result.sent) {
-      const held = adapter.draft(id);
-      if (held?.phase === 'edited' && held.refused && held.document !== document) writes.sentRefusals.add(held.document);
-    }
+    if (result && result.state !== 'confirmed' && result.sent) rememberRefusal(writes, adapter.draft(id), document);
     return { result, latest: mine === writes.edits };
   });
   writes.queue = turn;
   return turn;
+}
+
+function rememberRefusal(writes: Writes, held: ReturnType<Adapter['draft']>, sent: EditableWorkbook) {
+  if (held?.phase === 'edited' && held.refused && held.document !== sent) writes.sentRefusals.add(held.document);
 }
 
 export async function closeDraft(

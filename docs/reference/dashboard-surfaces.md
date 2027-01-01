@@ -1206,8 +1206,9 @@ without repeating the toast or resending the write. If a catalog refresh removes
 before dispatch, Relay keeps the edit unsaved and reports the refusal using the name shown when
 the operator edited it. Retired edits and copies that never went out stay silent. If Relay confirms
 the first save after a lost reply, it keeps later edits unsaved and alerts the operator.
-If the library list disagrees with the open workbook, Relay holds edits and copies. Closing
-the workbook requests a fresh list so the operator can reopen it against the current revision.
+If the library list disagrees with the open workbook, Relay holds edits and copies. A version
+conflict also holds them, even if the cached list still matches the open workbook. Closing
+that workbook requests a fresh list. Reopen it once to edit the current revision.
 When column edits did not save, the Spreadsheets link asks before it discards them.
 If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
 library and restores focus to the workbook row. Other workbooks remain readable. Reopening the

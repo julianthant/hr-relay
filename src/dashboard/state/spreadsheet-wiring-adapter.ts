@@ -75,7 +75,9 @@ function libraryFiles(library: SpreadsheetLibrary) {
     close(id: string) {
       const opened = library.drafts.get(draftKey(library, id))?.opened;
       const closed = closeFile(library, id);
-      if (closed && opened && (library.listSettled !== library.listing || library.snapshot.error || !revisionMatches(library, opened))) void listFiles(library);
+      if (closed && opened && (library.listSettled !== library.listing || library.snapshot.error || !revisionMatches(library, opened))) {
+        void listFiles(library, undefined, library.conflicts.has(opened));
+      }
       return closed;
     },
     discard: () => discardFiles(library),

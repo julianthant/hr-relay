@@ -1,7 +1,7 @@
 import type { DashboardClient } from '../client/index.js';
 import { DashboardClientError } from '../client/errors.js';
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from '../../models/failures/error-catalog.js';
-import type { SavedWorkbook, WorkbookSummary, WorkbookType } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookCompatibility, WorkbookLibraryAction, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { cellText } from '../../rules/spreadsheets/cell-text.js';
 import type { EditableWorkbook } from '../../rules/spreadsheets/workbook-io.js';
@@ -29,6 +29,7 @@ export interface SpreadsheetLibrary {
   readonly client: WorkbookLibraryQueries;
   readonly listeners: Set<() => void>;
   readonly drafts: Map<string, SpreadsheetDraft>;
+  readonly conflicts: WeakSet<SavedWorkbook>;
   revisions?: Map<string, Pick<SavedWorkbook, 'createdAt' | 'version' | 'savedAt'>>;
   readonly aliases: Map<string, string>;
   readonly origins: Map<string, { version: number; status: OriginStatus }>;
@@ -52,7 +53,7 @@ const UNREAD: LibrarySnapshot = { files: [], loading: true, refreshing: false, o
   catalogLoading: true, catalogRefreshing: false, catalogError: '', catalogReadFailed: false, pendingLibraries: [], pendingTypes: [] };
 
 export function createSpreadsheetLibrary(client: WorkbookLibraryQueries): SpreadsheetLibrary {
-  return { client, listeners: new Set(), drafts: new Map(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
+  return { client, listeners: new Set(), drafts: new Map(), conflicts: new WeakSet(), aliases: new Map(), origins: new Map(), libraryIntents: new Map(), typeIntents: new Map(),
     snapshot: UNREAD, readAuthority: client, readReady: true, listing: 0, listSettled: 0, listed: false, opening: 0, catalogRequest: 0 };
 }
 
@@ -61,11 +62,6 @@ function operatorReason(error: unknown): string | undefined {
   const code = ErrorCatalogCodeSchema.safeParse(error.code);
   if (!code.success) return undefined;
   return ERROR_CATALOG[code.data].text;
-}
-
-export function refusedResult(error: unknown) {
-  const code = error instanceof DashboardClientError ? ErrorCatalogCodeSchema.safeParse(error.code) : undefined;
-  return { state: 'refused' as const, message: errorMessage(error), ...(code?.success ? { code: code.data } : {}) };
 }
 
 export const errorMessage = (error: unknown): string => operatorReason(error) ?? ERROR_CATALOG.INTERNAL_FAILURE.text;
@@ -91,15 +87,6 @@ export function libraryRow(id: string, document: EditableWorkbook, addedAt?: str
   return { id, name: document.name, typeId: 'local', addedAt, version, rowCount, status: version !== undefined && version > 1 ? 'Updated' : undefined, sheets };
 }
 
-export function summaryRow(id: string, summary: WorkbookSummary): RegisteredSpreadsheet {
-  return { id, name: summary.name, typeId: 'local', addedAt: summary.createdAt, version: summary.version, rowCount: summary.rowCount, status: summary.version > 1 ? 'Updated' : undefined,
-    sheets: summary.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow, columns: [...sheet.columns],
-      mapping: sheet.columnBindings?.map((binding, column) => binding.fieldId
-        ? spreadsheetEditorField(binding.fieldId, binding.sourceHeader || sheet.columns[column]).label
-        : NOT_MAPPED) ?? [],
-      bindings: sheet.columnBindings })) };
-}
-
 export function publishLibrary(library: SpreadsheetLibrary, patch: Partial<LibrarySnapshot> = {}): void {
   library.snapshot = { ...library.snapshot, ...patch };
   for (const listener of library.listeners) listener();
@@ -107,7 +94,8 @@ export function publishLibrary(library: SpreadsheetLibrary, patch: Partial<Libra
 
 export const draftKey = ({ aliases }: SpreadsheetLibrary, id: string) => aliases.get(id) ?? id;
 
-export function revisionMatches({ revisions }: SpreadsheetLibrary, opened: SavedWorkbook): boolean {
+export function revisionMatches({ revisions, conflicts }: SpreadsheetLibrary, opened: SavedWorkbook): boolean {
+  if (conflicts.has(opened)) return false;
   if (!revisions) return true;
   const record = revisions.get(opened.libraryId);
   return record?.createdAt === opened.createdAt && record.version === opened.version && record.savedAt === opened.savedAt;
