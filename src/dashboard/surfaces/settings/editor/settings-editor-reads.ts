@@ -86,19 +86,14 @@ export type EditorVisit = { refresh: EditorRefresh; stale: number; stream: { rea
   isLive: () => boolean; show: (document: EditableSettingsWire) => void };
 
 function observeStreamRead(resource: Resource, { stale, stream, isLive, show }: EditorVisit): () => void {
-  const rows = stream.current?.rows;
-  if (rows === undefined) return () => undefined;
-  const unsubscribe = resource.subscribe(() => {
+  return resource.subscribe(() => {
     const snapshot = resource.snapshot();
-    if (snapshot.state === "loading" && resource.stale() === stale) return;
-    unsubscribe();
-    if (snapshot.state !== "loaded" || resource.stale() !== stale || !isLive()) return;
+    if (snapshot.state !== "loaded" || snapshot.source === undefined || resource.stale() !== stale || !isLive()) return;
     const active = stream.current;
-    if (active === undefined || active.rows !== rows || active.connection.state === "stopped") return;
-    const row = rows.settings();
+    if (active === undefined || active.connection.state === "stopped") return;
+    const row = active.rows.settings();
     if (row?.unavailable === false && row === snapshot.source) show(snapshot.value);
   });
-  return unsubscribe;
 }
 
 export function startEditorRead(resource: Resource, visit: EditorVisit,
