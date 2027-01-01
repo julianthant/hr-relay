@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
@@ -15,7 +15,7 @@ import { ChatGptAccountContext, type ChatGptAccountPort } from '../../../../src/
 import type { AssistantAccessView } from '../../../../src/models/dashboard/chatgpt-account.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
 import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
-import { assistantConnectedAccount } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
+import { assistantConnectedAccount, assistantSavedKeyFixture } from '../../../support/fixtures/dashboard/assistant-connected-account.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 
@@ -43,13 +43,13 @@ afterEach(async () => {
 type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
 
 async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue, activeId: string | null = null,
-  files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
+  { files = [ready('a.pdf'), ready('b.pdf')], account: servedAccount }: { files?: readonly AssistantFile[]; account?: ChatGptAccountPort } = {}) {
   const toast = vi.fn(() => 'toast');
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
   const queued = vi.fn<Enqueue>(enqueue);
   let choice: AssistantAccessView | undefined;
-  const account: ChatGptAccountPort = { ...assistantConnectedAccount, getAssistantAccess: () => choice };
+  const account = servedAccount ?? { ...assistantConnectedAccount, getAssistantAccess: () => choice };
   const selectApiKey = () => { choice = { mode: 'api-key', apiKeyAvailable: true }; };
   const chat = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter);
@@ -147,7 +147,7 @@ it.each([false, true])('keeps a staged draft when account access ends before dis
       await release.promise;
     }
     return staged(name);
-  }, async () => { if (retry && uploads === 1) throw expired; }, null, [ready('report.pdf')]);
+  }, async () => { if (retry && uploads === 1) throw expired; }, null, { files: [ready('report.pdf')] });
   try {
     await panel.press('Send message');
     await entered.promise;
@@ -170,7 +170,7 @@ it('holds the draft when the live provider changes during staging before the pan
     entered.resolve();
     await release.promise;
     return staged(name);
-  }, async () => undefined, null, [ready('report.pdf')]);
+  }, async () => undefined, null, { files: [ready('report.pdf')] });
   try {
     await panel.press('Send message');
     await entered.promise;
@@ -187,7 +187,11 @@ it('holds the draft when the live provider changes during staging before the pan
   assert.deepEqual(panel.uploaded, ['report.pdf']);
 });
 
-it.each([false, true])('holds the second file after the provider changes during the first upload (repeat %s)', async repeat => {
+it.each([
+  { change: 'provider', repeat: false }, { change: 'provider', repeat: true }, { change: 'saved key', repeat: false },
+])('holds the second file after changing the $change during the first upload (repeat $repeat)', async ({ change, repeat }) => {
+  const saved = change === 'saved key' ? await assistantSavedKeyFixture() : undefined;
+  if (saved !== undefined) onTestFinished(() => saved.account.dispose());
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   const beforeChange = repeat ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf'];
   let uploads = 0;
@@ -197,12 +201,17 @@ it.each([false, true])('holds the second file after the provider changes during 
       await release.promise;
     }
     return staged(name);
-  }, async () => { if (repeat && uploads === 2) throw expired; });
+  }, async () => { if (repeat && uploads === 2) throw expired; }, null, { ...(saved && { account: saved.account }) });
   try {
     await panel.press('Send message');
     await entered.promise;
     assert.deepEqual(panel.uploaded, beforeChange);
-    panel.selectApiKey();
+    if (saved === undefined) panel.selectApiKey();
+    else {
+      const access = saved.account.getAssistantAccess?.();
+      await act(async () => { await saved.replace(); });
+      assert.equal(saved.account.getAssistantAccess?.(), access);
+    }
   } finally { await act(async () => { release.resolve(); }); }
   assert.deepEqual(panel.uploaded, beforeChange);
   assert.equal(panel.queued.mock.calls.length, Number(repeat));
@@ -219,7 +228,7 @@ it.each([false, true])('holds the second file after the provider changes during 
 
 it('settles a queue request already dispatched when account access ends', async () => {
   const settling = Promise.withResolvers<void>();
-  const panel = await mountPanel(async name => staged(name), () => settling.promise, null, [ready('report.pdf')]);
+  const panel = await mountPanel(async name => staged(name), () => settling.promise, null, { files: [ready('report.pdf')] });
   try {
     await panel.press('Send message');
     await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
@@ -329,7 +338,7 @@ it('checks the original file again on Send even when an earlier Send staged a co
   assert.ok(first.stage?.state === 'ready');
   const read = vi.spyOn(first.stage.source, 'arrayBuffer');
   const panel = await mountPanel(async name => name === 'b.pdf'
-    ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined, null, [first, ready('b.pdf')]);
+    ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined, null, { files: [first, ready('b.pdf')] });
 
   expect(read).not.toHaveBeenCalled();
   await panel.press('Send message');
@@ -412,7 +421,7 @@ it('stops a running reply while files upload', async () => {
 
 it('says that a reply is stopping until it ends, and takes that back when Stop fails', async () => {
   const gate = Promise.withResolvers<undefined>();
-  const panel = await mountPanel(async name => staged(name), async () => undefined, ACTIVE, []);
+  const panel = await mountPanel(async name => staged(name), async () => undefined, ACTIVE, { files: [] });
   const line = () => panel.host.querySelector('.hub-typing')?.textContent;
   await type(panel.host, '');
   expect(line()).toBe('Preparing a reply…');
@@ -430,7 +439,7 @@ it.each(['Steer', 'Remove', 'Edit', 'switch chats', 'fail while away'])('keeps a
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, ACTIVE, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, ACTIVE, { files: [file] });
   await panel.press('Send message');
   const late = action === 'fail while away';
   if (late) await panel.show(true);
@@ -479,7 +488,7 @@ it('ignores a late missing file after a same-name replacement', async () => {
   assert.ok(file.stage?.state === 'ready');
   const read = Promise.withResolvers<ArrayBuffer>();
   vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
-  const panel = await mountPanel(stagedUpload, async () => undefined, null, [file]);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, { files: [file] });
   await panel.press('Send message');
   await panel.show(true);
   await panel.show(false);
@@ -495,7 +504,7 @@ it('ignores a late missing file after a same-name replacement', async () => {
 });
 
 it.each([false, true])('keeps a refused pick with yes across chats until sent or removed (remove %s)', async remove => {
-  const panel = await mountPanel(stagedUpload, async () => undefined, null, []);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, { files: [] });
   await type(panel.host, 'yes');
   await pick(panel.host, 'sample.zip');
   await panel.show(true);
@@ -538,7 +547,7 @@ it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a late
 
 it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted files and refusals on confirmation (%s)', async mode => {
   const gate = Promise.withResolvers<void>();
-  const panel = await mountPanel(stagedUpload, () => gate.promise, null, [ready('report.pdf')]);
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, { files: [ready('report.pdf')] });
   await pick(panel.host, 'first.zip');
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
@@ -566,7 +575,7 @@ it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted 
 
 it('keeps a later file reading across confirmation and a chat switch', async () => {
   const gate = Promise.withResolvers<void>();
-  const panel = await mountPanel(stagedUpload, () => gate.promise, null, []);
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, { files: [] });
   await panel.press('Send message');
   expect(panel.queued).toHaveBeenCalledTimes(1);
   const read = Promise.withResolvers<ArrayBuffer>();
