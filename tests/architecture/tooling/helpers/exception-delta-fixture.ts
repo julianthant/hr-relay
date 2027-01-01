@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { developmentRatchetBase } from "../../support/helpers/guard-files.js";
 import type { git } from "./development-ratchet.js";
 import { exceptionDelta } from "./exception-delta.js";
-import { auditCatchGrowth } from "./exception-growth.js";
+import { auditCatchGrowth, auditShapeDelta } from "./exception-growth.js";
 
 type Fixture = { write(path: string, text: string): void; commit(): void; readGit: typeof git; read(path: string): string };
 
@@ -67,13 +67,32 @@ function mergeTopic(readGit: typeof git, topic: string) {
   readGit([...identity(), "merge", "-q", "--no-ff", "--no-edit", topic]);
 }
 
+export function conditionDecisionErrors() {
+  const conditional = helpers + "conditional.ts";
+  const keys = ["array", "set", "spreadOwner"].map(owner => ["list", owner, "<when external>", '"member"']);
+  keys.push(["list", "mapped", "<map>", "field => field", '"optionalFields[]"']);
+  return keys.map(key => conditional + ": " + JSON.stringify(key) + " 0 -> 1 requires a ruling");
+}
+
+function conditionalDecisions(permit: { path: string; key: string[]; count: number; ruling: string }, path: string) {
+  const next = { ...permit, path, ruling: permit.ruling + "4" };
+  return [
+    ...["array", "set", "spreadOwner"].map(owner => ({ ...next, key: ["list", owner, "<when external>", '"member"'] })),
+    { ...next, key: ["list", "mapped", "<map>", "field => field", '"optionalFields[]"'] },
+  ];
+}
+
 function conditionalLists(condition: string, spreadMembers: string) {
+  const workbookFields = condition === "internal" ? '["keyFieldId", "oldField[]"]' : '["keyFieldId", "optionalFields[]"]';
   return [
     "const array = " + condition + ' ? ["member"] : [];',
     "const set = " + condition + ' ? new Set(["member"]) : new Set();',
     "const spreadOwner = [...(" + condition + ' ? ["member"] : [])];',
     "const spread = [...(flag ? " + spreadMembers + " : [])];",
     "const setSpread = new Set([...(flag ? " + spreadMembers + " : [])]);",
+    "const mapped = [..." + workbookFields + ".map(field => field)];",
+    'const expanded = ["start", "compatibility"].flatMap(surface => { const prefix = surface + "."; return '
+      + spreadMembers + '.map(field => prefix + field); });',
   ].join("\n");
 }
 
@@ -85,8 +104,7 @@ export function listDelta(landing: boolean, ruling: string) {
     const earlier = { ...permit, key: ["list", "list", '"old"'], ruling: ruling + "1" };
     const added = { ...permit, path: helpers + "added.ts", ruling: ruling + "3",
       key: ["list", "<binding defaults>", "exemptions", "<default>", '"fresh"'] };
-    const conditions = ["array", "set", "spreadOwner"].map(owner => ({ ...permit, path: conditional,
-      key: ["list", owner, "<when external>", '"member"'], ruling: ruling + "4" }));
+    const conditions = conditionalDecisions(permit, conditional);
     write(ledger, JSON.stringify([earlier]));
     write(path, 'const list = new Set(["old", "keep"]);');
     write(conditional, conditionalLists("internal", '["drop", "keep"]'));
@@ -145,4 +163,8 @@ export function catchTransfer(kind: string, original: string) {
 
 export function sqlSource(tables: Record<string, number>) {
   return JSON.stringify({ "src/backend/storage/sqlite/authority-inspection.ts": { reason: "Inspection", tables } });
+}
+
+export function auditShapeChanges(path: string, before: string, after: string) {
+  return auditShapeDelta([{ path, before, after }]);
 }

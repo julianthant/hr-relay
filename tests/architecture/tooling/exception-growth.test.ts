@@ -7,7 +7,7 @@ import { z } from "zod";
 import inventory from "../../../docs/guard-inventory.json" with { type: "json" };
 import { developmentRatchetBase, gitVisibleFiles, REPO_ROOT } from "../support/helpers/guard-files.js";
 import { developmentRatchetTarget, git } from "./helpers/development-ratchet.js";
-import { catchError, catchTransfer, fixedExceptionDelta, listDelta, sqlSource } from "./helpers/exception-delta-fixture.js";
+import { auditShapeChanges, catchError, catchTransfer, conditionDecisionErrors, fixedExceptionDelta, listDelta, sqlSource } from "./helpers/exception-delta-fixture.js";
 import { exceptionDelta, survivingTargets } from "./helpers/exception-delta.js";
 import { auditCatchGrowth, auditGrowth, auditInventory, auditListGrowth, auditModuleGrowth, auditShapeDelta } from "./helpers/exception-growth.js";
 import { REVIEWED_CATCH_DEFAULTS } from "./helpers/reviewed-catch-defaults.js";
@@ -16,9 +16,6 @@ const sql = "tests/architecture/storage/fixtures/table-sql-owner/exceptions.json
 const shape = helpers + "shape-baseline.json";
 const ruling = "https://github.com/julianthant/hr-relay/issues/123#issuecomment-456";
 const read = (path: string) => readFileSync(join(REPO_ROOT, path), "utf8");
-function auditShapeChanges(path: string, before: string, after: string) {
-  return auditShapeDelta([{ path, before, after }]);
-}
 describe("exception growth", () => {
   it("rejects #2626 bd901cbe94 cross-owner run_references and accepts the restored pin", () => {
     const before = sqlSource({ commands: 1, run_search: 1 });
@@ -312,10 +309,8 @@ describe("exception growth", () => {
     const missing = path + ": " + JSON.stringify(["list", "list", '"new"']) + " 0 -> 1 requires a ruling";
     const unused = (link: string) => path + ": unused ruling " + link;
     const addedKey = JSON.stringify(["list", "<binding defaults>", "exemptions", "<default>", '"fresh"']);
-    const conditionMissing = ["array", "set", "spreadOwner"].map(owner => helpers + "conditional.ts: "
-      + JSON.stringify(["list", owner, "<when external>", '"member"']) + " 0 -> 1 requires a ruling");
     assert.deepEqual(listDelta(landing, ruling), {
-      conditionMissing,
+      conditionMissing: conditionDecisionErrors(),
       accepted: [], addedMissing: [helpers + "added.ts: " + addedKey + " 0 -> 1 requires a ruling"],
       missing: [missing], wrong: [missing, unused(ruling)], reused: ["Changed ruling " + ruling + "1", missing],
       duplicate: [unused(ruling)], removal: [], unused: [unused(ruling + "2")],
@@ -331,6 +326,7 @@ describe("exception growth", () => {
     ['const list = new Set(flag ? ["keep"] : (["new"] satisfies string[])!);', "list/<unless flag>", 'const list = new Set(flag ? ["keep"] : []);'],
     ['const list = [\n  "new",\n];', "list"],
     ['const list = [...["keep", "new"]];', "list", 'const list = [...["keep"]];'],
+    ['const list = [...["keep", "new"].map(x => x)];', "list/<map>/x => x", 'const list = [...["keep"].map(x => x)];'],
     ['const list = new Set([...(flag ? ["keep", "new"] : [])]);', "list/<when flag>", 'const list = new Set([...(flag ? ["keep"] : [])]);'],
   ])("checks list additions in %s even when a PR declaration is supplied", (source, owner, before = "") => {
     const path = helpers + "sample.tsx";
@@ -355,12 +351,16 @@ describe("exception growth", () => {
     assert.equal(auditListGrowth(change, [{ ...permit, path: path + "x" }]).length, 1);
     assert.equal(auditListGrowth({ path, before: 'const a = f(["x"], []);', after: 'const a = f([], ["x"]);' }, []).length, 1);
     assert.equal(auditListGrowth({ path, before: 'const a = [...other];', after: 'const a = [other];' }, []).length, 1);
+    const before = 'const a = ["one", "two"].map(field => field);';
+    assert.equal(auditListGrowth({ path, before, after: before.replace("=> field", '=> "other." + field') }, []).length, 2);
   });
   it.each([
     ['const a = new Set(["a", "b"] as const);', 'const a = new Set(Object.freeze(["b"]));', helpers + "sample.ts"],
     ['const a = new Set(flag ? ["a", "b"] : ["x", "y"]);', 'const a = new Set(Object.freeze((flag ? ["b"] : ["x"]) as string[]));', helpers + "sample.ts"],
     ['const { a = ["a", "b"] } = options;', 'const { a = ["b"] } = options;', helpers + "sample.ts"],
     ['const a = [...(flag ? ["a", "b"] : [])];', 'const a = [...Object.freeze(flag ? ["b"] : [])];', helpers + "sample.ts"],
+    ['const a = [...["a", "b"].map(x => x)];', 'const a = [...["b"].map(x => x)];', helpers + "sample.ts"],
+    ['const a = [...["a", "b"].map((x, i) => x + i)];', 'const a = [...["a"].map((x, i) => x + i)];', helpers + "sample.ts"],
     ["", "function f() { return [1]; }", helpers + "sample.ts"],
     ["", "class C { values = [1]; }", helpers + "sample.ts"],
     ["const a = [];", "const a = [];\nconst b = 1;", helpers + "sample.ts"],
