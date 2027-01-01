@@ -111,8 +111,16 @@ function latestAttempt({ itemGroup, membersOf, surface }: QueueRowProps) {
   return { surface: latest, need: memberNeed(latest, membersOf?.get(latest.runId) ?? NO_MEMBERS, membersOf) };
 }
 
+function attemptLabels({ itemGroup, surface }: QueueRowProps, latest: QueueSurfaceWire | undefined, view: RowView): RowDerived["attemptContext"] {
+  if (itemGroup === undefined || latest === undefined) return undefined;
+  return [
+    `Latest #${queueAttemptNumber(itemGroup, latest.runId)} ${queueRowStatusName(latest, view.badge.status).toLowerCase()}`,
+    `Viewing #${queueAttemptNumber(itemGroup, surface.runId)} (${queueRowStatusName(surface, view.status).toLowerCase()})`,
+  ];
+}
+
 function deriveRow(row: QueueRowProps): RowDerived {
-  const { surface, batch, itemGroup } = row;
+  const { surface, batch } = row;
   const members = row.members ?? NO_MEMBERS;
   const actionsOf = row.actionsOf ?? NO_ACTIONS;
   const actions = batch === undefined ? actionsOf(surface) : [];
@@ -127,10 +135,7 @@ function deriveRow(row: QueueRowProps): RowDerived {
     ...(latest === undefined ? {} : { latest }),
   });
   const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
-  const attemptContext: RowDerived["attemptContext"] = itemGroup === undefined || latest === undefined ? undefined : [
-    `Latest #${queueAttemptNumber(itemGroup, latest.surface.runId)} ${queueRowStatusName(latest.surface, view.badge.status).toLowerCase()}`,
-    `Viewing #${queueAttemptNumber(itemGroup, surface.runId)} (${queueRowStatusName(surface, view.status).toLowerCase()})`,
-  ];
+  const attemptContext = attemptLabels(row, latest?.surface, view);
   const sentence = rowSentence(row, { view, attemptContext }, rowLine(row, members, solo, view), workflowLabel);
   const damage = hasDamagedFiling(solo) ? DAMAGED_ENDING : "";
   return { members, actionsOf, actions, view, title, solo, damage, attemptContext, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
@@ -165,12 +170,16 @@ function selectsText(card: HTMLElement): boolean {
   return selection !== null && !selection.isCollapsed && card.contains(selection.anchorNode);
 }
 
+function historyLabel({ title, attemptContext }: RowDerived) {
+  return attemptContext === undefined ? {} : { "aria-label": [title, ...attemptContext].join(" · ") };
+}
+
 export function QueueRow(row: QueueRowProps) {
   const derived = deriveRow(row);
   const announcing = useAttentionAnnounce(derived.view.badge.status);
   const { surface, batch, state } = row;
-  const { selected, solo, attemptContext, title } = derived;
-  const historyName = attemptContext === undefined ? {} : { "aria-label": [title, ...attemptContext].join(" · ") };
+  const { selected, solo, title } = derived;
+  const historyName = historyLabel(derived);
   return (
     <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
       <QueueRowGroup

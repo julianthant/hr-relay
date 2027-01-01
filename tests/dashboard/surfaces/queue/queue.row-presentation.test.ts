@@ -260,7 +260,7 @@ it.each([
   assert.equal(open?.getAttribute('aria-label'), group?.getAttribute('aria-label'));
   assert.equal(open?.getAttribute('aria-pressed'), 'true');
   assert.equal(group?.getAttribute('data-demo-row-id'), earlier.runId);
-  assert.equal(group?.querySelector('[data-queue-line]')?.textContent?.includes(`${context} · The worker could not start`), true);
+  assert.equal(group?.querySelector('[data-queue-line]')?.textContent, `${context} · Person Lookup · The worker could not start`);
 });
 
 it('draws the focus ring of a card inside the edge that clips it', () => {

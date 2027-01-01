@@ -166,7 +166,7 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   })();
   await relay.ends(next.runId, "done");
   const history = await relay.waitFor(() => historicalQueueRow(id, "done"), "the completed replacement with the original Logs selected");
-  assert.equal(history.row.querySelector('button[aria-label="Retry"]'), null);
+  assert.ok(history.row.querySelector('button[aria-label="Retry"]') === null);
   await act(async () => { history.open.click(); });
   assert.equal(new URLSearchParams(location.search).get("run"), id);
   const retainedReason = () => [...(logs()?.querySelectorAll("p") ?? [])].find(node =>
@@ -175,10 +175,10 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   await relay.show(id);
   await relay.waitFor(() => logs()?.querySelector('button[aria-label="View data"]'), "Logs on the reopened interrupted attempt");
   await relay.waitFor(retainedReason, "the retained reason after reopening");
-  assert.equal(logs()?.querySelector('button[aria-label="Retry"]'), null);
+  assert.ok(logs()?.querySelector('button[aria-label="Retry"]') === null);
   await relay.press(logs, /^View data$/u);
   await relay.waitFor(() => logs()?.querySelector('button[aria-label="View logs"]'), "the explicit Data selection");
-  assert.equal(retainedReason(), undefined);
+  assert.ok(retainedReason() === undefined);
   await relay.press(logs, /^View logs$/u);
   await relay.waitFor(retainedReason, "the retained reason after returning to Logs");
   assert.equal((await relay.client.readProfileSession()).state, "active");
@@ -246,7 +246,7 @@ it("reconciles a lost failed-launch Retry with the same command after its replac
     assert.deepEqual(posts, [posts[0], posts[0]]);
     assert.match(logs()?.textContent ?? "", /This run never began\./u);
     const history = await relay.waitFor(() => historicalQueueRow(id, "done"), "the completed replacement after reconciling Retry");
-    assert.equal(history.row.querySelector('button[aria-label="Retry"]'), null);
+    assert.ok(history.row.querySelector('button[aria-label="Retry"]') === null);
     assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
     const replacement = await relay.queueRow(next.runId);
     assert.ok(replacement.session.state === "present");
@@ -277,7 +277,8 @@ it.each([
   await relay.press(() => document.querySelector('nav[aria-label="Workflows"]'), /^Start run: Person Lookup$/u);
   const dialog = () => document.querySelector('[role="dialog"].launch-dialog');
   const input = await relay.waitFor(() => dialog()?.querySelector<HTMLTextAreaElement>("textarea:not(:disabled)"), "the Person Lookup input");
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  const descriptor: { set?: (this: HTMLTextAreaElement, value: string) => void } | undefined = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  const setter = descriptor?.set;
   assert.ok(setter);
   await act(async () => {
     setter.call(input, EXECUTOR_EID);
