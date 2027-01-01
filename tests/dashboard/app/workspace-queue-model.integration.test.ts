@@ -108,3 +108,37 @@ it("receives a refused Start in the open Queue and keeps Failed and Needs you co
   assert.deepEqual(relay.stored.runs(), []);
   assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
+
+it("offers Retry in Queue and Logs when a worker never starts and keeps the first run interrupted", async () => {
+  const relay = await world.open();
+  await relay.show();
+  await relay.press(() => document.querySelector('nav[aria-label="Workflows"]'), /^Person Lookup/u);
+  const queue = () => document.querySelector('[data-queue-scroll]');
+  await relay.waitFor(() => queue()?.textContent?.includes("No runs on this day") || undefined, "the empty Queue");
+  relay.breakWorkerLaunch();
+  const id = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
+  await relay.ends(id, "interrupted");
+  await relay.waitFor(() => queue()?.textContent?.includes("The worker could not start") || undefined, "the failed launch");
+  await relay.waitFor(() => queue()?.querySelector('button[aria-label="Retry"]:enabled'), "the Queue Retry button");
+  await relay.show(id);
+  const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+  await relay.waitFor(() => logs()?.textContent?.includes("The worker could not start") || undefined, "the reason in Logs");
+  const source = await relay.queueRow(id);
+  assert.ok(source.failedLaunch && source.session.state === "present");
+  assert.deepEqual(relay.stored.runs(), [{ runId: id, state: "terminal", outcome: "interrupted" }]);
+  assert.equal(relay.stored.writeIntents(), 0);
+  relay.repairWorkerLaunch();
+  await relay.press(logs, /^Retry$/u);
+  const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== id), "the replacement run");
+  await relay.ends(next.runId, "done");
+  assert.equal((await relay.client.runDetail(next.runId)).header.retryOf, id);
+  const replacement = await relay.queueRow(next.runId);
+  assert.ok(replacement.session.state === "present");
+  assert.equal(replacement.session.sessionId, source.session.sessionId);
+  assert.equal(replacement.itemId, source.itemId);
+  assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["interrupted", "done"]);
+  assert.deepEqual(relay.stored.runCommands(id, "retry").map(command => command.state), ["applied"]);
+  assert.equal((await relay.queueRow(id)).actions.some(action => action.kind === "command" && action.command === "retry"), false);
+  assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);

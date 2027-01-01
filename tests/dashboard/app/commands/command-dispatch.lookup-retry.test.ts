@@ -102,5 +102,5 @@ it("permits only a served Retry for a never-started root and checks the successo
   };
   assert.equal(await verify(root, replacement), "matched");
   assert.equal(await verify(QueueSurfaceWireSchema.parse({ ...root, failedLaunch: undefined }), replacement), "mismatch");
-  assert.equal(await verify(root, { ...replacement, itemId: f.RUN_2 }), "mismatch");
+  assert.equal(await verify(root, QueueSurfaceWireSchema.parse({ ...replacement, itemId: f.RUN_2 })), "mismatch");
 });

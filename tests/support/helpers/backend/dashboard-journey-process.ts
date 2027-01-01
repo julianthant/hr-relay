@@ -99,6 +99,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
+  const unavailable = join(controls, "worker-unavailable");
   return { origin, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
@@ -115,6 +116,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
           AND json_extract(payload_json,'$.writeResolution.writeIntentId')=?) WHERE id=? AND status='parked'`, [writeIntentId, writeIntentId]);
       });
     },
+    breakWorkerLaunch() { writeFileSync(unavailable, ""); },
+    repairWorkerLaunch() { rmSync(unavailable); },
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }
