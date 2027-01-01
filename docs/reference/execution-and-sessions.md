@@ -943,9 +943,12 @@ run, uncertain worker custody or deferred capacity leaves the existing recovery 
 The interrupted run stores the Start command ID, queued version and failure reason. It has
 no worker completion or receipt. Queue and Logs verify both the original Start audit and
 the terminal transition before reporting a failed launch. Missing evidence refuses the read.
-Start replay returns the same targets. Only an explicit
-Retry can create the successor after Relay verifies the original command, lifecycle evidence,
-workflow and configuration. Retry keeps the original session. Any later attempt for the same
+Start replay returns the same targets. Only an explicit Retry can create the successor.
+Relay verifies the original command, lifecycle evidence, workflow and configuration, then
+prepares fresh readiness evidence for the failed-launch Retry before opening the enqueue
+transaction. The transaction rechecks authority and readiness before creating a successor.
+A blocked check leaves the interrupted run in place. Replaying the same Retry returns its
+recorded outcome without new readiness probes. Retry keeps the original session. Any later attempt for the same
 workflow and item closes Retry on the original run, even in another session or after deletion.
 
 While any capacity
