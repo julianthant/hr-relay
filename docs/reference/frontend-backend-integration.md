@@ -625,11 +625,15 @@ A refusal closes those subscribers and leaves other topics and later opens live.
 A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
 current pinned body. A fresh Queue compares its opening snapshot's worker revision with the first
 pinned body. New worker facts can advance the Queue and open run panels at the same storage sequence.
+When a Duo lease expires, subscribers to the same Queue day share one pending refresh. They wait
+for its acknowledgement even if the lease expires during opening and the worker revision stays fixed.
 A panel update waits for the frame that acknowledges the refreshed facts. When worker facts advance
 during the opening handoff, the panel takes the first body acknowledged by its new pin. Once a pin
 has its baseline, an unchanged body adds no envelope. Panel recovery checks both the panel position
-and its acknowledged request. If worker facts change while a recovery read waits, that same read
-waits for a body that reflects the newer facts.
+and its acknowledged request. The recovery open carries the minimum position to the model worker.
+If the cached panel was built before that position, the worker renders it again even while another
+subscriber holds a pin. This can complete recovery without another commit. If worker facts change
+while a recovery read waits, that same read waits for a body that reflects the newer facts.
 
 A change at or below the held cursor is ignored. A change whose `after` is above the held cursor is
 a gap. Missing baseline, gaps, and invalid row application trigger a resnapshot. A reconnect is

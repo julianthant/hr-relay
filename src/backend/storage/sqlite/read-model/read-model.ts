@@ -29,7 +29,7 @@ export function setRunViewFacts(model: ReadModel, facts: string): void {
 type RequestBody = { readonly kind: "model-tick" } | { readonly kind: "model-release"; readonly key: ViewKey; readonly openId: number }
   | { readonly kind: "model-open"; readonly reopen?: number; readonly key: ViewKey; readonly queue?: QueueInput };
 type Refusals = ReadonlyMap<number, RefusalCause>;
-type HeldOpen = { request: number; readonly onIssued: OpenOptions["onIssued"] };
+type HeldOpen = OpenOptions & { request: number };
 interface Host {
   position: ModelPosition;
   degradedBy?: RefusalCause | undefined;
@@ -59,7 +59,9 @@ function issue(host: Host, request: RequestBody): number {
     open.onIssued?.(issued);
   }
   const facts = request.kind === "model-open" && request.key.startsWith("run-") ? host.facts() : undefined;
-  host.send({ ...request, request: issued, ...(facts === undefined ? {} : { facts }) });
+  const minimumPosition = open?.minimum?.()?.position;
+  host.send({ ...request, request: issued, ...(facts === undefined ? {} : { facts }),
+    ...(minimumPosition === undefined ? {} : { minimumPosition }) });
   return issued;
 }
 
@@ -112,7 +114,7 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal,
     if (queue !== undefined) host.queue = queue;
     const token = host.issued + 1;
     const opens = host.opens.get(key) ?? new Map<number, HeldOpen>();
-    opens.set(token, { request: token, onIssued });
+    opens.set(token, { request: token, onIssued, minimum });
     host.opens.set(key, opens);
     signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
