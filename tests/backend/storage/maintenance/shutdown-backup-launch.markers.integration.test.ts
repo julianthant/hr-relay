@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -68,7 +68,8 @@ it.each([
   { next: "removed", eligible: false },
   { next: "removed early", eligible: false },
   { next: "replaced early", eligible: true },
-  { next: "permissive early", eligible: undefined },
+  { next: "invalid early", eligible: undefined },
+  { next: "removed before open", eligible: false },
 ] as const)("rechecks $next debt during a launcher read", async ({ next, eligible }) => {
   const workspace = realpathSync(mkdtempSync(join(tmpdir(), "shutdown-publication-read-")));
   const lifetime = await RuntimeLifetimeLock.acquire(0);
@@ -81,21 +82,27 @@ it.each([
     writePendingShutdownBackup(workspace, people, true);
     assert.equal(existsSync(stage), false);
     let published = false, pathReads = 0;
-    const early = next.endsWith(" early");
+    const early = next.endsWith(" early"), beforeOpen = next === "removed before open";
     const original = fileIdentity.fileStatus(path);
     const publish = () => {
       lifetime.assertHeld();
       published = true;
       if (next.startsWith("removed")) rmSync(path);
+      else if (next === "invalid early") { rmSync(path); mkdirSync(path); }
       else {
         privatePaths.writePrivateStage(stage, Buffer.from(bytes));
         privatePaths.replacePrivateFile(stage, path);
-        if (next === "permissive early") chmodSync(path, 0o644);
       }
     };
+    const rejects = privatePaths.privatePathRejects;
+    using _privacy = vi.spyOn(privatePaths, "privatePathRejects").mockImplementation((target, status, rule) => {
+      const rejected = rejects(target, status, rule);
+      if (beforeOpen && !published && target === path) publish();
+      return rejected;
+    });
     const status = fileIdentity.fileStatus;
     using _status = vi.spyOn(fileIdentity, "fileStatus").mockImplementation((target, absent?: true) => {
-      if (!early && target === path && ++pathReads === 2) publish();
+      if (!early && !beforeOpen && target === path && ++pathReads === 2) publish();
       return absent ? status(target, true) : status(target);
     });
     const descriptorStatus = fileIdentity.descriptorStatus;
@@ -108,11 +115,12 @@ it.each([
       return opened;
     });
     if (next === "malformed") assert.throws(() => shutdownBackupPendingBeforeLock(workspace), SyntaxError);
-    else if (next === "permissive early") assert.throws(() => shutdownBackupPendingBeforeLock(workspace), /permissions or identity are invalid/u);
+    else if (next === "invalid early") assert.throws(() => shutdownBackupPendingBeforeLock(workspace), /permissions or identity are invalid/u);
     else assert.equal(shutdownBackupPendingBeforeLock(workspace), eligible);
     assert.equal(published, true);
     assert.equal(existsSync(stage), false);
     if (next.startsWith("removed")) assert.equal(existsSync(path), false);
+    else if (next === "invalid early") assert.equal(statSync(path).isDirectory(), true);
     else assert.equal(readFileSync(path, "utf8"), bytes);
   } finally {
     admission.release();
