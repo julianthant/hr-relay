@@ -176,7 +176,8 @@ it("applies a task's outcome explanation to every decision that owns it", () => 
   const module = composeWorkflowModule(compileWorkflow(definition), original.stores);
   const modules = deps.modules.map(candidate => candidate === original ? module : candidate);
   bindWorkflowDelegationTargets(modules.map(candidate => candidate.descriptor));
-  const entry = readFixtureExplorer({ ...deps, modules }).workflows.find(workflow => workflow.id === "onboarding"); assert.ok(entry);
+  const entry = readFixtureExplorer({ ...deps, modules }).workflows.find(workflow => workflow.id === "onboarding");
+  assert.ok(entry);
   for (const id of ["write-path", "existing-write-path"]) {
     const outcome: Decision["outcomes"][number] | undefined = decision(entry.reviewSpec, id).outcomes.find(item => item.value === "ONBOARDING_WRITE_REVIEW_REFUSED");
     assert.ok(outcome);

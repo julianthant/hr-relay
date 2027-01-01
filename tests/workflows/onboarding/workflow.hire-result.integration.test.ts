@@ -212,7 +212,8 @@ it("holds the exact already-attempted concurrent hire UNKNOWN without a probe wh
   const checkpoints = runCheckpoints.listByItem(h.descriptor.id, root.envelope.itemId).filter(row => row.runId === root.envelope.runId);
   assert.deepEqual(checkpoints.find(row => row.nodeId === "hire-subject")?.output.value, { state: "existing-person", person, matchedBy: "name-dob-ssn" });
   const plan = OnboardingReadWritePlan.output.parse(checkpoints.find(row => row.nodeId === "write-plan")?.output.value);
-  assert.equal(plan.hire.mode, "rehire"); assert.equal(plan.hire.emplId, person.emplId);
+  assert.equal(plan.hire.mode, "rehire");
+  assert.equal(plan.hire.emplId, person.emplId);
   const intents = writeIntents.listByRun(root.envelope.runId);
   assert.equal(intents.length, 1);
   const [intent] = intents;
@@ -241,7 +242,8 @@ it("holds the exact already-attempted concurrent hire UNKNOWN without a probe wh
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest,
     }, payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } }));
   assert.equal(recheck.state, "applied");
-  const queued = h.database.authority.runs.get(root.envelope.runId); assert.ok(queued);
+  const queued = h.database.authority.runs.get(root.envelope.runId);
+  assert.ok(queued);
   const readAuthority = h.database.withAuthorityTransaction.bind(h.database);
   let missingWritePlanRead = false;
   const transaction = vi.spyOn(h.database, "withAuthorityTransaction").mockImplementation(work => readAuthority(repositories => work({
@@ -292,7 +294,8 @@ it.each(["new-hire", "rehire"] as const)("refuses an unprovable exact existing-p
   if (mode === "rehire") {
     assert.deepEqual(checkpoints.find(row => row.nodeId === "hire-subject")?.output.value, { state: "existing-person", person, matchedBy: "name-dob-ssn" });
     const plan = OnboardingReadWritePlan.output.parse(checkpoints.find(row => row.nodeId === "write-plan")?.output.value);
-    assert.equal(plan.hire.mode, "rehire"); assert.equal(plan.hire.emplId, person.emplId);
+    assert.equal(plan.hire.mode, "rehire");
+    assert.equal(plan.hire.emplId, person.emplId);
   } else assert.equal(checkpoints.some(row => ["hire-subject", "write-plan"].includes(row.nodeId)), false);
   assert.equal(checkpoints.some(row => ["concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results"].includes(row.nodeId)), false);
   assert.deepEqual(writeIntents.countDryRunEvidenceByRun(root.envelope.runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
@@ -336,7 +339,8 @@ it("refuses a saved concurrent candidate with a blank Tracker field before any w
   const h = await runWorld.executionFixture(false, { match: "unique", selectedRow: true, mode: "rehire",
     personMatch: { hits: [person], confirmed: [person], dropped: [] }, hire: { rows: [row] } });
   const root = h.start();
-  const review = await h.rawExecution.execute(root, new AbortController().signal); assert.equal(review.run?.lifecycle.state, "parked-gate", JSON.stringify(h.database.authority.failures.listByRun(root.envelope.runId)));
+  const review = await h.rawExecution.execute(root, new AbortController().signal);
+  assert.equal(review.run?.lifecycle.state, "parked-gate", JSON.stringify(h.database.authority.failures.listByRun(root.envelope.runId)));
   assert.equal(h.approve(root, { decision: "existing-person", emplId: person.emplId, confirmedBy: "person-org" }).state, "applied");
   const outcome = await h.rawExecution.execute(root, new AbortController().signal);
   assert.ok(outcome.run?.lifecycle.state === "terminal" && outcome.run.lifecycle.outcome === "failed");
