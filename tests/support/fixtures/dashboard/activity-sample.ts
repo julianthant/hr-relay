@@ -125,9 +125,22 @@ export function activitySample(range: ActivityDateRange, scenario: ActivitySampl
   } };
 }
 
-export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, { enabled }) => {
+export function useSampleSections(data: ActivityViewState, periods: Parameters<ActivityReportHook>[3]["periods"], scenario: ActivitySampleState, reading: boolean) {
+  return useMemo(() => {
+    function section(range?: NonNullable<typeof periods>["workflows"]) {
+      const matches = range && data.state === "loaded" && data.report.range.from === range.from && data.report.range.to === range.to;
+      const blocked = reading || !range || range.waiting || !!range.refusal;
+      const result = blocked || matches ? data : activitySample(range, scenario);
+      return { data: result, reading, blocked: blocked || result.state !== "loaded" };
+    }
+    return { workflows: section(periods?.workflows), assistant: section(periods?.assistant) };
+  }, [data, periods, scenario, reading]);
+}
+
+export const useActivitySampleReport: ActivityReportHook = (_client, range, _browse, { enabled, periods }) => {
   const [scenario] = useViewState("activityPreview", "normal");
   const data = useMemo(() => activitySample(enabled ? range : ACTIVITY_SAMPLE_RANGE, scenario), [enabled, range, scenario]);
   const exportCsv = useCallback(async () => { throw new Error("CSV export is unavailable in this preview."); }, []);
-  return useMemo(() => ({ data, pending: false, exportReady: true, notice: "", exportCsv }), [data, exportCsv]);
+  const sections = useSampleSections(data, periods, scenario, false);
+  return useMemo(() => ({ data, ...sections, pending: false, exportReady: true, notice: "", exportCsv }), [data, sections, exportCsv]);
 };

@@ -37,10 +37,14 @@ function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData
       failedAt: workflow.failedAt.map(step => ({ label: step.state === "known" ? step.title : "Step not recorded", runs: step.runs })),
       days: workflow.days.map(day => ({ date: day.day, ...day.outcomes, seconds: presentSeconds(day.typicalTime.medianMs) })),
     })),
-    assistant: {
-      messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })),
-      actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })),
-    },
+    assistant: projectAssistantUsage(report),
+  };
+}
+
+export function projectAssistantUsage(report: ActivityPopulationSelection["report"]): AnalyticsData["assistant"] {
+  return {
+    messages: report.assistantMessages.days.map(row => ({ date: row.day, count: row.count })),
+    actions: report.assistantActions.days.map(row => ({ date: row.day, proposed: row.proposed })),
   };
 }
 
