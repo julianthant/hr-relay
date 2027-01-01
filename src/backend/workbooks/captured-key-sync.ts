@@ -28,17 +28,22 @@ type SyncProof = {
   keyFieldId?: string;
 };
 
+const addressSchema = z.tuple([z.string(), z.string(), z.string()]);
+
+export function decodeOwnerAddress(id: string) {
+  let decoded: unknown;
+  try { decoded = JSON.parse(id); } catch (cause) { throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause }); }
+  const parsed = addressSchema.safeParse(decoded);
+  if (!parsed.success) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause: parsed.error });
+  return parsed.data;
+}
+
 function capturedOwners(workbook: EditableWorkbookWire, ownership: WorkbookOwnership) {
-  const addressSchema = z.tuple([z.string(), z.string(), z.string()]);
   const indexes = new Map<string, Map<string, number>>();
   const ownedSheets = new Set<string>();
   for (const sheet of workbook.sheets) indexes.set(sheet.id, new Map<string, number>(sheet.rows.map((row, index) => [row.id, index])));
   const owners = Object.entries(ownership).flatMap(([id, owner]) => {
-    let decoded: unknown;
-    try { decoded = JSON.parse(id); } catch (cause) { throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause }); }
-    const parsed = addressSchema.safeParse(decoded);
-    if (!parsed.success) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT', { cause: parsed.error });
-    const [sheetId, rowId, fieldId] = parsed.data;
+    const [sheetId, rowId, fieldId] = decodeOwnerAddress(id);
     ownedSheets.add(sheetId);
     const sheet = workbook.sheets.find(sheet => sheet.id === sheetId);
     const rowIndex = indexes.get(sheetId)?.get(rowId) ?? -1;
