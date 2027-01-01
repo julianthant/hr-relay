@@ -14,7 +14,7 @@ import { cn } from "../../lib/class-names.js";
 import { LinkedRunsButton } from "./linked-runs.js";
 import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
-import type { LogTimelineStage } from "./logs/log-timeline-model.js";
+import { LiveLogContext, type LogTimelineStage } from "./logs/log-timeline-model.js";
 import { LogTimeline } from "./logs/log-timeline.js";
 import { RunData } from "./data/run-data.js";
 import { NO_SUMMARY, useRunDataMemory, type RunSummary } from "./data/run-data-model.js";
@@ -83,6 +83,7 @@ export type LogPanelHeader = Readonly<{
 }>;
 
 export type LogPanelBody = Readonly<{
+  live?: boolean;
   notices?: ReactNode;
   content?: ReactNode;
   initialStepId?: string;
@@ -181,14 +182,17 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   const run = useRunView(steps, initialStepId, trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0, viewState);
   const covered = cover !== undefined;
   const { memory, followSteps } = useRunDataMemory(steps);
+  const executing = body.live === true && timeline.some(stage => stage.state === "active" || stage.state === "cancelling");
   const capturesSuspended = useCaptureReadsSuspended();
   const head: PanelHeadProps = { title, header };
-  const panel = content ? <><PanelHead {...head} />{notices}{content}</> : <CaptureReadsSuspendedContext.Provider value={capturesSuspended}>
-    <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
-      area={{ trailingContent, covered, arrival: run.arrival,
-        data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
-      initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
-      searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />
-  </CaptureReadsSuspendedContext.Provider>;
+  const panel = content ? <><PanelHead {...head} />{notices}{content}</> : <LiveLogContext.Provider value={executing}>
+    <CaptureReadsSuspendedContext.Provider value={capturesSuspended}>
+      <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
+        area={{ trailingContent, covered, arrival: run.arrival,
+          data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
+        initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
+        searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />
+    </CaptureReadsSuspendedContext.Provider>
+  </LiveLogContext.Provider>;
   return viewState === undefined ? <RunPanelRegion regionRef={regionRef}>{panel}</RunPanelRegion> : panel;
 });

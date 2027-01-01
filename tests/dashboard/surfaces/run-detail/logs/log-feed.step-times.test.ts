@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
+import { LogPanel } from "../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
 import { LogFeed } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 
@@ -38,4 +39,31 @@ it("draws each recorded step's state as its own icon", async () => {
     { kind: "note", id: "f", time: "1:24:09 PM", message: "Read results · Failed", state: "failed", tone: "danger" }] }];
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogFeed, { steps: stateful }))));
   for (const icon of ["circle-check", "loader-circle", "circle-x"]) assert.equal(document.querySelectorAll(`svg.lucide-${icon}`).length, 1, icon);
+});
+
+it("spins only the active note during live work and stops on waits and history", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const time = "1:24:05 PM";
+  const notes: readonly LogStep[] = [{ id: "read", title: "Read record", time, entries: [
+    { kind: "note", id: "done", time, message: "Open record · Done", state: "done" },
+    { kind: "note", id: "earlier", time, message: "Start recorded in an earlier attempt", historicalStart: true },
+    { kind: "note", id: "active", time, message: "Read dates · Running", state: "active" },
+    { kind: "note", id: "failed", time, message: "Read results · Failed", state: "failed" },
+  ] }];
+  for (const state of ["active", "waiting", "active", "cancelling", "parked", "interrupted", "completed", "cancelled", "failed", "history"] as const) {
+    const timeline = [{ id: "read", label: "Read record", state: state === "history" ? "active" as const : state, substeps: [] }];
+    const body = { initialStepId: "read", live: state !== "history" };
+    await act(async () => root?.render(createElement(TooltipProvider, null,
+      createElement(LogPanel, { title: "Read record", steps: notes, timeline, body }))));
+    const feed = host.querySelector('[aria-label="Run logs"]');
+    assert.ok(feed);
+    assert.ok(feed.textContent?.includes("Read dates · Running"));
+    const icon = feed.querySelector("svg.lucide-loader-circle");
+    assert.equal(icon?.getAttribute("aria-hidden"), "true");
+    const moving = state === "active" || state === "cancelling";
+    assert.equal(icon?.classList.contains("animate-spin"), moving, state);
+    assert.equal(icon?.classList.contains("motion-reduce:animate-none"), moving, state);
+    assert.equal(feed.querySelectorAll(".animate-spin").length, Number(moving), state);
+  }
 });
