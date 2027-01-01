@@ -30,7 +30,6 @@ async function replyWhileStartupHeld(h: ControlHarness, commands: ReturnType<typ
   return reply;
 }
 
-/** What the dashboard serves for the fixture workflow: its worker cards, its queued rows' no-worker flag, and the sticky queued-run notices. */
 function served(h: ControlHarness, startupPending: (workflowId: string) => boolean) {
   const projection = createOperatorProjection({ database: h.database, reader: h.lifecycle, workerMembers: () => h.workers.pool.snapshot(), workerStartupPending: startupPending,
     descriptors: { resolve: workflowId => DESCRIPTORS.find(descriptor => descriptor.id === workflowId) },
@@ -162,7 +161,9 @@ describe("automatic Run capacity", () => {
 
   it("reports a member that never becomes ready once, after Start has replied, and shows it failed on its card", async () => {
     const h = await openControlHarness({ ready: false });
-    const reply = await replyWhileStartupHeld(h, launchCommands(h), dashboardLaunch(h).request);
+    const { request } = dashboardLaunch(h);
+    const commands = launchCommands(h);
+    const reply = await replyWhileStartupHeld(h, commands, request);
     assert.ok(reply?.state === "applied" && reply.workerStartup === undefined, JSON.stringify(reply));
     await vi.waitFor(() => assert.equal(h.children.length, 1));
     assert.equal(h.detachedStartupFailures.length, 0);
@@ -175,7 +176,28 @@ describe("automatic Run capacity", () => {
     assert.equal(view(h).state, "exited");
     assert.deepEqual(h.detachedStartupFailures.map(error => error instanceof RunWorkerStartupError ? [error.failure.state, error.failure.detail] : error),
       [["refused", "the planned worker did not start"]]);
-    assert.equal(h.database.authority.runs.listByWorkflow(WORKFLOW)[0]?.lifecycle.state, "queued");
+    const { runs, commandAudits } = h.database.authority;
+    const [run] = runs.listByWorkflow(WORKFLOW);
+    assert.ok(run?.lifecycle.state === "terminal");
+    assert.equal(run.lifecycle.outcome, "interrupted");
+    assert.deepEqual(run.lifecycle.launchFailure, { commandId: request.commandId, queuedVersion: 1, reason: "ready-timeout" });
+    assert.equal(run.claimGeneration, 0);
+    assert.equal(run.completion, undefined);
+    assert.equal(run.version, 2);
+    assert.equal(h.lifecycle.requeue({ commandId: nextCommandId(), runId: run.envelope.runId, expectedVersion: run.version,
+      cause: "recovery" }).state, "refused");
+    assert.deepEqual(commandAudits.findByCommand(request.commandId)?.result, reply);
+    assert.deepEqual(await commands.submit(request), { ...reply, state: "already-applied" });
+    assert.equal(h.spawnRequests.length, 1);
+    assert.deepEqual(runs.listByWorkflow(WORKFLOW), [run]);
+    const retry = { commandId: nextCommandId(), requestedAt: h.clock.now().toISOString(), requestedBy: "local-operator",
+      source: "run-detail", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: run.version } };
+    assert.equal(h.kernel.execute(retry).state, "applied");
+    assert.equal(h.kernel.execute(retry).state, "already-applied");
+    const successors = runs.listByWorkflow(WORKFLOW).filter(next => next.envelope.retryOf === run.envelope.runId);
+    assert.equal(successors.length, 1);
+    assert.equal(successors[0]?.lifecycle.state, "queued");
+    assert.deepEqual(runs.get(run.envelope.runId), run);
   });
 
   it("keeps a second Start's reply off the first Start's worker startup, and starts one worker for both", async () => {
@@ -214,6 +236,8 @@ describe("automatic Run capacity", () => {
     const reply = await replyWhileStartupHeld(h, commands, dashboardLaunch(h).request);
     assert.equal(reply?.state, "applied");
     await vi.waitFor(() => assert.equal(h.preflight.entered(), 2));
+    const unrelated = dashboardLaunch(h, "10873691");
+    assert.equal((await h.kernel.executeStart(unrelated.request)).state, "applied");
     const phases = [served(h, commands.startupPending)];
     h.preflight.release(); await vi.waitFor(() => assert.equal(h.children.length, 2));
     phases.push(served(h, commands.startupPending));
@@ -225,6 +249,12 @@ describe("automatic Run capacity", () => {
     assert.deepEqual(phases, [{ cards: ["starting"], notStarting: [], notices: 0 }, { cards: ["starting"], notStarting: [], notices: 0 },
       { cards: ["failed"], notStarting: ["NO_WORKER"], notices: 1 }]);
     assert.equal(h.detachedStartupFailures.length, 1);
+    const rows = h.database.authority.runs.listByWorkflow(WORKFLOW);
+    assert.ok(reply?.state === "applied");
+    const original = reply.affectedTargets.find(target => target.family === "run");
+    assert.ok(original?.family === "run");
+    assert.equal(rows.find(run => run.envelope.runId === original.runId)?.lifecycle.state, "terminal");
+    assert.equal(rows.find(run => run.envelope.runId !== original.runId)?.lifecycle.state, "queued");
   });
 
   it("closes a pending worker preflight when the pool stops after Start, and settles the detached startup before the stop returns", async () => {
