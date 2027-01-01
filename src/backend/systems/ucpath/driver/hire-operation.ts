@@ -219,6 +219,13 @@ function hireStaging(controls: HireControls, setStaged: (target: UcpathHireTarge
   };
 }
 
+function submittableTarget(target: UcpathHireTarget | undefined) {
+  if (target === undefined) throw new Error("ucpath-hire-not-staged");
+  if (target.mode === "rehire") throw new Error("concurrent-hire-mode-unverified");
+  if (containsDryRunSample(target)) throw new Error("ucpath-hire-preview-target-refused");
+  return target;
+}
+
 export function createUcpathHireOperations(assertCurrent: () => void, page: Page, clock: Clock): UcpathHireDriver {
   let staged: UcpathHireTarget | undefined;
   const controls = hireControls(assertCurrent, page);
@@ -233,8 +240,7 @@ export function createUcpathHireOperations(assertCurrent: () => void, page: Page
     stageHire: hireStaging(controls, target => { staged = target; }),
     async submitHire(capability) {
       assertMintedMutationCapability(capability); requireApp("wizard");
-      const target = staged; if (target === undefined) throw new Error("ucpath-hire-not-staged");
-      if (containsDryRunSample(target)) throw new Error("ucpath-hire-preview-target-refused");
+      const target = submittableTarget(staged);
       await personalIdentity(target);
       if (await visible(ui.transactionId(page)) !== "NEW" || await ui.comments(page).inputValue() !== target.comments
         || await ui.initiatorComments(page).inputValue() !== target.comments || !await ui.save(page).isEnabled()) throw new Error("ucpath-hire-staged-form-changed");

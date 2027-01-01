@@ -107,8 +107,8 @@ describe("onboarding workflow", () => {
       { id: "hire-receipt", kind: "task", nodeIds: ["hire-receipt"], dependsOn: ["write-plan", "hire-create"], taskIds: ["ucpath/read-hire-receipt"] },
       { id: "concurrent-hire-create", kind: "transaction", nodeIds: ["concurrent-hire-create"], dependsOn: ["write-plan", "hire-review", "i9-profile-plan"], taskIds: ["ucpath/stage-hire", "ucpath/create-hire"] },
       { id: "concurrent-hire-receipt", kind: "task", nodeIds: ["concurrent-hire-receipt"], dependsOn: ["write-plan", "concurrent-hire-create"], taskIds: ["ucpath/read-hire-receipt"] },
-      { id: "master-results", kind: "task", nodeIds: ["master-results"], dependsOn: ["write-plan", "hire-receipt", "i9-remote-create"], taskIds: ["workbooks/read-result"] },
-      { id: "concurrent-master-results", kind: "task", nodeIds: ["concurrent-master-results"], dependsOn: ["write-plan", "concurrent-hire-receipt"], taskIds: ["workbooks/read-result"] },
+      { id: "master-results", kind: "task", nodeIds: ["master-results"], dependsOn: ["write-plan", "hire-receipt", "i9-remote-create", "hire-create"], taskIds: ["workbooks/read-result"] },
+      { id: "concurrent-master-results", kind: "task", nodeIds: ["concurrent-master-results"], dependsOn: ["write-plan", "concurrent-hire-receipt", "concurrent-hire-create"], taskIds: ["workbooks/read-result"] },
     ]);
     assert.deepEqual(onboardingWorkflow.result.references.map(reference => reference.id), ["hire-plan", "write-plan", "hire-review", "hire-create", "hire-receipt", "i9-remote-create", "master-results", "concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results"]);
   });
@@ -503,20 +503,6 @@ describe("onboarding roster names in a real run", () => {
       ["i9-search", "done", [...(lookupRuns ? [["i9-lookup-child", "done", undefined]] : skipped("i9-lookup-child")), ["i9-lookup", "done", undefined]]],
       ["hire-review", "blocked", [["hire-findings", "done", undefined], ["other-hires", "done", undefined], ["hire-review", "blocked", undefined]]],
     ]);
-  });
-
-  it("files under the one exact-name hit of a name, DOB and SSN search without stopping at the hire review", async () => {
-    const person = { emplId: "10800000", name: "Hire, Fixture" };
-    const personMatch = SearchPersonMatchOutputSchema.parse({ hits: [person], confirmed: [person], dropped: [] });
-    const f = await runWorld.executionFixture(false, { match: "unique", personMatch, ssn: "123-45-6789" }), root = f.start();
-    const executed = await f.rawExecution.execute(root, new AbortController().signal);
-    assert.ok(executed.run?.lifecycle.state === "terminal" && executed.run.lifecycle.outcome === "done");
-    assert.deepEqual(f.database.authority.gateResults.listByRun(root.envelope.runId).filter(row => String(row.gateId) === "hire-review"), []);
-    const checkpoint = (nodeId: string) => f.database.authority.runCheckpoints.listByItem(descriptor.id, root.envelope.itemId)
-      .find(row => row.runId === root.envelope.runId && row.nodeId === nodeId)?.output.value;
-    assert.deepEqual(checkpoint("hire-subject"), { state: "existing-person", person, matchedBy: "name-dob-ssn" });
-    const plan = OnboardingReadWritePlan.output.parse(checkpoint("write-plan"));
-    assert.equal(plan.hire.mode, "rehire"); assert.equal(plan.hire.emplId, person.emplId);
   });
 
   for (const [shape, ssn, hits] of [

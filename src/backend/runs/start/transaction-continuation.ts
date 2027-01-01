@@ -44,7 +44,7 @@ function completedOutcome(node: Transaction, { checkpoint, descriptor, schemaRea
   return outcome;
 }
 
-function transactionKey(context: Context, node: Transaction, original: RunRecord) {
+function transactionBinding(context: Context, node: Transaction, original: RunRecord) {
   const { run, input } = context;
   const prior = scopeFor(context, { source: original, value: original.input.parsed.value, historical: true, reader: node.id }, node.dependsOn);
   const current = scopeFor(context, { source: run, value: input, historical: false, reader: node.id }, node.dependsOn);
@@ -53,20 +53,25 @@ function transactionKey(context: Context, node: Transaction, original: RunRecord
   if (canonicalJsonStringify(priorMappings) !== canonicalJsonStringify(currentMappings)) throw new RerunRefusedError("invalid-value", "Completed transaction mapped input changed.");
   const system = BrowserSystemIdSchema.parse(node.commit.uses.id.split("/")[0]);
   const key = IdempotencyKeySchema.parse(Reflect.apply(node.commit.uses.writeSafety.idempotency.key, undefined, [currentMappings.commit]));
-  return { system, key };
+  return { system, key, commitInput: currentMappings.commit };
 }
 
 function verifySettlement(context: Context, node: Transaction, outcome: ReturnType<typeof completedOutcome>,
-  { system, key }: ReturnType<typeof transactionKey>) {
+  { system, key, commitInput }: ReturnType<typeof transactionBinding>) {
   const { repositories, schemaReader } = context;
   const durable = repositories.writeIntents.findByPermanentKey(system, key);
   const proof = durable?.status === "committed" ? durable.completionProof : durable?.status === "observed-present" ? durable.observedProof : undefined;
   if (durable?.taskId !== node.commit.uses.id || proof === undefined || canonicalJsonStringify(proof) !== canonicalJsonStringify(outcome.proof)) {
     throw new RerunRefusedError("invalid-value", "Completed transaction lacks its exact natural-key settlement proof.");
   }
-  const expectedProof = deriveSchemaHash(node.commit.uses.writeSafety.completion.proofSchema, "output");
+  const { completion, matchesRetainedProof } = node.commit.uses.writeSafety;
+  const expectedProof = deriveSchemaHash(completion.proofSchema, "output");
+  const parsed = completion.proofSchema.safeParse(proof.value);
   if ((schemaReader?.({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, proof.schemaHash, expectedProof) ?? proof.schemaHash) !== expectedProof
-    || !node.commit.uses.writeSafety.completion.proofSchema.safeParse(proof.value).success) throw new RerunRefusedError("schema-mismatch", "Completed transaction permanent proof is invalid.");
+    || !parsed.success) throw new RerunRefusedError("schema-mismatch", "Completed transaction permanent proof is invalid.");
+  if (matchesRetainedProof !== undefined && Reflect.apply(matchesRetainedProof, undefined, [commitInput, parsed.data]) !== true) {
+    throw new RerunRefusedError("invalid-value", "Completed transaction retained proof does not match the current request.");
+  }
 }
 
 export function validateCompletedTransactionContinuations(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor,
@@ -88,13 +93,14 @@ export function validateCompletedTransactionContinuations(repositories: Authorit
     }
     const evidence = completedCheckpoint(context, node, reference, sources);
     const outcome = completedOutcome(node, evidence);
-    const { system, key } = transactionKey(context, node, evidence.original);
+    const binding = transactionBinding(context, node, evidence.original);
+    const { system, key } = binding;
     const siblings = repositories.writeIntents.listByBusinessKey(system, deriveIdempotencyKeyDigest(system, key));
     if (committed.some(intent => intent.status === "committed" && intent.runId === reference.runId && intent.runAttempt === reference.attempt && intent.occurrence !== undefined)) {
       throw new RerunRefusedError("invalid-state", "Predecessor repeat-occurrence transaction replay is unsupported.");
     }
     if (siblings.some(intent => intent.status !== "committed" && intent.status !== "observed-present")) throw new RerunRefusedError("invalid-state", "Transaction business key has unresolved writes.");
-    verifySettlement(context, node, outcome, { system, key });
+    verifySettlement(context, node, outcome, binding);
     completed.add(String(node.id));
   }
   return completed;

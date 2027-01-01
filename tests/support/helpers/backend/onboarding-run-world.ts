@@ -1,6 +1,8 @@
+import { vi } from "vitest";
+import * as workflow from "../../../../src/workflow-kit/workflow.js";
+import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { type Eid } from "../../../../src/rules/identity/ids.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
 import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
 import { i9Store } from "../../../../src/backend/systems/i9/task-registry.js";
@@ -12,7 +14,7 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { I9LookupInput } from "../../../../src/models/systems/i9/read-section2-signer.js";
-import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { EidSchema, FingerprintSchema, type Eid } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -221,4 +223,24 @@ export function createOnboardingRunWorld() {
     while (world.profiles.length) await world.profiles.pop()!.close();
     while (world.roots.length) { const root = world.roots.pop(); assert.ok(root); rmSync(root, { recursive: true, force: true }); }
   } };
+}
+
+export async function historicalConcurrentHire(world: ReturnType<typeof createOnboardingRunWorld>) {
+  const person = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
+  const personMatch = { hits: [person], confirmed: [person], dropped: [] };
+  const h = await world.executionFixture(false, { match: "unique", mode: "rehire", personMatch, ssn: "123-45-6789" });
+  const root = h.start(), before = h.library.read(h.id);
+  const readNodes = workflow.descriptorRuntimeNodes;
+  const historical = readNodes(h.descriptor).map(node => node.kind === "transaction" && node.id === "concurrent-hire-create"
+    ? { ...node, prepare: { ...node.prepare, bind: (scope: Parameters<typeof node.prepare.bind>[0]) => ({ ...UcpathCreateHire.input.parse(node.commit.bind(scope)), previewOnly: true }) } }
+    : node);
+  const submit = vi.spyOn(h.hire, "submitHire");
+  const preparation = vi.spyOn(workflow, "descriptorRuntimeNodes").mockImplementation(value => value === h.descriptor ? historical : readNodes(value));
+  try {
+    const { run } = await h.rawExecution.execute(root, new AbortController().signal);
+    assert.ok(run?.lifecycle.state === "parked-write");
+    return { h, root, before, person, run, submit };
+  } finally {
+    preparation.mockRestore();
+  }
 }

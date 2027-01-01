@@ -7,13 +7,15 @@ export const UCPATH_HIRE_MANUAL: StepManualDeclaration = {
   form: { fields: [] }, produces: {}, skips: ["hire-create", "hire-receipt", "concurrent-hire-create", "concurrent-hire-receipt"],
   skipsGatesAndTransactions: true,
 };
+const wizardWhen = [{ "i9-route": ["create"] }, { "dry-run": ["true"] }] as const;
 export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "ucpath-hire", label: "File and verify the UCPath hire" }), system: "ucpath" as const,
   manual: UCPATH_HIRE_MANUAL,
   review: {
     pages: [
-      ...HIRE_SETUP_PAGES,
+      ...HIRE_SETUP_PAGES.map(page => ({ ...page, when: wizardWhen })),
       {
         id: "job-data",
+        when: wizardWhen,
         title: "Job Data",
         mode: "Fill form",
         nodeIds: ["hire-create", "concurrent-hire-create"],
@@ -86,6 +88,7 @@ export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "uc
         id: "hire-submission",
         title: "Personal Data",
         mode: "Fill form",
+        when: wizardWhen,
         nodeIds: ["hire-create", "concurrent-hire-create"],
         lines: [
           {
@@ -94,10 +97,8 @@ export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "uc
             text: "Return to Personal Data, fill the comments and verify the resolved person.",
             nodeIds: ["hire-create", "concurrent-hire-create"]
           },
-          { id: "submit", kind: "click", target: "Save and Submit", nodeIds: ["hire-create", "concurrent-hire-create"], when: [
-            { "dry-run": ["false"], "hire-create": ["saved", "unconfirmed"] },
-            { "dry-run": ["false"], "concurrent-hire-create": ["saved", "unconfirmed"] },
-          ] }
+          { id: "submit", kind: "click", target: "Save and Submit", nodeIds: ["hire-create"],
+            when: [{ "dry-run": ["false"], "hire-create": ["saved", "unconfirmed"] }] }
         ],
         fields: [
           {
@@ -120,7 +121,7 @@ export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "uc
         id: "hire-receipt",
         title: "SS Smart HR transaction detail",
         mode: "Read only",
-        when: [{ "dry-run": ["false"] }],
+        when: [{ "dry-run": ["false"], "i9-route": ["create"] }],
         nodeIds: ["hire-receipt", "concurrent-hire-receipt"],
         lines: [
           {
@@ -138,6 +139,7 @@ export const UCPATH_HIRE_STEP = Object.freeze({ ...defineWorkflowStep({ key: "uc
         ]
       }
     ],
-    branchLabels: []
+    branchLabels: [],
+    transactionHolds: [{ nodeId: "concurrent-hire-create", failureCode: "UCPATH_CONCURRENT_HIRE_UNVERIFIED" }]
   } as const,
 });

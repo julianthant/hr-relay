@@ -1,5 +1,6 @@
 import { defineTask } from "../../../workflow-kit/task.js";
 import { OnboardingMatchHireSubject } from "../../../models/workflows/onboarding/match-hire-subject.js";
+import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { matchHireSubject } from "../../../rules/onboarding/match-hire-subject.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 
@@ -11,6 +12,7 @@ export const matchHireSubjectTask = defineTask(OnboardingMatchHireSubject, {
     }
     let output;
     try { output = matchHireSubject(input); } catch (cause) {
+      if (cause instanceof CatalogedError && cause.code === "ONBOARDING_REHIRE_REQUIRED") return ctx.fail("ONBOARDING_REHIRE_REQUIRED", cause.message);
       return ctx.fail("ONBOARDING_MATCH_INVALID", "UCPath duplicate search returned inconsistent identity evidence.", { cause });
     }
     ctx.recordData(Object.entries<JsonValue>(output).map(([field, value]) => ({ direction: "read" as const, field, value })));

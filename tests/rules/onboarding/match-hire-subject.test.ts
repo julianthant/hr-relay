@@ -19,11 +19,10 @@ describe("onboarding duplicate identity", () => {
     assert.deepEqual(matchHireSubject({ ...base, mode: "rehire", match }), { state: "review-required", candidates: [person] });
   });
 
-  it("settles a name, DOB and SSN search's one exact confirmed hit as that person in either mode", () => {
+  it("requires explicit Rehire for a name, DOB and SSN search with one exact confirmed hit", () => {
     const match = { hits: [person], confirmed: [person], dropped: [] };
-    for (const mode of ["new-hire", "rehire"] as const) {
-      assert.deepEqual(matchHireSubject({ ...base, mode, ssnSearched: true, match }), { state: "existing-person", person, matchedBy: "name-dob-ssn" });
-    }
+    assert.throws(() => matchHireSubject({ ...base, ssnSearched: true, match }), /Start again in Rehire mode/u);
+    assert.deepEqual(matchHireSubject({ ...base, mode: "rehire", ssnSearched: true, match }), { state: "existing-person", person, matchedBy: "name-dob-ssn" });
     for (const weaker of [
       { hits: [person, other], confirmed: [person], dropped: [{ ...other, reason: "Last name does not match" }] },
       { hits: [person], confirmed: [], dropped: [{ ...person, reason: "Person Org name does not match" }] },
@@ -57,6 +56,9 @@ describe("onboarding duplicate identity", () => {
     assert.deepEqual(hireReviewChoices("new-hire", base.match, hire), { newHire: true, existing: [] });
     const confirmed = { hits: [person, other], confirmed: [person], dropped: [{ ...other, reason: "Last name does not match" }] };
     assert.deepEqual(hireReviewChoices("new-hire", confirmed, hire), { newHire: false, existing: [{ ...person, confirmedBy: "person-org" }] });
+    const matchingDrop = { ...other, name: person.name, reason: "No Person Org record" };
+    assert.deepEqual(hireReviewChoices("new-hire", { hits: [person, matchingDrop], confirmed: [person], dropped: [matchingDrop] }, hire),
+      { newHire: false, existing: [{ ...person, confirmedBy: "person-org" }] });
     const dropped = { hits: [person, other], confirmed: [], dropped: [{ ...person, reason: "No Person Org record" }, { ...other, reason: "Last name does not match" }] };
     assert.deepEqual(hireReviewChoices("new-hire", dropped, hire), { newHire: true, existing: [{ ...person, confirmedBy: "operator", reason: "No Person Org record" }] },
       "a hit under another name is never offered: the UCPath hire scans and checks identity by the hire's name");

@@ -18,6 +18,7 @@ export function assertCompiledWorkflowReview(descriptor: AnyWorkflowDescriptor, 
     assertBranches(context, review);
     assertOptions(context, review);
     assertControls(context, review);
+    assertTransactionHolds(context, review);
   }
 }
 
@@ -204,6 +205,17 @@ function assertOutcomes({ assertUnique, assertOwnNode, definition }: ReviewConte
   for (const outcome of review.outcomes ?? []) assertOwnNode(outcome.nodeId);
   for (const source of review.optionsFrom ?? []) for (const field of source.fields) {
     assertSchemaOffersCollectionPath(definition.input, field, `workflow ${definition.id} inherited review option`);
+  }
+}
+
+function assertTransactionHolds({ definition, ownNodes, assertUnique }: ReviewContext, review: Review): void {
+  const holds = review.transactionHolds ?? [];
+  assertUnique(holds.map(hold => hold.nodeId), "held transaction");
+  for (const { nodeId, failureCode } of holds) {
+    const node = ownNodes.find(candidate => candidate.id === nodeId);
+    if (node?.kind !== "transaction" || node.dryRun !== "stop-after-prepare" || !node.prepare.uses.errorCodes.some(code => code === failureCode)) {
+      throw new Error(`workflow ${definition.id} review hold for ${nodeId} requires a dry-run preview and a declared prepare failure: ${failureCode}`);
+    }
   }
 }
 

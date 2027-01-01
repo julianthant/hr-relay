@@ -138,7 +138,10 @@ exact native continuation tuple and row digest. Their `continued-gate-result` ob
 original `sourceRunId`, command, operator and resolution time; the decision names the original run.
 The read choice creates no workbook patch or write receipt. Onboarding’s hire-review step declares
 protected I-9 profile and remote-record creation plus separate UCPath new-hire and concurrent-hire
-branches. Those transactions declare `stop-after-prepare` for dry runs.
+branches. Those transactions declare `stop-after-prepare` for dry runs. When a New hire search
+confirms one exact name, date of birth and SSN match, the workflow stops and asks the operator to
+start in Rehire mode. An exact match can settle the person automatically in Rehire mode. Concurrent
+filing remains refused before fencing until its saved mode has independent proof.
 
 `workbooks/read-reference` resolves keys learned during execution through the existing run-bound
 `workbooks.library` provider. The caller supplies only a captured type and lookup keys. Runs checks

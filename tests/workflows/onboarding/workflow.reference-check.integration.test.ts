@@ -111,31 +111,35 @@ async function fixture(options: { dryRun?: boolean; mode?: "new-hire" | "rehire"
 
 describe("Onboarding reference spreadsheet check", () => {
   it("skips the check with only the required roster picked and files as before", async () => {
-    const f = await fixture(), root = f.start([]);
+    const f = await fixture({ mode: "new-hire" }), root = f.start([]);
     const done = await f.reviewThenRun(root);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
-    assert.deepEqual(f.nodeSpans(root, "reference-fields-start"), [["skipped", "condition-false"]]);
+    assert.deepEqual(f.database.authority.runs.listChildren(root.envelope.runId).map(run => run.envelope.workflow), ["i9-lookup"]);
+    assert.deepEqual(f.nodeSpans(root, "reference-fields-start"), [["skipped", "condition-false"], ["skipped", "condition-false"]]);
     assert.deepEqual(f.nodeSpans(root, "reference-field-review-write-plan"), [["skipped", "condition-false"]]);
     assert.deepEqual(f.checkLines(root), []);
-    assert.equal(f.commits(), 1);
+    assert.equal(f.commits(), 3);
+    assert.equal(f.hire.events.filter(event => event === "commit:hire").length, 1);
     assert.equal(f.result(root).state, "filed");
   });
 
   it("onboarding/reference-check — files without asking when the extra spreadsheet holds the reviewed employee", async () => {
-    const f = await fixture(), root = f.start([f.holding()]);
+    const f = await fixture({ mode: "new-hire" }), root = f.start([f.holding()]);
     const done = await f.reviewThenRun(root);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
     assert.deepEqual(f.checkLines(root), ["Hires, row 3: Email matches", "Hires, row 3: Legal name matches"]);
     assert.deepEqual(f.nodeSpans(root, "reference-field-review-write-plan"), [["skipped", "condition-false"]]);
-    assert.equal(f.commits(), 1);
+    assert.equal(f.commits(), 3);
+    assert.equal(f.hire.events.filter(event => event === "commit:hire").length, 1);
   });
 
   it("logs a missing email and files once after hire review", async () => {
-    const f = await fixture(), root = f.start([f.missing()]);
+    const f = await fixture({ mode: "new-hire" }), root = f.start([f.missing()]);
     const done = await f.reviewThenRun(root);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
     assert.deepEqual(f.checkLines(root), ["Not in Issued"]);
-    assert.equal(f.commits(), 1);
+    assert.equal(f.commits(), 3);
+    assert.equal(f.hire.events.filter(event => event === "commit:hire").length, 1);
     assert.equal(f.result(root).state, "filed");
   });
 
@@ -200,7 +204,7 @@ describe("Onboarding reference spreadsheet check", () => {
     assert.equal(f.commits(), 0);
   });
 
-  it("matches a native worksheet DOB and reviews a differing confirmed Employee ID before hire review", async () => {
+  it("matches a native worksheet DOB and reviews a differing confirmed Employee ID before refusing an unprovable concurrent hire", async () => {
     const f = await fixture();
     const root = f.start([f.checkSheet("Reference roster", "Hires", ["email", "dob", "eid"],
       [[f.key, new Date("2000-01-14T00:00:00.000Z"), "10000009"]])]);
@@ -217,8 +221,11 @@ describe("Onboarding reference spreadsheet check", () => {
     );
     assert.equal(f.continueReference(root).state, "applied");
     const done = await f.reviewThenRun(f.current(root));
-    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
-    assert.equal(f.commits(), 1);
+    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "failed");
+    assert.equal(f.database.authority.failures.listByRun(root.envelope.runId)[0]?.code, "UCPATH_CONCURRENT_HIRE_UNVERIFIED");
+    assert.equal(f.commits(), 0);
+    assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(root.envelope.runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+    assert.deepEqual(f.repository.runOperations(root.envelope.runId), []);
   });
 
   it.each(["matching", "changed", "substituted"] as const)("checks a %s branch selection before resuming a dependent hire", async variant => {

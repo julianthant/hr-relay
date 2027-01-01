@@ -118,12 +118,12 @@ describe("one hire Submit per person", () => {
     assert.equal(manualFinish("ucpath/create-hire"), "Check both people in UCPath. If they differ, file the intended hire there. If they match, file only a missing hire.");
   });
 
-  it("submits one hire when a new hire and a concurrent hire both passed admission", async () => {
+  it("submits one hire when two hire requests for the same person both passed admission", async () => {
     let nested = false;
     const h: Harness = await world.harness({}, { beforeStage: async () => {
       if (nested) return;
       nested = true;
-      await h.run(false, { ...corrected(h), concurrentEmplId }, undefined, 2);
+      await h.run(false, corrected(h), undefined, 2);
     } });
     const outer = await h.run();
     assert.equal(submits(h), 1);
@@ -168,14 +168,15 @@ describe("one hire Submit per person", () => {
     assert.equal(shown.next, "File by hand only if this is a different hire and no earlier save is still open.");
   });
 
-  it("allows a concurrent hire after a saved hire that the operator reviewed", async () => {
+  it("keeps concurrent Submit on hold after an operator reviews the earlier saved hire", async () => {
     const h = await world.harness({}, {});
     await h.run();
     const [row] = h.hire.rows;
     assert.ok(row);
     const second = await h.run(false, { ...corrected(h), concurrentEmplId, reviewedTransactionIds: [row.transactionId] });
-    assert.deepEqual(failureCodes(h, second), []);
-    assert.equal(submits(h), 2);
+    assert.deepEqual(failureCodes(h, second), ["UCPATH_CONCURRENT_HIRE_UNVERIFIED"]);
+    assert.deepEqual(h.database.authority.writeIntents.listByRun(second.envelope.runId), []);
+    assert.equal(submits(h), 1);
   });
 
   it("stops before Submit with a clear text when UCPath shows another transaction that was not reviewed", async () => {
@@ -196,7 +197,7 @@ describe("one hire Submit per person", () => {
     } }, async () => {
       if (second.run !== undefined || !h.hire.events.includes("prepare:hire:submit-enabled")) return;
       h.clock.advanceWall(1_000);
-      second.run = h.run(false, { ...corrected(h), concurrentEmplId }, undefined, 2);
+      second.run = h.run(false, corrected(h), undefined, 2);
       await Promise.race([reached.promise, second.run]);
     });
     const first = await h.run();

@@ -90,12 +90,13 @@ describe("reviewed onboarding write plan", () => {
     assert.throws(() => readOnboardingWritePlan({ ...existing, approval: { decision: "new-hire", ruledOut: [person.emplId] } }));
     assert.throws(() => readOnboardingWritePlan({ ...base, approval: existing.approval }));
   });
-  it("files under a name, DOB and SSN match with no gate answer, and never skips the answer for a weaker match", () => {
+  it("plans an explicit Rehire under an exact match without a gate answer and refuses an automatic mode change", () => {
     const withSsn = { ...plan, employee: { ...plan.employee, ssn: "123456789" } };
     const ssnFindings = { ...findings, queryDigest: ucpathHireSearchDigest(withSsn.employee) };
-    const settled = matchHireSubject({ mode: "new-hire", firstName: "Fixture", lastName: "Hire", ssnSearched: true, match: confirmed });
+    const settled = matchHireSubject({ mode: "rehire", firstName: "Fixture", lastName: "Hire", ssnSearched: true, match: confirmed });
     const { approval: _approval, ...unanswered } = existing;
-    const input = { ...unanswered, plan: withSsn, findings: ssnFindings, subject: settled };
+    const input = { ...unanswered, mode: "rehire" as const, plan: withSsn, findings: ssnFindings, subject: settled };
+    assert.throws(() => readOnboardingWritePlan({ ...input, mode: "new-hire" }), /Start again in Rehire mode/u);
     const result = readOnboardingWritePlan(input);
     assert.equal(result.hire.mode, "rehire"); assert.equal(result.hire.emplId, person.emplId); assert.equal(result.i9, null);
     assert.throws(() => readOnboardingWritePlan({ ...input, approval: existing.approval }), /hire-review-answer-unexpected/u);

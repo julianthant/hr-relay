@@ -11,7 +11,7 @@ import { contractSchemaLeaves } from "../../../../src/models/validation/contract
 import { WorkflowStepReviewSchema } from "../../../../src/models/workflow/review-spec.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import { compileWorkflow, composeWorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { personLookupWorkflow } from "../../../../src/workflows/person-lookup/workflow.js";
 import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
@@ -174,8 +174,10 @@ it("applies a task's outcome explanation to every decision that owns it", () => 
   const deps = explorerQueryDeps(clock, hash);
   const original = deps.modules.find(module => module.descriptor.id === "onboarding"); assert.ok(original);
   const module = composeWorkflowModule(compileWorkflow(definition), original.stores);
-  const entry = readFixtureExplorer({ ...deps, modules: deps.modules.map(candidate => candidate === original ? module : candidate) })
-    .workflows.find(workflow => workflow.id === "onboarding"); assert.ok(entry);
+  const modules = deps.modules.map(candidate => candidate === original ? module : candidate);
+  bindWorkflowDelegationTargets(modules.map(candidate => candidate.descriptor));
+  const entry = readFixtureExplorer({ ...deps, modules }).workflows.find(workflow => workflow.id === "onboarding");
+  assert.ok(entry);
   for (const id of ["write-path", "existing-write-path"]) {
     const outcome: Decision["outcomes"][number] | undefined = decision(entry.reviewSpec, id).outcomes.find(item => item.value === "ONBOARDING_WRITE_REVIEW_REFUSED");
     assert.ok(outcome);

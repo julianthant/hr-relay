@@ -8,7 +8,7 @@ import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboard
 import { UcpathStageHire } from "../../../../src/models/systems/ucpath/stage-hire.js";
 import { UcpathCreateHire } from "../../../../src/models/systems/ucpath/create-hire.js";
 import { SearchPersonMatchOutputSchema } from "../../../../src/models/systems/ucpath/search-person-match.js";
-import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema, type UcpathHireIdentity, type UcpathHireScan } from "../../../../src/models/ui/ucpath-hire.js";
+import { UCPATH_HIRE_SUBJECT, UcpathHireQuerySchema, UcpathHireTargetSchema, type UcpathHireIdentity, type UcpathHireScan } from "../../../../src/models/ui/ucpath-hire.js";
 import { deterministicHireOperations } from "../../../../src/backend/systems/ucpath/driver/hire-fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import assert from "node:assert/strict";
@@ -46,12 +46,12 @@ import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness } from "../phase1f-executor-harness.js";
 
 const Input = I9ProfileTargetSchema.safeExtend({ startDate: I9StageRemoteRecord.input.shape.startDate,
-  existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional(),
+  existingProfileId: I9RecordIdsSchema.shape.profileId.optional(), concurrentEmplId: EidSchema.optional(), hire: UcpathHireTargetSchema.optional(),
   hirePosition: HireEmployeeSchema.shape.positionNumber.optional(), reviewedTransactionIds: UcpathHireQuerySchema.shape.reviewedTransactionIds });
 const example = Input.parse({ ...I9_PROFILE_EXAMPLE, startDate: "09/11/2026" });
 const canonicalInput = defineCanonicalInput(Input, Input, [example]);
 function profileTarget(input: typeof example) {
-  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, hirePosition: _position, reviewedTransactionIds: _reviewed, ...target } = input;
+  const { startDate: _date, existingProfileId: _id, concurrentEmplId: _emplId, hirePosition: _position, reviewedTransactionIds: _reviewed, hire: _hire, ...target } = input;
   return target;
 }
 const descriptorBase = {
@@ -102,6 +102,7 @@ export const i9WriteDescriptor = defineWorkflowDescriptor({ ...descriptorBase,
   flow: i9Flow().build({ schema: I9CreateRemoteRecord.output, dependsOn: ["remote-create"], derive: ({ outputs }) => outputs["remote-create"].output }),
 });
 const hireTarget = (input: typeof example, profileId: string) => {
+  if (input.hire !== undefined) return input.hire;
   const { expectedName, ...person } = profileTarget(input);
   return { ...input.concurrentEmplId === undefined ? { mode: "new-hire" as const, emplId: null, profileId }
     : { mode: "rehire" as const, emplId: input.concurrentEmplId, profileId: null },
@@ -144,7 +145,7 @@ function hirePlanInput(input: typeof example, findings: UcpathHireScan) {
       ...input.reviewedTransactionIds === undefined ? {} : { transactionIds: input.reviewedTransactionIds } },
   });
 }
-const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
+export const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "ucpath-hire-proof", code: "uhp",
   flow: flow(Input).step("hire-input", UcpathReadHireFindings, {
     dependsOn: [], replay: "always-rerun", bind: ({ input }) => {
       const { employee, expectedName } = hireTarget(input, "900001");
@@ -155,9 +156,13 @@ const hireOnlyDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "uc
   }).transaction("hire-create", {
     dependsOn: ["write-plan"],
     prepare: { uses: UcpathStageHire, bind: ({ input, outputs }) => ({ ...outputs["write-plan"].hire,
-      comments: outputs["write-plan"].comments, profileId: input.concurrentEmplId === undefined ? "900001" : null }) },
+      comments: outputs["write-plan"].comments, profileId: hireTarget(input, "900001").profileId }) },
     commit: { uses: UcpathCreateHire, bind: ({ input, outputs }) => ({ ...outputs["write-plan"].hire,
-      comments: outputs["write-plan"].comments, profileId: input.concurrentEmplId === undefined ? "900001" : null }) },
+      comments: outputs["write-plan"].comments, profileId: hireTarget(input, "900001").profileId }) },
+    previewBind: ({ input, outputs }) => {
+      const target = { ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: hireTarget(input, "900001").profileId };
+      return { prepare: target.mode === "rehire" ? { ...target, previewOnly: true } : target, commit: target, samples: [] };
+    },
     dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000,
   }).build({ schema: UcpathCreateHire.output, dependsOn: ["hire-create"], derive: ({ outputs }) => outputs["hire-create"].output }),
 });

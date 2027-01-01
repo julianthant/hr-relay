@@ -29,6 +29,7 @@ export const workflowDefinitionCatalog: {
   origins: {
     reviewSpec: [
       ...[
+        "launchHold.reason", "launchHold.stopPoint", "launchHold.when[]",
         "options[].choices[].label", "options[].choices[].value", "options[].id", "options[].initial", "options[].initial.by", "options[].initial.otherwise",
         "options[].initial.values", "options[].label", "options[].when[]", "sessions[].when[]", "sources", "steps[].blocks[].id",
         "steps[].blocks[].initial", "steps[].blocks[].initial.by", "steps[].blocks[].initial.otherwise", "steps[].blocks[].initial.values", "steps[].blocks[].label", "steps[].blocks[].outcomes[].label",

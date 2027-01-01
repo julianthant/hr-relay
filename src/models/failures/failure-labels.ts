@@ -1,8 +1,6 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
-const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
-  "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
-  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE",
-]);
+const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>(["WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
+  "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE"]);
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
@@ -102,6 +100,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   ONBOARDING_EXISTING_PERSON_REQUIRED: "Existing person needed",
   ONBOARDING_I9_LOOKUP_UNRESOLVED: "I-9 lookup unresolved",
   ONBOARDING_MATCH_INVALID: "Duplicate search inconsistent",
+  ONBOARDING_REHIRE_REQUIRED: "Rehire mode required",
   ONBOARDING_NAME_UNRESOLVED: "Name parts unclear",
   ONBOARDING_WRITE_REVIEW_REFUSED: "Hire evidence incomplete",
   PAGE_OUT_OF_RANGE: "Page out of range",
@@ -172,6 +171,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TIMECARD_UNREADABLE: "Timecard unreadable",
   TOO_MANY_PAGES: "PDF too long",
   TRANSACTION_NOT_REVIEWED: "Transaction not reviewed",
+  UCPATH_CONCURRENT_HIRE_UNVERIFIED: "Concurrent hire on hold",
   UCPATH_HIRE_REFUSED: "Hire not verified",
   UCPATH_MAINTENANCE: "UCPath down for maintenance",
   UCPATH_SIGN_IN_FAILED: "UCPath sign-in failed",

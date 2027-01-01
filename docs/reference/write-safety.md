@@ -213,8 +213,10 @@ parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
-Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact
-settlement proof before admission. For a continuation, the sequencer first reads that exact node through `readRunCheckpoint`, which authenticates
+Interrupted Rerun and same-run Resume may carry authenticated continuation. Before admission, the
+planner validates the retained transaction inputs and exact settlement proof. When the contract
+declares a retained-proof matcher, the planner also checks that proof against the current mapped
+commit input. The sequencer first reads the exact node through `readRunCheckpoint`, which authenticates
 the durable owner, issuance, retained sources and checkpoint digest. Only a returned predecessor checkpoint
 suppresses repeat authorization for that node. Own-run repeat checkpoints retain their occurrence key.
 Predecessor replay still requires the current natural key's
@@ -883,9 +885,21 @@ history. Cancelled unpublished sign-up removes metadata and then the OS entry un
 abort intent; unproved deletion prevents completion. The [clock/config contract](clock-config-secrets.md)
 owns the exact migration and backup rules.
 
-UCPath hire filing proofs bind the independently read transaction, legal identity, date and position. Pending proves a filing awaiting approval; it does not mean the person has been hired. Denied, Error and Pushed Back cannot complete the write. New hires may have no assigned EID; a pre-assignment ID is never filled into the master. The entire new-hire or concurrent-hire wizard is staged and captured before fencing, and Save and Submit is clicked once.
+UCPath hire filing proofs bind the independently read transaction, legal identity, date and position. Pending proves a filing awaiting approval; it does not mean the person has been hired. Denied, Error and Pushed Back cannot complete the write. New hires may have no assigned EID; a pre-assignment ID is never filled into the master. The new-hire wizard is staged and captured before fencing, and Save and Submit is clicked once. A concurrent-hire dry run may stage and capture the wizard.
 
-Hire event keys retain the verified hire email, date and position across EID assignment or reviewed mode changes. Before master fills, a fresh complete read must prove the exact retained T-number and current filing status. New-hire receipt reuse also checks the independently read Tracker Profile ID against the verified I-9 profile.
+The hire key stays fixed across EID assignment, profile corrections and mode changes. It uses the
+lowercase email, effective date and position. A rerun cannot authorize another submission.
+The [hire contract](../../src/models/systems/ucpath/create-hire.ts) checks each saved receipt against
+the request, including during preview, recovery and checkpoint replay. Both wizard paths file a
+hire. A new hire requires the exact Tracker profile, even after an EID appears. Current saved
+detail cannot establish concurrent mode from the hire action, reviewed EID and blank Tracker link.
+Refuse concurrent filing during preparation, before a write intent or attempt is created, until an independent saved-field discriminator is verified. A concurrent hire already attempted remains UNKNOWN when saved mode cannot be proved. Keep its original attempt and receipt evidence and withhold Master changes. Never submit it again.
+
+Before master fills, a fresh complete read must prove the exact retained T-number and current
+filing status. Compare the fresh proof with the retained filing receipt before constructing the
+patch. Keep an assigned EID fixed and publish a newly assigned EID only when the retained EID was
+null and the fresh proof verifies the assignment. Keep live filing on hold pending verification
+of the mode evidence. Never reconstruct a missing receipt from the plan, staging screen or preview.
 
 Completion-proof descriptions preserve nullable scalar fields explicitly. Email syntax and refinements remain marked for server validation; the completion proof schema still decides acceptance.
 

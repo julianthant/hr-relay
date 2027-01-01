@@ -60,6 +60,10 @@ function storedRows(path: string) {
       .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
       .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
+    onboardingHireTarget: (runId: string) => read(`SELECT json_extract(payload_json, '$.output.value.hire.mode') AS mode,
+      json_extract(payload_json, '$.output.value.hire.emplId') AS emplId FROM run_checkpoints
+      WHERE run_id = ? AND node_id = 'write-plan' ORDER BY attempt DESC, claim_generation DESC LIMIT 1`, runId)
+      .map(({ mode, emplId }) => ({ mode, emplId }))[0],
     batch(runId: string) {
       const [batch] = read("SELECT b.id, b.version FROM run_batches b JOIN runs r ON r.batch_id = b.id WHERE r.id = ?", runId);
       assert.ok(batch);

@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, it, vi } from "vitest";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
 import { StartStepOmissionRefusedError, projectStartRows, projectStartSteps, startRowWire } from "../../../src/backend/runs/start/step-selection.js";
 import { OnboardingResultSchema } from "../../../src/models/workflows/onboarding/result.js";
+import { I9RemoteProofSchema } from "../../../src/models/ui/i9-creation.js";
 import { RunDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
 import { DRY_RUN_I9_PROFILE_ID, containsDryRunSample } from "../../../src/models/workflow/dry-run.js";
 import { ONBOARDING_WRITE_REVIEW_GATE } from "../../../src/models/workflows/onboarding/read-write-plan.js";
@@ -357,13 +358,39 @@ describe("public onboarding write execution", () => {
 
   it("refuses Rerun of the hire step after a cancelled run filed the hire", async () => {
     const h = await world.executionFixture(false, { match: "unique", selectedRow: true, cancelAfterFiling: true }), root = h.start();
+    const before = h.library.read(h.id);
     await h.execution.execute(root, signal());
-    const source = h.database.authority.runs.get(root.envelope.runId);
+    const { runs, runCheckpoints, writeIntents, writeAttempts } = h.database.authority;
+    const source = runs.get(root.envelope.runId);
     assert.ok(source?.lifecycle.state === "terminal" && source.lifecycle.outcome === "cancelled", JSON.stringify(source?.lifecycle));
-    const committed = h.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "committed");
-    assert.equal(committed.length, 3);
-    assert.throws(() => previewRerunWarnings(h.database.authority, h.descriptor, RerunSourceSchema.parse({ runId: source.envelope.runId,
-      expectedVersion: source.version, intent: "rerun", selectedStepKeys: h.descriptor.timeline.map(step => step.key) })), /one-time transaction is already recorded/u);
+    const intents = writeIntents.listByRun(source.envelope.runId);
+    assert.equal(intents.filter(intent => intent.status === "committed").length, 3);
+    const hire = intents.find(intent => intent.taskId === "ucpath/create-hire");
+    const remote = intents.find(intent => intent.taskId === "i9/create-remote-record");
+    assert.ok(hire?.status === "committed" && remote?.status === "committed");
+    const { profileId } = I9RemoteProofSchema.parse(remote.completionProof.value);
+    assert.partialDeepStrictEqual(hire.completionProof.value, { transactionId: "T009000001", action: "HIR", profileId });
+    const checkpoints = runCheckpoints.listByItem(h.descriptor.id, source.envelope.itemId);
+    const receipt = checkpoints
+      .find(row => row.runId === source.envelope.runId && row.nodeId === "hire-receipt");
+    assert.ok(receipt);
+    assert.deepEqual(receipt.output.value, hire.completionProof.value);
+    const attempts = writeAttempts.listByIntent(hire.writeIntentId), events = h.hire.events.slice();
+    assert.equal(attempts.length, 1);
+    const i9Events = h.i9.events.slice();
+    assert.throws(() => previewRerunWarnings(h.database.authority, h.descriptor, RerunSourceSchema.parse({
+      runId: source.envelope.runId, expectedVersion: source.version, intent: "rerun",
+      selectedStepKeys: h.descriptor.timeline.map(step => step.key),
+    })), { name: "RerunRefusedError", code: "invalid-state", message: /This one-time transaction is already recorded/u });
+    assert.deepEqual(runs.get(source.envelope.runId), source);
+    assert.deepEqual(writeIntents.listByRun(source.envelope.runId), intents);
+    assert.deepEqual(writeAttempts.listByIntent(hire.writeIntentId), attempts);
+    assert.deepEqual(runCheckpoints.listByItem(h.descriptor.id, source.envelope.itemId), checkpoints);
+    assert.equal(events.filter(event => event === "commit:hire").length, 1);
+    assert.deepEqual(h.hire.events, events);
+    assert.deepEqual(h.i9.events, i9Events);
+    assert.deepEqual(h.repository.runOperations(source.envelope.runId), []);
+    assert.deepEqual(h.library.read(h.id), before);
   });
 
   it("G-T1 applies a delayed write-review decision and re-reads hire findings before previews", async () => {
@@ -397,23 +424,6 @@ describe("public onboarding write execution", () => {
     assert.equal(h.i9.events.some(event => event.startsWith("commit:")), false);
     assert.equal(h.hire.events.includes("commit:hire"), false);
     assert.deepEqual(h.repository.runOperations(root.envelope.runId), []);
-  });
-
-  it("skips both I-9 transactions for a reviewed independently confirmed existing employee", async () => {
-    const person = { emplId: EidSchema.parse("10800000"), name: "Hire, Fixture" };
-    const h = await world.executionFixture(false, { match: "unique", selectedRow: true, mode: "rehire", personMatch: { hits: [person], confirmed: [person], dropped: [] } });
-    const root = h.start();
-    const review = await h.rawExecution.execute(root, signal()); assert.equal(review.run?.lifecycle.state, "parked-gate", JSON.stringify(h.database.authority.failures.listByRun(root.envelope.runId)));
-    assert.equal(h.approve(root, { decision: "existing-person", emplId: person.emplId, confirmedBy: "person-org" }).state, "applied");
-    terminal(await h.rawExecution.execute(root, signal()));
-    assert.deepEqual(h.i9.events, []); assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
-    assert.equal(h.database.authority.runs.listChildren(root.envelope.runId).length, 0);
-    const intents = h.database.authority.writeIntents.listByRun(root.envelope.runId); assert.equal(intents.length, 1); assert.equal(intents[0]?.status, "committed");
-    const stored = h.database.authority.runResults.get(root.envelope.runId); assert.ok(stored);
-    const output = OnboardingResultSchema.parse(stored.result.value); assert.deepEqual(output.i9, { state: "not-required" });
-    assert.equal(output.hireWrite.receipt.emplId, person.emplId);
-    const master = h.library.read(h.id); assert.ok(master);
-    assert.deepEqual(master.workbook.sheets[0].rows[1].cells.slice(3).map(cell => cell.value), [person.emplId, "T009000001"]);
   });
 
   const droppedHits = ["10800002", "10800001"].map(emplId => ({ emplId: EidSchema.parse(emplId), name: emplId === "10800002" ? "Hire, Fixture" : "Other, Person" }));

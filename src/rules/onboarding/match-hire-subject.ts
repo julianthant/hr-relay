@@ -1,13 +1,13 @@
 import type { z } from "zod";
 import { HireSubjectSchema, OnboardingMatchHireSubject } from "../../models/workflows/onboarding/match-hire-subject.js";
 import type { SearchPersonMatchOutputSchema } from "../../models/systems/ucpath/search-person-match.js";
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
 import { isHireNameForm } from "../ucpath/hire-name.js";
 
 const normalizedName = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 type Match = z.output<typeof SearchPersonMatchOutputSchema>;
 
-/** Throws unless every UCPath hit is unique and classified exactly once as confirmed or dropped. */
 function assertClassifiedMatch(match: Match): void {
   if (match.hits.length === 0) {
     if (match.confirmed.length !== 0 || match.dropped.length !== 0) throw new Error("UCPath match confirmation has no originating hit");
@@ -30,11 +30,6 @@ export type HireReviewChoices = Readonly<{
   existing: readonly Readonly<{ emplId: Match["hits"][number]["emplId"]; name: string; confirmedBy: "person-org" | "operator"; reason?: string }>[];
 }>;
 
-/**
- * The hire-review arms an operator may answer: a new hire only when Person Org confirmed nobody (over hits, the operator rules every one out),
- * an existing person among the confirmed hits or, when none is confirmed, among the dropped hits that carry the hire's own name.
- * A hit under another name stays unpickable: the UCPath hire scans and checks identity by the hire's name, in exactly the forms `isHireNameForm` accepts.
- */
 export function hireReviewChoices(mode: "new-hire" | "rehire", match: Match, hire: Readonly<{ firstName: string; middleName: string; lastName: string }>): HireReviewChoices {
   assertClassifiedMatch(match);
   return {
@@ -56,6 +51,7 @@ export function matchHireSubject(input: z.output<typeof OnboardingMatchHireSubje
   const exact = match.hits.length === 1 && match.confirmed.length === 1 && person !== undefined
     && normalizedName(person.name) === normalizedName(`${lastName}, ${firstName}`);
   if (!exact) return { state: "review-required", candidates: match.hits };
+  if (ssnSearched && mode === "new-hire") throw new CatalogedError("ONBOARDING_REHIRE_REQUIRED", { disposition: "refused", retryable: false, wireText: "catalog" });
   if (ssnSearched) return { state: "existing-person", person, matchedBy: "name-dob-ssn" };
   return mode === "rehire" ? { state: "review-required", candidates: match.hits } : { state: "existing-person", person };
 }

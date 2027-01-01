@@ -69,6 +69,7 @@ const ReviewSpec = z.strictObject({
   options: z.array(z.strictObject({ id: IdSchema, label: TextSchema, ...Gate,
     choices: z.array(z.strictObject({ value: TextSchema, label: TextSchema })).min(2), initial: ReviewValueSchema })),
 
+  launchHold: z.strictObject({ when: ExplorerSpecWhenSchema, reason: TextSchema, stopPoint: TextSchema }).optional(),
   sessions: z.array(z.strictObject({ system: BrowserSystemIdSchema, ...Gate })),
   steps: z.array(z.strictObject({ id: IdSchema, title: TextSchema, system: SystemSchema.optional(), ...Gate,
     description: z.array(TextLineSchema), checks: z.array(TextLineSchema), blocks: z.array(BlockSchema) })).min(1),
@@ -122,6 +123,7 @@ export const ExplorerReviewSpecSchema = ReviewSpec.superRefine((spec, context) =
     known.set(block.id, outcomes);
   };
   checkOptions(spec.options, known, values, issue);
+  if (spec.launchHold !== undefined) gate(spec.launchHold, ["launchHold"]);
   spec.sessions.forEach((session, index) => { gate(session, ["sessions", index]); });
   for (const [stepIndex, step] of spec.steps.entries()) {
     const path = ["steps", stepIndex];

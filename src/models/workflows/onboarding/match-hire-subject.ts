@@ -6,7 +6,6 @@ import { UcpathHireModeSchema } from "../../ui/ucpath-hire.js";
 
 export const HireSubjectSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("new-hire"), candidateEids: z.array(EidSchema).length(0) }),
-  // `matchedBy` is set only when a name, DOB and SSN search settled the person; the hire review then has nothing to decide.
   z.strictObject({ state: z.literal("existing-person"), person: UcpathMatchHitSchema, matchedBy: z.literal("name-dob-ssn").optional() }),
   z.strictObject({ state: z.literal("review-required"), candidates: z.array(UcpathMatchHitSchema).min(1) }),
 ]);
@@ -17,7 +16,7 @@ export const OnboardingMatchHireSubject = defineTaskContract({
     mode: UcpathHireModeSchema, firstName: z.string().min(1), lastName: z.string().min(1),
     ssnSearched: z.boolean(), match: SearchPersonMatchOutputSchema,
   }), output: HireSubjectSchema,
-  errorCodes: ["ONBOARDING_MATCH_INVALID", "ONBOARDING_EXISTING_PERSON_REQUIRED"],
+  errorCodes: ["ONBOARDING_MATCH_INVALID", "ONBOARDING_EXISTING_PERSON_REQUIRED", "ONBOARDING_REHIRE_REQUIRED"],
   subject: { kind: "none", reason: "pure classification of UCPath Search/Match and Person Org confirmation against the roster-snapshot legal name" },
   freshness: { defaultMaxAgeMs: Number.POSITIVE_INFINITY, defaultOverride: "forbidden" },
   provenance: { default: "derived" }, scenarios: [],

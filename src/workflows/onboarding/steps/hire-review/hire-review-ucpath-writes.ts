@@ -26,17 +26,21 @@ export function buildUcpathWrites({ author, reviewed }: HireWriteSources, { plan
   const receipt = author.task(hireEntries.task("hire-receipt", UcpathReadHireReceipt, { replay: "always-rerun" }), [plan, hire], ({ outputs }) => ({
     query: outputs["write-plan"].hire, transactionId: outputs["hire-create"].output.receipt.transactionId,
   }));
-  const master = author.task(masterEntries.task("master-results", ReadWorkbookResult, { replay: "always-rerun" }), [plan, receipt, remote], ({ outputs }) =>
-    onboardingMasterResults(outputs["write-plan"], outputs["hire-receipt"], outputs["i9-remote-create"].output.receipt));
+  const master = author.task(masterEntries.task("master-results", ReadWorkbookResult, { replay: "always-rerun" }), [plan, receipt, remote, hire], ({ outputs }) =>
+    onboardingMasterResults(outputs["write-plan"], outputs["hire-receipt"], outputs["i9-remote-create"].output.receipt, outputs["hire-create"].output.receipt));
   const concurrentHire = author.transaction(hireEntries.transaction("concurrent-hire-create", { label: "Submit the reviewed concurrent hire", prepare: UcpathStageHire, commit: UcpathCreateHire,
     dryRun: "stop-after-prepare", probePolicy: "always", onAbsence: "stay-parked", probeToFenceMaxMs: 120_000 }), [plan, approval, notRequired], {
     prepareBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: null }),
     commitBind: ({ outputs }) => ({ ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: null }),
+    previewBind: ({ outputs }) => {
+      const target = { ...outputs["write-plan"].hire, comments: outputs["write-plan"].comments, profileId: null };
+      return { prepare: { ...target, previewOnly: true }, commit: target, samples: [] };
+    },
   });
   const concurrentReceipt = author.task(hireEntries.task("concurrent-hire-receipt", UcpathReadHireReceipt, { replay: "always-rerun" }), [plan, concurrentHire], ({ outputs }) => ({
     query: outputs["write-plan"].hire, transactionId: outputs["concurrent-hire-create"].output.receipt.transactionId,
   }));
-  const concurrentMaster = author.task(masterEntries.task("concurrent-master-results", ReadWorkbookResult, { replay: "always-rerun" }), [plan, concurrentReceipt], ({ outputs }) =>
-    onboardingMasterResults(outputs["write-plan"], outputs["concurrent-hire-receipt"], null));
+  const concurrentMaster = author.task(masterEntries.task("concurrent-master-results", ReadWorkbookResult, { replay: "always-rerun" }), [plan, concurrentReceipt, concurrentHire], ({ outputs }) =>
+    onboardingMasterResults(outputs["write-plan"], outputs["concurrent-hire-receipt"], null, outputs["concurrent-hire-create"].output.receipt));
   return { hire, receipt, master, concurrentHire, concurrentReceipt, concurrentMaster };
 }

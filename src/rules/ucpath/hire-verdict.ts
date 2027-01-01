@@ -1,5 +1,5 @@
 import { UcpathHireQuerySchema, UcpathHireScanSchema, UcpathHireVerdictSchema, UcpathHireProofSchema, ucpathHireKey, ucpathHireSearchDigest,
-  type UcpathHireQuery, type UcpathHireFinding, type UcpathHireScan } from "../../models/ui/ucpath-hire.js";
+  type UcpathHireQuery, type UcpathHireFinding, type UcpathHireProof, type UcpathHireScan } from "../../models/ui/ucpath-hire.js";
 import { UNREVIEWED_TRANSACTION } from "../../models/task/competing-write.js";
 import { normalizedHireName as name, otherHireTransactions } from "./hire-person.js";
 import { deriveIdempotencyKeyDigest } from "../write-safety/write-safety.js";
@@ -23,15 +23,24 @@ export function ucpathHireVerdict(raw: UcpathHireQuery, read: UcpathHireScan) {
     idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key), source: "ucpath.hire.transactions", sourceState: "ucpath.hire.transactions-read",
     observedAt: scan.observedAt, queryDigest, evidenceRef: `observation:${redactedEvidenceId("ucpath-hire-absence", [key, scan.observedAt])}`,
   } });
+  if (input.mode === "rehire") return unknown("concurrent-hire-mode-unverified");
   const proof = hireProofForTarget(raw, row);
   return proof === undefined ? unknown("hire-proof-mismatch") : UcpathHireVerdictSchema.parse({ state: "present", proof });
 }
 
 export function hireProofForTarget(input: UcpathHireQuery, row: UcpathHireFinding) {
+  if (input.mode !== "new-hire" || row.action !== "HIR" || row.profileId === null) return undefined;
   if (row.effectiveDate !== input.employee.effectiveDate || row.positionNumber !== input.employee.positionNumber
     || name(row.displayedName) !== name(input.expectedName) || row.email.toLowerCase() !== input.employee.email.toLowerCase()
     || row.dob !== input.employee.dob || input.emplId !== null && row.emplId !== input.emplId
     || "profileId" in input && row.profileId !== input.profileId) return undefined;
   const proof = UcpathHireProofSchema.safeParse({ ...row, kind: "ucpath-hire", source: "ss-smart-hr-detail-read" });
   return proof.success ? proof.data : undefined;
+}
+
+export function matchesFiledHire(
+  target: UcpathHireQuery & Pick<UcpathHireProof, "profileId">, saved: UcpathHireProof, current: UcpathHireProof,
+): boolean {
+  return saved.transactionId === current.transactionId && (saved.emplId === null || saved.emplId === current.emplId)
+    && hireProofForTarget(target, saved) !== undefined && hireProofForTarget(target, current) !== undefined;
 }
