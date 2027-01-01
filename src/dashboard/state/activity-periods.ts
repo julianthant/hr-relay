@@ -157,3 +157,17 @@ function activityData(range: ActivityRange, projected: ReturnType<typeof project
   return projected === undefined ? { state: "loading" } : {
     state: "loaded", report: projected, ...(summary && refusal !== undefined ? { populationRefusal: activityFailureText(refusal.error) } : {}) };
 }
+
+export function browseToken({ base, selection }: ActivityRange) {
+  const source = base.state === "loaded" ? base.source : undefined;
+  if (source && "browseToken" in source && typeof source.browseToken === "string") return source.browseToken;
+  return selection?.snapshot.token;
+}
+
+export function retainPopulation(client: ActivityClient, { owner, rangeKey }: Pick<ActivityRange, "owner" | "rangeKey">,
+  previous: ActivityPopulationSelection, replacement?: ActivityPopulationSelection): void {
+  const entry = keptActivityRanges.get(client, owner, rangeKey);
+  if (entry === undefined || entry.value.selection !== previous) return;
+  const value = replacement === undefined ? { ...entry.value, readAt: -Infinity } : { ...entry.value, selection: replacement };
+  keptActivityRanges.keep(client, owner, rangeKey, { ...entry, value });
+}
