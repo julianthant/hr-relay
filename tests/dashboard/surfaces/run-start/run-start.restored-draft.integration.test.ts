@@ -46,15 +46,17 @@ it("restores Start for a different workflow and only reports a draft after an ed
   await loadLazyPages();
   const date = await relay.waitFor(effectiveDate, "the restored Work-Study effective date");
   assert.equal(parseRoute(window.location.search).view?.workflow, "person-lookup");
-  assert.match(date.value, /^\d{2}\/\d{2}\/\d{4}$/u);
+  const expectedDate = date.value;
+  assert.match(expectedDate, /^\d{2}\/\d{2}\/\d{4}$/u);
 
   const reopen = async () => {
     await relay.press(dialog, /^Close$/u);
     await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+    assert.equal(parseRoute(window.location.search).start, false);
     await back();
     const returnedDate = await relay.waitFor(effectiveDate, "the returned Work-Study effective date");
     assert.equal(parseRoute(window.location.search).view?.launchServed, "work-study");
-    assert.equal(returnedDate.value, date.value);
+    assert.equal(returnedDate.value, expectedDate);
   };
   await reopen();
   assert.equal(typed()?.value, "");
