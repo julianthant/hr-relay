@@ -15,6 +15,7 @@ import type { PrepareJourney } from "../../helpers/backend/dashboard-journey-pro
 import { runRecordOf } from "../../helpers/backend/dashboard-run-seeds.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../helpers/registered-workflows.js";
 import { COMPOSITION_DOCUMENT } from "../../helpers/separations-composition-data.js";
+import { bindFixtureLogFiles } from "../../helpers/storage/captured-logs.js";
 import { CONFIG_SNAPSHOT, HASH_A } from "../phase1c-contract-fixtures.js";
 import { testRunService } from "../run-lifecycle-fixtures.js";
 
@@ -96,6 +97,7 @@ export function endedLogsJourney() {
     const { admission, path } = profile;
     const credentials = boundProfileCredentials(admission);
     using store = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "ended-logs-journey" }, { clock: systemClock, credentials });
+    using _logs = bindFixtureLogFiles(store, profile);
     const config = resolveConfigWithProvenance({}, { primaryDisplay: null }, systemClock,
       { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
     store.authority.runtimeConfig.initialize({ ...CONFIG_SNAPSHOT, ...config, capturedAt: at });
