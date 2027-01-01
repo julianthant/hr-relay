@@ -72,7 +72,7 @@ function partialChildDescriptor(mapFailedMember: boolean, afterChildRetry: "resu
     .childRun("child", { id: sourceBoundReadDescriptor.id, input: Input, result: sourceBoundReadContract.output }, {
       dependsOn: [], edgeId: DelegationEdgeIdSchema.parse("child"), cardinality: "many", await: "terminal", join: "all-settled",
       policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry, visibility: "inline" },
-      bind: ({ input }) => [{ eid: input.eid }, { eid: EidSchema.parse("10899999") }, ...(thirdMember ? [{ eid: EidSchema.parse("10800005") }] : [])],
+      bind: ({ input }) => [{ eid: input.eid }, { eid: EidSchema.parse("10899999") }, ...(thirdMember ? [{ eid: EidSchema.parse("10800004") }] : [])],
       deriveChildItemId: (_input, identity) => identity.canonicalItemId })
     .transaction(WRITE_FIXTURE_NODE_ID, { dependsOn: ["child"],
       prepare: { uses: WriteFixturePrepare, bind: ({ outputs }) => {

@@ -137,8 +137,8 @@ it("keeps native receipt statements constant across a multi-entry Start", async 
     assert.equal(result.affectedTargets.filter(target => target.family === "run").length, entries.length);
     return { request, result };
   };
-  const single = start(["10800005"]);
-  const multiple = start(["10800006", "10800007", "10800008", "10800009"]);
+  const single = start(["10800000"]);
+  const multiple = start(["10800001", "10800002", "10800003", "10800004"]);
   const query = createStartCommandResultQuery(database, REGISTERED, NOT_HELD);
   using prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   const queryStatements = ({ request, result }: typeof single) => {
