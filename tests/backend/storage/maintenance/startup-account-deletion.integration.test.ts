@@ -414,7 +414,7 @@ it.each(["logout request", "sign-out"] as const)("finishes the deletion after a 
   assert.deepEqual(f.machine.readProfileRegistry().profiles, []);
 });
 
-type LogoutFault = "rollback" | "intent" | "before" | "after" | "changed-after" | "ready";
+type LogoutFault = "unproved" | "idle" | "rollback" | "intent" | "before" | "after" | "changed-after" | "ready";
 type LogoutPhase = "prepared" | "commit-intent" | "done";
 
 function logoutRecord(f: Fixture) {
@@ -434,11 +434,10 @@ async function startWithFailingLogout(f: Fixture, record: string, phase: LogoutP
   assert.ok(typeof result === "string");
   const count = z.number().int().nonnegative();
   const report = z.strictObject({ result: z.string(), hits: count, commits: count, rollbacks: count }).parse(JSON.parse(result));
-  if (fault === "intent") {
+  if (fault === "intent" || fault === "idle") {
     assert.equal(report.hits, start === 1 ? 1 : 0);
     assert.equal(report.rollbacks, start === 1 ? 1 : 0);
-  }
-  if (phase !== "prepared") assert.equal(report.hits, fault === "rollback" && start > 1 ? 0 : 1);
+  } else if (phase !== "prepared") assert.equal(report.hits, fault === "rollback" && start > 1 ? 0 : 1);
   const committed = ["after", "changed-after"].includes(fault) || (fault === "ready" && start === 1);
   assert.equal(report.commits, committed ? 1 : 0);
   return report.result;
@@ -465,13 +464,14 @@ it("opens the workspace at the second start while the logout keeps failing", asy
   assert.deepEqual([opened.profileId, opened.deletionNotice?.reason], [active.profileId, "storage-full"]);
 });
 
-it("opens on the next two starts when the stopped database proves the logout commit failed", async () => {
+it.each(["idle", "rollback"] as const)("opens on the next two starts after a proved logout rollback (%s)", async fault => {
   const f = await deletionFixture(), active = await stopDeletion(f, "intent");
-  const record = await refuseAtLogout(f, "commit-intent", "rollback");
+  const record = await refuseAtLogout(f, "commit-intent", fault);
   const { settlement } = LogoutOperationSchema.parse(JSON.parse(readFileSync(record, "utf8")));
-  assert.ok(settlement && settlement.before !== settlement.after);
-  assert.equal(readAccountDeletionNotice(f.control), undefined);
-  for (const start of [2, 3]) assert.equal(await startWithFailingLogout(f, record, "commit-intent", { fault: "rollback", start }), "opened");
+  assert.ok(settlement?.after);
+  assert.equal(settlement.before === settlement.after, fault === "idle");
+  assert.equal(readAccountDeletionNotice(f.control)?.reason, fault === "idle" ? "storage-full" : undefined);
+  for (const start of [2, 3]) assert.equal(await startWithFailingLogout(f, record, "commit-intent", { fault, start }), "opened");
   await f.restart();
   assertWithdrawn(f, active.profileId);
   assert.equal((await openWorkspace(await f.open())).active.profileId, active.profileId);
@@ -499,7 +499,7 @@ it("withdraws after native rollback when logout commit intent cannot be publishe
   assert.deepEqual([opened.profileId, opened.deletionNotice?.noticeId, opened.deletionNotice?.reason], [active.profileId, intent.operationId, "storage-full"]);
 });
 
-it("records no withdrawal when the logout may have been saved", () => checkLogoutRefusal("before"));
+it("records no withdrawal when the logout may have been saved", () => checkLogoutRefusal("unproved"));
 
 it.each(["after", "changed-after"] as const)("records no withdrawal when the logout commit acknowledgement is lost (%s)", checkLogoutRefusal);
 
@@ -524,7 +524,7 @@ async function checkLogoutRefusal(fault: LogoutFault) {
   assert.deepEqual([first.operationId, first.profileId, first.sessionGeneration], [intent.operationId, active.profileId, active.epoch]);
   assert.ok(sameDirectory(first.source.database, { device: dev, inode: ino }));
   for (let start = 1; start <= 3; start += 1) {
-    if (start > 1) assert.equal(await startWithFailingLogout(f, record, phase, { fault, start }), "PROFILE_ACCOUNT_DELETION_REFUSED");
+    if (start > 1) assert.equal(await startWithFailingLogout(f, record, phase, { fault: fault === "unproved" ? "before" : fault, start }), "PROFILE_ACCOUNT_DELETION_REFUSED");
     const deletion = readFileSync(f.journal, "utf8");
     assert.equal(deletion, deletionText);
     assert.deepEqual(AccountDeletionIntentSchema.parse(JSON.parse(deletion)), intent);

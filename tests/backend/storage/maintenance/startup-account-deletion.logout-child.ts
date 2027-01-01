@@ -64,6 +64,13 @@ export const failingStart = `
       }
       return result;
     }
+    if (fault === "idle" && sql === "ROLLBACK" && this === faultedWriter) {
+      if (!this.isTransaction) throw new Error("missing logout transaction");
+      exec.call(this, sql);
+      if (this.isTransaction !== false) throw new Error("logout transaction still active");
+      rollbacks += 1;
+      return;
+    }
     if (fault === "intent") {
       if (this === writer && (sql === "COMMIT" || sql === "ROLLBACK")) {
         if (!this.isTransaction) throw new Error("missing logout transaction");
@@ -81,6 +88,8 @@ export const failingStart = `
     const current = intent?.settlement?.phase;
     if (current === phase || fault === "ready" && current === "commit-intent") {
       if (fault !== "ready") hits += 1;
+      if (fault === "idle") faultedWriter = this;
+      if (fault === "unproved") exec.call(this, "ROLLBACK");
       if (fault === "after" || fault === "changed-after" || fault === "ready") {
         if (sql !== "COMMIT" || intent.operationId + ".json" !== basename(logout) || this.location() !== sourcePath(intent.profileId)) {
           throw new Error("unexpected logout intent");
@@ -100,10 +109,10 @@ export const failingStart = `
   let result = "opened";
   try { await initializeRegisteredPersonStores(root, lifetime, { primaryDisplay: null }); }
   catch (error) { result = String(error.code); }
-  if (fault === "rollback" && result === "opened" && (existsSync(logout) || existsSync(join(root, ".tracker", "control", "account-deletion.json")))) {
+  if ((fault === "idle" || fault === "rollback") && result === "opened" && (existsSync(logout) || existsSync(join(root, ".tracker", "control", "account-deletion.json")))) {
     throw new Error("withdrawal incomplete");
   }
-  if ((fault === "intent" || fault === "rollback") && result === "opened") {
+  if ((fault === "idle" || fault === "intent" || fault === "rollback") && result === "opened") {
     const notice = readAccountDeletionNotice(join(root, ".tracker", "control"));
     const machine = acquireEntrypointAdmission(root, "exclusive", lifetime);
     try { machine.profiles.admitProfile(notice.profileId).release(); }
