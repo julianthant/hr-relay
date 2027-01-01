@@ -52,7 +52,7 @@ it('shows one toast per watch event, sticky only when it needs the operator, and
   server.close();
 });
 
-it.each(['cancel', 'fail', 'refresh', 'accept'])('waits for the selected transcript before reporting attention and watch events with %s', async outcome => {
+it.each(['cancel', 'fail', 'refresh', 'newer revision', 'accept'])('waits for the selected transcript before reporting attention and watch events with %s', async outcome => {
   const server = assistantHistoryServer(), { client } = server;
   const assistantHistory = vi.fn(client.assistantHistory.bind(client));
   const assistantConversation = vi.fn(client.assistantConversation.bind(client));
@@ -80,7 +80,15 @@ it.each(['cancel', 'fail', 'refresh', 'accept'])('waits for the selected transcr
     if (outcome === 'cancel') choice.abort();
     if (outcome === 'refresh') await refresh(store, open.id);
     if (outcome === 'fail') held.reject(Error('offline'));
-    else held.resolve(await client.assistantConversation(id));
+    else {
+      const transcript = await client.assistantConversation(id);
+      if (outcome === 'newer revision') {
+        const saved = await client.assistantHistoryWrite({ operation: 'select', conversationId: id, expectedRevision: transcript.revision });
+        assert.deepEqual(saved, { state: 'saved', conversationId: id, revision: transcript.revision + 1 });
+        await refresh(store, open.id);
+      }
+      held.resolve(transcript);
+    }
     const accepted = outcome === 'refresh' || outcome === 'accept';
     assert.equal((await pending)[0].status, accepted ? 'fulfilled' : 'rejected');
     assert.equal(chats.selectedId?.(), accepted ? id : open.id);

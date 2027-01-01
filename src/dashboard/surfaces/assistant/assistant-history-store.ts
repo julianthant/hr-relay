@@ -24,8 +24,7 @@ export interface HistoryStore {
   readonly fresh: Map<string, FreshRead>;
   view: AssistantHistoryView;
   lists: Promise<unknown>;
-  reportVersion: number;
-  reportedSelectedId: string | null;
+  reported: Pick<AssistantHistoryWire, 'chats' | 'selectedId'>;
   selections: Promise<unknown>;
   notice: string;
   blocked: boolean;
@@ -34,7 +33,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    view: { chats: [], selectedId: null }, lists: Promise.resolve(), reportVersion: 0, reportedSelectedId: null,
+    view: { chats: [], selectedId: null }, lists: Promise.resolve(), reported: { chats: [], selectedId: null },
     selections: Promise.resolve(), notice: '', blocked: false,
   };
 }
@@ -53,9 +52,8 @@ export function flagNotice(store: HistoryStore, text: string): void {
   changed(store);
 }
 
-export function reportServed(store: HistoryStore, { selectedId, needsYou, watchEvents }: AssistantHistoryWire): void {
-  store.reportVersion += 1;
-  store.reportedSelectedId = selectedId;
+export function reportServed(store: HistoryStore, { chats, selectedId, needsYou, watchEvents }: AssistantHistoryWire): void {
+  store.reported = { chats, selectedId };
   assistantNeeds.reportProposals(needsYou);
   store.watch.announce(watchEvents);
 }
@@ -145,7 +143,7 @@ async function readChat(store: HistoryStore, id: string): Promise<void> {
 export async function readBack(store: HistoryStore, id: string, signal: AbortSignal) {
   const [conversation, snapshot] = await Promise.all([
     readServedChat(store, id, signal),
-    inTurn(store, async () => ({ list: await readServedList(store, signal), reportVersion: store.reportVersion })),
+    inTurn(store, async () => ({ list: await readServedList(store, signal), reported: store.reported })),
   ]);
   return { conversation, ...snapshot };
 }

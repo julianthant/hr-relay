@@ -52,11 +52,12 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
-  const { conversation, list, reportVersion } = await readBack(store, id, signal);
+  const { conversation, list, reported } = await readBack(store, id, signal);
   signal.throwIfAborted();
-  const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity);
-  const newerReport = store.reportVersion !== reportVersion;
-  const stillSelected = list.selectedId === id && (!newerReport || store.reportedSelectedId === id);
+  const newerReport = store.reported !== reported;
+  const latest = newerReport ? store.reported : list;
+  const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity, listedRevision(latest, id) ?? Infinity);
+  const stillSelected = list.selectedId === id && latest.selectedId === id;
   if (conversation.id !== id || conversation.revision < needed || writable && !stillSelected || !observe(store, conversation)) {
     throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   }
