@@ -138,7 +138,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Custom date"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Run historyAug 3, 2026"]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {
@@ -149,6 +149,8 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
       assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
       if (page === "an Analytics URL") {
+        assert.equal(app.firstDashboard().match(/Start08\/03\/2026End08\/03\/2026/gu)?.length, 3);
+        assert.equal(app.host.querySelectorAll('button[aria-label="Aug 3, 2026 · Custom date Dates"]').length, 3);
         assert.match(app.firstDashboard(), /No finished runs in this period/u);
         assert.match(app.firstDashboard(), /No assistant use/u);
         assert.deepEqual(app.paths.filter(path => path.startsWith(reportPath)), [populationPath]);
@@ -212,7 +214,7 @@ it.each(["refused", "unanswered"] as const)("reveals settled Analytics when the 
         state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic stream refusal", retryable: false,
       }, { status: 503 });
       return new Promise<Response>((_resolve, reject) => {
-        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        signal.addEventListener("abort", () => reject(new DOMException("Opening stream closed", "AbortError")), { once: true });
       });
     }
     if (pathname.startsWith(reportPath)) {

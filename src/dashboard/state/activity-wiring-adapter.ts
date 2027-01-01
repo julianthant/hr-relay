@@ -64,7 +64,6 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot, openi
   return { request, resource, base, selection, withheld, owner, rangeKey, reset, refusal, shown };
 }
 export type ActivityRange = ReturnType<typeof useActivityRange>;
-
 type Completed = { resource: SettingsRead<ActivityPopulationSelection>; selection: ActivityPopulationSelection; browse: Extract<ActivityDrilldownData, { state: "loaded" }> };
 type BrowseResult = { selection: ActivityPopulationSelection; data: ActivityDrilldownData };
 function expirePopulation(client: ActivityClient, owner: ActivityRange["owner"], rangeKey: string, selection: ActivityPopulationSelection): void {
