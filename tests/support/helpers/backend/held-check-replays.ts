@@ -166,8 +166,10 @@ type DamageCase = (ports: AuthorityRepositories) => Partial<AuthorityRepositorie
 
 export function refuseDamagedHistory(input: HeldInput, descriptor: AnyWorkflowDescriptor,
   runId: string, changes: DamageCase[]) {
-  for (const change of changes) rejectCheckDamage(input, descriptor, runId, change(input.database.authority));
-  return (database: AuthorityDatabase) => {
+  input.database.withAuthorityTransaction(() => {
+    for (const change of changes) rejectCheckDamage(input, descriptor, runId, change(input.database.authority));
+  });
+  return (database: AuthorityDatabase) => database.withAuthorityTransaction(() => {
     const { runs, writeAttempts, writeIntents } = database.authority;
     const queued = runs.get(runId);
     assert.ok(queued && !queued.pause);
@@ -193,7 +195,7 @@ export function refuseDamagedHistory(input: HeldInput, descriptor: AnyWorkflowDe
         } finally { spy.mockRestore(); }
       }
     } finally { hold.mockRestore(); }
-  };
+  });
 }
 
 export function earlierAnswerDamage(commandId: string, generation: number): DamageCase[] {

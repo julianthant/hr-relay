@@ -267,3 +267,17 @@ export async function beforeHold(database: AuthorityDatabase, role: "probe" | "c
   } finally { intercept.mockRestore(); }
   assert.equal(reached, true);
 }
+
+export function checkAndRollBack(database: AuthorityDatabase, check: () => void) {
+  const rollback = new Error("discard synthetic Check branch");
+  try {
+    database.withAuthorityTransaction(() => {
+      check();
+      throw rollback;
+    });
+  } catch (error) {
+    if (error !== rollback) throw error;
+    return;
+  }
+  assert.fail("Check branch committed");
+}

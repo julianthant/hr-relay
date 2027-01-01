@@ -198,7 +198,7 @@ function loseWorker(h: World, loss: "startup" | "lost claim") {
   throw new RunLifecycleRefusedError({ state: "refused", refusal: { reason: "lost" } });
 }
 
-async function restoreAfterResume(h: World, parked: ReturnType<typeof answer>, changes: Parameters<typeof refuseDamagedHistory>[3], recovery: "held" | "cold") {
+async function restoreAfterResume(h: World, parked: ReturnType<typeof answer>, changes: Parameters<typeof refuseDamagedHistory>[3]) {
   const { database, clock, world } = h;
   const { writeIntentId } = parkedIntent(database);
   const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
@@ -217,16 +217,15 @@ async function restoreAfterResume(h: World, parked: ReturnType<typeof answer>, c
   assert.deepEqual(reopened.authority.runs.get(runId), held);
   const input = { ...h, database: reopened };
   const beforeRestore = refuseDamagedHistory(input, descriptor, runId, changes);
-  recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, recovery);
+  recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, "both");
   assert.deepEqual(reopened.authority.writeAttempts.listByIntent(writeIntentId), attempts);
   assert.deepEqual(world.events, events);
 }
 
-const recoveries = ["held", "cold"] as const;
 const parks = ["unknown", "thrown", "aborted", "closing", "same time"] as const;
 
-it.each(parks.flatMap(park => recoveries.map(recovery => ({ park, recovery }))))(
-  "keeps Pause when the worker parks the Check ($park) until manual Resume through $recovery", async ({ park, recovery }) => {
+it.each(parks.map(park => ({ park })))(
+  "keeps Pause when the worker parks the Check ($park) until manual Resume through held and cold recovery", async ({ park }) => {
     const h = await roundTrip();
     const { database, clock, world } = h;
     await h.park();
@@ -250,12 +249,12 @@ it.each(parks.flatMap(park => recoveries.map(recovery => ({ park, recovery }))))
     assert.equal(released.pause.state, park === "same time" ? "requested" : "paused");
     const parked = answer(h, "recheck-write");
     assert.equal(database.authority.runs.get(runId)?.pause?.commandId, released.pause.commandId);
-    await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()], recovery);
+    await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()]);
     assert.deepEqual(world.events, ["probe"]);
   });
 
-it.each((["one", "replaced"] as const).flatMap(request => recoveries.map(recovery => ({ request, recovery }))))(
-  "keeps Pause from the original save ($request request) through its answer and $recovery restoration", async ({ request, recovery }) => {
+it.each((["one", "replaced"] as const).map(request => ({ request })))(
+  "keeps Pause from the original save ($request request) through its answer and held and cold restoration", async ({ request }) => {
     const h = await roundTrip();
     const { database } = h;
     await beforeHold(database, "commit", () => {
@@ -272,27 +271,27 @@ it.each((["one", "replaced"] as const).flatMap(request => recoveries.map(recover
     const queued = database.authority.runs.get(runId);
     assert.equal(queued?.pause?.state, "paused");
     assert.equal(queued?.pause?.commandId, released.pause?.commandId);
-    await restoreAfterResume(h, parked, interruptDamage(), recovery);
+    await restoreAfterResume(h, parked, interruptDamage());
   });
 
 const interruptions = ["failed", "Pause", "Stop", "Pause and Stop"] as const;
 const departures = ["startup", "lost claim"] as const;
 
-it.each(interruptions.flatMap(cause => departures.flatMap(loss => recoveries.map(recovery => ({ cause, loss, recovery })))))(
-  "restores Not saved when $loss follows a $cause commit finish before the park through $recovery", async ({ cause, loss, recovery }) => {
-    await unfinishedCommit(cause, () => loss, recovery);
+it.each(interruptions.flatMap(cause => departures.map(loss => ({ cause, loss }))))(
+  "restores Not saved when $loss follows a $cause commit finish before the park through held and cold recovery", async ({ cause, loss }) => {
+    await unfinishedCommit(cause, () => loss);
   });
 
-it.each((["Pause", "Stop", "Pause and Stop"] as const).flatMap(cause => recoveries.map(recovery => ({ cause, recovery }))))(
-  "restores Not saved when $cause arrives between a failed commit finish and its release through $recovery", async ({ cause, recovery }) => {
+it.each((["Pause", "Stop", "Pause and Stop"] as const).map(cause => ({ cause })))(
+  "restores Not saved when $cause arrives between a failed commit finish and its release through held and cold recovery", async ({ cause }) => {
     await unfinishedCommit("failed", h => {
       interrupt(h, cause);
       return undefined;
-    }, recovery);
+    });
   });
 
-it.each(recoveries)("keeps Pause when Stop settles the Check after its commit is cancelled through %s", async recovery => {
-  await unfinishedCommit("Pause and Stop", () => undefined, recovery);
+it("keeps Pause when Stop settles the Check after its commit is cancelled through held and cold recovery", async () => {
+  await unfinishedCommit("Pause and Stop", () => undefined);
 });
 
 function interrupt(h: World, cause: typeof interruptions[number]) {
@@ -300,7 +299,7 @@ function interrupt(h: World, cause: typeof interruptions[number]) {
   if (cause.endsWith("Stop")) stopCheck(h);
 }
 
-async function unfinishedCommit(cause: typeof interruptions[number], release: (h: World) => typeof departures[number] | undefined, recovery: "held" | "cold") {
+async function unfinishedCommit(cause: typeof interruptions[number], release: (h: World) => typeof departures[number] | undefined) {
   const h = await roundTrip();
   const { database, clock, world } = h;
   await h.park();
@@ -335,11 +334,11 @@ async function unfinishedCommit(cause: typeof interruptions[number], release: (h
     const source = commands.get(id);
     return source?.type === "cancel" ? undefined : source;
   } } }));
-  await restoreAfterResume(h, parked, changes, recovery);
+  await restoreAfterResume(h, parked, changes);
   assert.equal(clicks(), before);
 }
 
-it.each(recoveries)("keeps Pause and Stop that arrive while an inconclusive Not saved lookup closes through %s", async recovery => {
+it("keeps Pause and Stop that arrive while an inconclusive Not saved lookup closes through held and cold recovery", async () => {
   const h = await roundTrip();
   const { database, clock, world } = h;
   await h.park();
@@ -352,7 +351,7 @@ it.each(recoveries)("keeps Pause and Stop that arrive while an inconclusive Not 
   assert.ok(released?.lifecycle.state === "parked-write" && released.cancelRequested);
   assert.equal(released.pause?.state, "paused");
   const parked = answer(h, "resolve-write-absent");
-  await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()], recovery);
+  await restoreAfterResume(h, parked, [...probeFinishDamage(), ...interruptDamage()]);
   assert.deepEqual(world.events, ["probe"]);
 });
 
@@ -384,8 +383,8 @@ it("refuses a cancelled commit without its earlier Pause and a commit cancelled 
 
 const aborts = ["worker signal", "log channel", "signal and Pause", "signal and Stop"] as const;
 
-it.each(aborts.flatMap(abort => (["exit", "startup"] as const).flatMap(loss => recoveries.map(recovery => ({ abort, loss, recovery })))))(
-  "restores Not saved when $abort ends the worker before the fence and $loss recovers it through $recovery", async ({ abort, loss, recovery }) => {
+it.each(aborts.flatMap(abort => (["exit", "startup"] as const).map(loss => ({ abort, loss }))))(
+  "restores Not saved when $abort ends the worker before the fence and $loss recovers it through held and cold recovery", async ({ abort, loss }) => {
     const h = await roundTrip();
     const { database, clock, world } = h;
     await h.park();
@@ -427,7 +426,7 @@ it.each(aborts.flatMap(abort => (["exit", "startup"] as const).flatMap(loss => r
     const parked = released.lifecycle.state === "queued" ? original : answer(h, "resolve-write-absent");
     const changes = commitFinishDamage();
     changes.push(...(abort === "signal and Pause" ? interruptDamage() : controlled ? [] : [unauditedCancellation()]));
-    await restoreAfterResume(h, parked, changes, recovery);
+    await restoreAfterResume(h, parked, changes);
     assert.equal(clicks(), before);
   });
 
@@ -456,8 +455,8 @@ async function developmentQueue(answered: Parameters<typeof answer>[1]) {
   return { h: { ...h, database, resume }, parked, pending };
 }
 
-it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(answered => recoveries.map(recovery => ({ answered, recovery }))))(
-  "lets the operator withdraw a Pause that development left requested after $answered through $recovery", async ({ answered, recovery }) => {
+it.each((["recheck-write", "resolve-write-absent"] as const).map(answered => ({ answered })))(
+  "lets the operator withdraw a Pause that development left requested after $answered through held and cold recovery", async ({ answered }) => {
     const { h, parked, pending } = await developmentQueue(answered);
     const { database, clock, world } = h;
     const { writeIntentId } = parkedIntent(database);
@@ -470,7 +469,7 @@ it.each((["recheck-write", "resolve-write-absent"] as const).flatMap(answered =>
     assert.deepEqual(database.authority.runs.get(runId), pending);
     const input = { ...h, pause: "requested" as const };
     const beforeRestore = refuseDamagedHistory(input, descriptor, runId, interruptDamage());
-    recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, recovery);
+    recoverInterruptedCheck({ ...input, beforeRestore }, parked, descriptor, "both");
     assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
     assert.deepEqual(world.events, events);
   });

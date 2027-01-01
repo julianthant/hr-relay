@@ -14,7 +14,7 @@ import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safe
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
-export type CheckAnswer = { proved: Set<string>; absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
+export type CheckAnswer = { timeline: readonly TimelineEventRecord[]; proved: Set<string>; absent: boolean; fencedAt: string; requestedAt: string; writeIntentId: string; intentGeneration: number };
 export type ClaimPark = "claimed" | "interrupted" | "failed-read" | "not-started" | "stopped";
 export type CheckClaim = CheckAnswer & { release: ClaimPark | "pause";
   continuation: RunRecord["envelope"]["continuation"]; validating: string | undefined; running: string | undefined; released: string; interruptedAt: string | undefined };
@@ -22,6 +22,15 @@ type CheckpointNode = Extract<RuntimeFlowNode, { kind: "transaction" | "task" }>
 type Events = Map<string, TimelineEventRecord>;
 type History = { events: Events; retained: Events; parked: boolean };
 type Context = { repositories: AuthorityRepositories; run: RunRecord; generation: number; answer: CheckClaim };
+
+export function checkEvidence(repositories: AuthorityRepositories, runId: string): AuthorityRepositories {
+  const { lifecycleJournal, runStateFacts } = repositories;
+  let versions: ReturnType<typeof lifecycleJournal.claimVersions> | undefined;
+  let facts: ReturnType<typeof runStateFacts.list> | undefined;
+  return { ...repositories,
+    lifecycleJournal: { ...lifecycleJournal, claimVersions: id => id === runId ? (versions ??= lifecycleJournal.claimVersions(id)) : lifecycleJournal.claimVersions(id) },
+    runStateFacts: { ...runStateFacts, list: id => id === runId ? (facts ??= runStateFacts.list(id)) : runStateFacts.list(id) } };
+}
 
 function listedEvent({ repositories, run }: Context, event: TimelineEventRecord, id: string) {
   const { runId, workflow } = run.envelope;
@@ -85,17 +94,11 @@ function collect(context: Context, history: History, event: TimelineEventRecord)
 }
 
 export function checkHistory(context: Context) {
-  const { repositories, run } = context;
   const history: History = { events: new Map(), retained: new Map(), parked: false };
-  for (let after = 0; ;) {
-    const page = repositories.timelineEvents.page({ runId: run.envelope.runId, after, limit: 1000 });
-    for (const event of page) {
-      if (!collect(context, history, event)) return undefined;
-    }
-    const last = page.at(-1);
-    if (!last || page.length < 1000) return history.parked ? history : undefined;
-    after = last.cursor;
+  for (const event of context.answer.timeline) {
+    if (!collect(context, history, event)) return undefined;
   }
+  return history.parked ? history : undefined;
 }
 
 function recordedBeforeFence({ repositories, answer }: Context, record: RunCheckpointRecord) {
