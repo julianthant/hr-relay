@@ -17,10 +17,19 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
 it("never renders a previous client's bootstrap and ignores superseded A -> B -> A replies", async () => {
   const pending: ((value: FrontendBootstrapWire) => void)[] = [];
-  const makeClient = (): DashboardClient => ({ bootstrap: () => new Promise<FrontendBootstrapWire>(resolve => pending.push(resolve)) }) as DashboardClient;
+  const signals: (AbortSignal | undefined)[] = [];
+  const makeClient = (): DashboardClient => ({
+    bootstrap: (signal?: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<FrontendBootstrapWire>(resolve => pending.push(resolve));
+    },
+  }) as DashboardClient;
   const a = makeClient(), b = makeClient();
-  const seen: ReturnType<typeof useBootstrap>[] = [];
-  function Probe() { seen.push(useBootstrap()); return null; }
+  const seen: ReturnType<typeof useBootstrap>["resource"][] = [];
+  function Probe() {
+    seen.push(useBootstrap().resource);
+    return null;
+  }
   const root = createRoot(document.createElement("div"));
   const render = async (client: DashboardClient) => { await act(async () => { root.render(createElement(DashboardClientProvider, { client, children: createElement(Probe) })); }); };
   try {
@@ -29,8 +38,11 @@ it("never renders a previous client's bootstrap and ignores superseded A -> B ->
     assert.equal(seen.at(-1)?.state, "loaded");
     const start = seen.length;
     await render(b);
+    assert.equal(signals[0]?.aborted, true);
     assert.ok(seen.slice(start).every(resource => resource.state === "loading"));
     await render(a);
+    assert.equal(signals[1]?.aborted, true);
+    assert.equal(signals[2]?.aborted, false);
     await act(async () => { pending[1]({ ...FIXTURE_BOOTSTRAP, actor: { ...FIXTURE_BOOTSTRAP.actor, id: ActorIdSchema.parse("other-operator") } }); });
     assert.equal(seen.at(-1)?.state, "loading");
     await act(async () => { pending[2](FIXTURE_BOOTSTRAP); });
@@ -42,9 +54,12 @@ it("does not read selected bootstrap before explicit public session admission", 
   let calls = 0;
   const client = { bootstrap: async () => { calls++; return FIXTURE_BOOTSTRAP; } } as DashboardClient;
   const root = createRoot(document.createElement("div"));
-  let state!: ReturnType<typeof useBootstrap>;
+  let state!: ReturnType<typeof useBootstrap>["resource"];
   const current = () => state;
-  function Probe({ enabled }: { enabled: boolean }) { state = useBootstrap(undefined, enabled); return null; }
+  function Probe({ enabled }: { enabled: boolean }) {
+    state = useBootstrap(undefined, enabled).resource;
+    return null;
+  }
   const render = async (enabled: boolean) => { await act(async () => root.render(createElement(DashboardClientProvider,
     { client, children: createElement(Probe, { enabled }) }))); };
   try {
@@ -74,8 +89,11 @@ it.each(["unclaimed", "claimed"])("aborts the stalled bootstrap GET with a %s da
     },
   }, () => day);
   const client = { ...createDashboardClient({ baseUrl }), ...createShellQueries(transport) };
-  const seen: ReturnType<typeof useBootstrap>[] = [];
-  function Probe() { seen.push(useBootstrap()); return null; }
+  const seen: ReturnType<typeof useBootstrap>["resource"][] = [];
+  function Probe() {
+    seen.push(useBootstrap().resource);
+    return null;
+  }
   const messages: string[] = [];
   const claim = () => transport.openStream(dayStreamPath(day), { onMessage: message => messages.push(message.data) });
   const root = createRoot(document.createElement("div"));
