@@ -82,6 +82,7 @@ function acquireCatalog(library: SpreadsheetLibrary, force: boolean, signal?: Ab
 
 export function readCatalog(library: SpreadsheetLibrary, signal: AbortSignal): Promise<CatalogRead> {
   const read = acquireCatalog(library, false, signal);
+  if (library.pendingCatalog) read.join(library.pendingCatalog.signal);
   return read.result.then(result => {
     if (!signal.aborted && result.state === 'ready') read.retain();
     return result;
@@ -114,13 +115,19 @@ function settleCatalog(library: SpreadsheetLibrary, reads: CatalogReads, types: 
 async function requestCatalog(library: SpreadsheetLibrary, force: boolean, signal?: AbortSignal): Promise<CatalogRefresh | undefined> {
   const { client } = library, request = ++library.catalogRequest;
   publishLibrary(library, { catalogRefreshing: true, catalogError: '', compatibility: undefined });
-  if (signal?.aborted || request !== library.catalogRequest) return undefined;
-  const read = acquireCatalog(library, force, signal);
-  const [catalogRead, compatibilityRead, typesRead] = await Promise.allSettled([
+  const current = () => !signal?.aborted && request === library.catalogRequest;
+  if (!current()) return undefined;
+  let read = acquireCatalog(library, force, signal);
+  const [initial, compatibilityRead, typesRead] = await Promise.allSettled([
     read.result, (async () => signal ? client.workbookCompatibility(signal) : client.workbookCompatibility())(),
     (async () => signal ? client.workbookTypes(signal) : client.workbookTypes())(),
   ]);
-  if (signal?.aborted || request !== library.catalogRequest) return undefined;
+  let catalogRead = initial;
+  while (current() && library.catalogRead && library.catalogRead !== read) {
+    read = library.catalogRead;
+    [catalogRead] = await Promise.allSettled([read.result]);
+  }
+  if (!current()) return undefined;
   read.retain();
   return settleCatalog(library, [catalogRead, compatibilityRead], typesRead.status === 'fulfilled' ? typesRead.value : undefined);
 }
@@ -134,7 +141,7 @@ function startCatalog(library: SpreadsheetLibrary, force: boolean, view?: AbortC
     demand.retain();
     drop();
   });
-  const pending = { result, ...demand };
+  const pending = { result, signal: controller?.signal, ...demand };
   library.pendingCatalog = pending;
   demand.join(view?.signal);
   return result;
