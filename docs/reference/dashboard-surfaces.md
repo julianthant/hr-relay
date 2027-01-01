@@ -30,7 +30,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Runs and Workflows populations, Assistant usage and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
@@ -108,14 +108,16 @@ A catalog label is presentation; backend admission still requires registered cap
 ## Search, dates, and navigation
 
 [`state/search-wiring-adapter.ts`](../../src/dashboard/state/search-wiring-adapter.ts) pages
-`searchRuns` across the served search corpus and checks snapshot consistency and result count
-before displaying results. Each result carries workflow, subject, status, and an exact run/day
+`searchRuns` across the served search corpus on demand and checks each later page for the same
+snapshot, result count and order before adding its rows. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
 read does not count as No matches. While results are listed, a failure or refusal takes its own row above
 them. Without a message that row takes no space.
+When a later page of runs fails, the loaded runs stay and the row says Could not load more runs, with Retry.
+Retry asks for the same page once and returns focus to the search field. Scrolling never retries a failed page.
 Enter on a filter selects it and returns focus to the search field.
 A refused run also returns focus there. Escape clears a query first, then closes Search and restores
 focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
@@ -852,7 +854,9 @@ counts unread priority notifications and open Assistant proposals.
 The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
 the arrow keys while it has focus; press Home or drop it near its corner to return it.
 `shell/assistant-launcher-place.ts` keeps a place for each profile in the browser's local storage,
-outside the served preferences. The panel opens in the same place wherever the launcher is.
+outside the served preferences. The panel opens at the lower right wherever the launcher is.
+While the panel is visible, the shell measures the top edge of the first Logs card. It measures
+again when the Logs column, its cards or the window resize. The panel stays at or below that edge.
 
 The HUB shell mounts the assistant with a controller per chat and the selected profile's served history. Account or profile authority changes invalidate in-flight work. Replies use structured parts for actions, run links and server-owned results.
 
@@ -1358,7 +1362,7 @@ returns to the run list with its search, order and page. Long names truncate and
 reachable. A cut name shows in full on hover, and on keyboard focus for a parent, without covering
 Logs.
 
-The displayed label is Analytics. Its source folder and route IDs are `activity`. The default report
+The displayed label is Analytics. Its source folder and route IDs are `activity`. Each section using default dates
 waits for the served date after a clock gap. It can then open even while the Queue reconnects.
 Analytics keeps the active search in memory while the date is checked. An explicit range can
 still load and search during the check. While the window is hidden, overlapping day changes can invalidate the report. Analytics
@@ -1392,8 +1396,27 @@ Start or End calendar moves the focus to the days of the new month; a keyboard p
 arrow. Search runs keeps typed text in page memory across Logs and Back. Navigation drops the search
 from incoming links and never writes it into history.
 
-The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
-coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
+Runs history, Workflows and Assistant start on the last seven Pacific calendar days. Each section
+has 7d and 30d controls and a dates menu for those periods, Last 90 days and Custom date.
+Start and End belong to that section. Its displayed dates identify the results during a change.
+Invalid drafts leave the applied dates in place. A future section range shows the dates for
+correction and sends no read for those dates. A direct filtered report link without a section
+origin keeps its explicit valid interval even when it extends beyond the served day.
+The clock check holds only sections following the served day.
+Those sections share one notice and a single Retry if the check fails.
+
+An `activity=from..to` link sets all three periods. After an edit, `activity` sets Runs and
+`view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.
+`view.activityFilters` keeps the two workflow choices. A drilldown records its source section
+and concrete dates in `view.activityOrigin`. Correcting a linked drilldown changes its source.
+Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
+target starts a fresh overview.
+
+Runs filters its chart and figures. Workflows filters its table separately. Export downloads
+all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
+Each section shows its own empty result or refusal. Sections sharing a failed read share one Retry.
+
+The server filters and sorts before
 20-row paging; the view consumes its authoritative rows and counts once. Interrupted runs count toward Needs attention
 and appear in its drilldown. Screen readers announce each summary label once. The colored dots
 are decorative. Pending filter reads retain
@@ -1625,7 +1648,11 @@ live message then reads "Finishing the save first", and a pending pause otherwis
 this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
-trace and other actions. A recorded pause uses the Queued style with a Paused label; requests
+trace and other actions. While Pause is pending, an early Resume waits for confirmation and the
+updated row. Relay discards the queued press if the dashboard becomes read-only, the command scope
+changes or a date check hides the Queue. Press Resume again when the Queue is visible and the
+button is enabled. The same rule applies to an early Pause.
+A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator
@@ -1645,7 +1672,8 @@ member's sign-in failed and no worker was left). Command-Q opens
 current workspace can enable Quit. Press Command-Q again to retry a failed check. Reopening the dialog,
 dismissing it or leaving the workspace cancels any pending check. If a Mark as failed record is damaged,
 the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
-offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
+offers Keep working and Quit anyway. Both warning sentences describe Quit anyway for assistive technology.
+Keep working has the focus, and Escape keeps Relay open. The app window
 asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
 next Quit exits. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,

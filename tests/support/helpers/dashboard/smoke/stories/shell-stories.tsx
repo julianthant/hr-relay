@@ -222,6 +222,7 @@ type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
   results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
   "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
+  "more-failed": searchScene("Search whose next page of runs failed", "more-failed", opening, 'text="Could not load more runs"'),
   loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
   unavailable: searchScene("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
   "sheets-unavailable": searchScene("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),

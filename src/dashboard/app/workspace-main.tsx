@@ -8,6 +8,7 @@ import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js
 import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
+import { QueueDateCheckContext } from "../surfaces/shared/actions/action-toggle-model.js";
 import { recoveryToastTitle } from "../surfaces/shared/actions/command-recovery-model.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
 import { stoppedWorkerToasts } from "./commands/worker-startup-toast.js";
@@ -63,7 +64,9 @@ function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
         <DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} />
       </div>}
       <div className="dashboard-panel-columns aria-busy:invisible" aria-busy={checking} aria-hidden={checking || undefined} inert={checking}>
-        <WorkspaceQueueColumn workspace={workspace} />
+        <QueueDateCheckContext.Provider value={checking}>
+          <WorkspaceQueueColumn workspace={workspace} />
+        </QueueDateCheckContext.Provider>
         <WorkspaceLogColumn workspace={workspace} />
       </div>
     </div>

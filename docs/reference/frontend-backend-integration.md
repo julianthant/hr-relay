@@ -144,7 +144,7 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | Sessions and workers | `sessionsFromDay` and `createSessionPreviewPort` consume the shared Day/client; explicit mock composition uses `sessionsSample` and `createFixtureSessionPort` | Six actual phases, exact member/lifetime and physical sessions come from `workerAuthority`/`workerCards`. The worker command-result route reads immutable command, application and audit evidence. Check reads the original operation without dispatch. Authority failure shows unavailable. Workflow source switches remain independent of Sessions. |
 | Notifications and shell search | `inbox-wiring-adapter.ts` reads the canonical inbox/status and consumes committed publications; `search-wiring-adapter.ts` materializes signed cross-date search pages. Explicit mock composition retains local previews. | Canonical target resolution precedes shared navigation. Historical run/failure targets validate fresh exact identity and open the generic served run panel, independently of the workflow preview source; storage opens Settings, while missing, archive and refused targets show catalog notices. Commands confirm exact actor/notification/version readback. Search preserves query, facets and snapshot identity and displays only authority `totalMatches`. Workflow-specific wiring remains separate. |
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
-| Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
+| Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the active AP1 populations, Assistant summary and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
 | Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Settings passes its mounted view cancellation through list, catalog, compatibility, types and open requests. Command confirmation and download keep their own authority. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses `GET /api/v1/records/daily` for single or unfiltered reads and `POST /api/v1/records/daily/search` for grouped filters or search. It sends the calendar month, dates, filters and sort, with the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
@@ -257,6 +257,24 @@ accepted options, selected steps, and a plan token. A displayed preview does not
 backend paths are connected to that preview.
 
 ### Analytics
+
+Runs and Workflows each keep one population active and share it for equal dates. Assistant
+reuses a matching population. For distinct dates, Assistant reads only the summary and
+refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the originating
+population and its selected browse active. On reopen, Analytics shows retained totals only
+when the owner, run revision, invalidation counter and snapshot lifetime still match.
+The server serves a cached tokenless population only with more than half its lifetime left.
+The dashboard counts half the signed lifetime from the monotonic request start to allow for
+cache age and clock skew. Gallery and sample reports follow each section’s selected dates.
+A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
+During startup, an interval covering the requested day or the inbox fallback day waits for
+the first day comparison when there is no kept frame. Other intervals can read immediately.
+A stream refusal or a startup deadline that closes an unanswered stream releases the
+overlapping read. That read has its own deadline, and the loader stays up until Analytics
+shows the report or its failure notice.
+Date checks, visibility and run changes apply to each requested interval. A refused interval clears its
+own results. Retry refreshes the affected interval. CSV uses the Runs population token and
+its exact bounds.
 
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
 The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
@@ -639,9 +657,9 @@ Queue and Logs retain all loaded records in the DOM. Offscreen layout deferral a
 reduce layout work without bounding memory. Backend cursor pages must preserve complete
 search/copy/jump behavior and distinguish loaded rows from authoritative total counts. Analytics
 serves snapshot-bound filtering and sorting before slicing 20-row pages; the browser consumes that page without slicing it again. The Spreadsheets grid searches the selected worksheet. Archive is unmounted.
-Served shell search reads the backend cross-date index through every signed `sc1` page before
-publishing results. Pages must share query, facets, snapshot and authority total; the footer uses
-`totalMatches`. Stale responses cannot replace a newer query. Historical evidence and stored
+Served shell search reads the backend cross-date index one signed `sc1` page at a time. Pages must
+share query, facets, snapshot and authority total; the count of all runs uses `totalMatches`. A failed
+page adds no rows, and its Retry sends the same cursor. Stale responses cannot replace a newer query. Historical evidence and stored
 reports keep their identity and migration authority.
 
 `useDashboardDay` opens one day subscription only when its composition needs served data. The

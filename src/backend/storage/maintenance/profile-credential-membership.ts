@@ -56,11 +56,32 @@ function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<st
   return info.isSymbolicLink() && Number(info.uid) === process.getuid?.() && /^\d+(?:\.\d+){3}$/u.test(readlinkSync(path));
 }
 
+type MembershipClosure = Pick<ProfileBrowserClosure, "workerDirectory"> & Readonly<{
+  shutdown?: boolean;
+  ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>; ownedCredentialStages?: readonly string[];
+}>;
+
 export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(
-  admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string,
-  browserClosure: Pick<ProfileBrowserClosure, "workerDirectory"> & Readonly<{
-    ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>; ownedCredentialStages?: readonly string[];
-  }>) {
+  admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string, browserClosure: MembershipClosure) {
+  const inventory = () => readMembership(admission, custody, savedBrowserRoot, browserClosure);
+  if (!browserClosure.shutdown) return inventory();
+  let original: Error | undefined;
+  for (let attempt = 1; ; attempt++) {
+    try { return inventory(); }
+    catch (error) {
+      if (!(error instanceof ListedFileRemoved)) throw error;
+      original ??= error.original;
+      if (attempt === 3) throw original;
+    }
+  }
+}
+
+class ListedFileRemoved extends Error {
+  constructor(readonly original: Error) { super("profile-inventory-transient-removed", { cause: original }); }
+}
+
+function readMembership<Custody extends CredentialMembershipCustody>(
+  admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string, browserClosure: MembershipClosure) {
   const { ownedWriter, ownedCredentialStages = [] } = browserClosure;
   admission.assertLive();
   const root = admission.stateRoot, flat = admission.upgrade.profileMaintenanceSchemaVersion() === 6;
@@ -81,7 +102,7 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
 type MembershipInput<Custody extends CredentialMembershipCustody> = {
   root: string; flat: boolean; custody: Custody; savedBrowserRoot: string; assertPath: (path: string) => void;
   suspects: readonly Readonly<{ path: string; sha256: string; companion: boolean }>[];
-  browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">;
+  browserClosure: MembershipClosure;
   ownedWriter: Readonly<{ acquisitionId: string; pid: number }> | undefined;
   ownedCredentialStages: readonly string[];
   registry: BrowserRegistryMembership | undefined;
@@ -186,22 +207,54 @@ function fileKind(walk: Walk, path: string, top: string | undefined): FileKind {
   return "other";
 }
 
-function visit(walk: Walk, path: string, insideBrowserProfile = false): void {
+function transientFile(walk: Walk, path: string, insideBrowserProfile: boolean) {
+  const local = relative(walk.root, path);
+  if (insideBrowserProfile) return /(?:^LOCK$|\.tmp$|-(?:wal|shm|journal)$)/u.test(basename(path));
+  if (local === join("logs", "boot.jsonl")) return true;
+  if (local === "state.db-wal" || local === "state.db-shm") return true;
+  if (walk.flat) return false;
+  return PROFILE_LOG_FILES.includes(local) && !local.endsWith(".db") || isStartupReceiptFile(local) && local.endsWith(".tmp");
+}
+
+function visitChildren(walk: Walk, directory: string, insideBrowserProfile = false) {
+  if (!walk.browserClosure.shutdown) {
+    for (const name of readdirSync(directory).sort()) visit(walk, join(directory, name), insideBrowserProfile);
+    return;
+  }
+  const children = readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  for (const child of children) {
+    const path = join(directory, child.name);
+    try { visit(walk, path, insideBrowserProfile, child.isFile()); }
+    catch (error) {
+      if (!child.isFile() || !transientFile(walk, path, insideBrowserProfile) || !missingAtStat(error, path)) throw error;
+      if (fileStatus(path, true) !== undefined) throw new Error("profile-inventory-directory-changed", { cause: error });
+      throw new ListedFileRemoved(error);
+    }
+  }
+}
+
+function missingAtStat(error: unknown, path: string): error is Error {
+  return error instanceof Error && "code" in error && error.code === "ENOENT"
+    && "syscall" in error && error.syscall === "lstat" && "path" in error && error.path === path;
+}
+
+function visit(walk: Walk, path: string, insideBrowserProfile = false, listedFile = false): void {
   const { root, assertPath, browserRoots, flat, identities, copies, unsupported } = walk;
   assertPath(path);
-  if (staleChromeVersionLink(path, browserRoots)) return;
+  if (!listedFile && staleChromeVersionLink(path, browserRoots)) return;
   const local = relative(root, path), parts = local.split(sep), top = parts[0];
   const startupReceipt = !flat && isStartupReceiptFile(local);
   const entry = inspectEntry(path, fileKind(walk, path, top));
+  if (listedFile && entry.directory) throw new ProfileInventoryRefused("type", fileKind(walk, path, top));
   identities.push(entry);
   if (skipLocalFile({ flat, local }, path, entry, startupReceipt)) return;
   if (top === "files") {
-    if (entry.directory) for (const name of readdirSync(path).sort()) visit(walk, join(path, name));
+    if (entry.directory) visitChildren(walk, path);
     else { copies.push(path); unsupported.push(path); }
     return;
   }
   if (local === "") {
-    for (const name of readdirSync(path).sort()) visit(walk, join(path, name));
+    visitChildren(walk, path);
     return;
   }
   visitOwned(walk, path, { top, parts, insideBrowserProfile }, entry.directory);
@@ -217,7 +270,7 @@ function visitOwned(walk: Walk, path: string, { top, parts, insideBrowserProfile
   if (directory) {
     checkBrowserDirectory(walk, path, configuredBrowserRoot, insideBrowserProfile);
     checkDirectory(top, parts);
-    for (const name of readdirSync(path).sort()) visit(walk, join(path, name), insideBrowserProfile || browserRoots.has(path));
+    visitChildren(walk, path, insideBrowserProfile || browserRoots.has(path));
     return;
   }
   visitFile(walk, path, parts, { top, configuredBrowserRoot, insideBrowserProfile });

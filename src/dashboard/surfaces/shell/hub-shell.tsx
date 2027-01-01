@@ -50,9 +50,8 @@ function currentChatOf(model: { chats: readonly { id: string; title: string }[];
   return model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
 }
 
-function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void, resetPosition: () => void): void {
+function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void): void {
   leave();
-  resetPosition();
   if (runAside?.active) {
     runAside.resume();
     return;
@@ -65,7 +64,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   shell: HubShellProps; history: ShellHistory; everOpened: boolean; listed: Parameters<typeof useHistoryList>[0]; restoreFocus: () => void;
 }) {
   const { onOpenSettings, onOpenTarget, runAside, settingsOpen } = shell;
-  const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
+  const [opened, panel] = useShellPanel(settingsOpen, runAside);
   const [list, setList, listHeading, back, filter] = useHistoryList(listed);
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
@@ -95,7 +94,7 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
     listHeading.current?.focus();
     history.retry();
   };
-  const closePanel = () => closeHubPanel(runAside, leave, resetPosition);
+  const closePanel = () => closeHubPanel(runAside, leave);
   const newChat = () => {
     if (!writable) return;
     void model.create();

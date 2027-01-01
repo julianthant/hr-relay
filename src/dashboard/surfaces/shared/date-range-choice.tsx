@@ -18,13 +18,6 @@ export function DateRangeFields({ dates: { draft, range, edit, finish }, inline 
   </div>;
 }
 
-export function DateRangeChoice({ dates }: { dates: DateRangeChoiceModel }) {
-  return <div className="flex flex-wrap items-end gap-x-2 gap-y-6">
-    <DateRangePicker dates={dates} />
-    <DateRangeFields dates={dates} />
-  </div>;
-}
-
 export function DateRangeProblem({ dates: { draft }, problem }: { dates: Pick<DateRangeChoiceModel, "draft">; problem: string | undefined }) {
   if (!draft) return null;
   return <p role="status" className={problem ? "m-0 basis-full text-[12px] leading-4 text-ui-secondary" : "sr-only"}>{problem}</p>;

@@ -12,6 +12,7 @@ export interface RunDataRevision {
 export const keptActivityRanges = createKeptResults<{
   readonly revision: RunDataRevision;
   readonly selection: ActivityPopulationSelection;
+  readonly reset: number;
   readonly readVersion: number;
   readonly readAt: number;
   readonly lifetimeMs: number;

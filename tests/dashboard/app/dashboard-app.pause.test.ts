@@ -208,8 +208,17 @@ it("quit names the run whose Mark as failed record is damaged and quits only on 
   const askToQuit = () => act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
   try {
     await askToQuit();
-    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    const quit = f.button("Quit anyway");
+    const dialog = quit.closest('[role="dialog"]');
+    assert.ok(dialog);
+    const warning = dialog.querySelector('[role="alert"]');
+    assert.ok(warning);
+    assert.equal(warning.textContent,
       `Could not quit: the Mark as failed record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
+    const description = document.getElementById(quit.getAttribute("aria-describedby") ?? "");
+    assert.ok(description && description.contains(warning));
+    assert.ok(dialog.contains(description));
+    assert.equal(description.textContent, warning.textContent);
     assert.equal(document.activeElement === f.button("Keep working"), true);
     await act(async () => f.button("Keep working").click());
     assert.equal(document.querySelector('[role="dialog"]') === null, true);
