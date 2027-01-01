@@ -161,10 +161,20 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
     catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
   });
   const refreshWorkers = watchWorkerFacts(stream, owners, fail);
+  const hold = (owner?: StreamOutbox): boolean => {
+    const { state } = model.position();
+    if (state === "degraded") {
+      if (owner !== undefined) close(owner);
+      throw new DashboardReadModelError();
+    }
+    const rebuilding = state === "rebuilding";
+    if (owner !== undefined) owner.rebuilding = rebuilding;
+    return rebuilding;
+  };
   return {
-    unsubscribe, refreshWorkers,
+    unsubscribe, refreshWorkers, hold,
     connect(owner: StreamOutbox, position: number) {
-      pinTopics(owner, position, stream, { owners, fail });
+      if (!hold(owner)) pinTopics(owner, position, stream, { owners, fail });
       return () => {
         const failure = failures.get(owner);
         if (failure !== undefined) throw failure;
