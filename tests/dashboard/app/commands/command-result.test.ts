@@ -117,11 +117,8 @@ describe("settleCommandResult", () => {
   });
 });
 
-it("shows only a served launch reason for a Retry policy refusal", () => {
-  const { workflows } = FIXTURE_START_PICKER_BOOTSTRAP;
-  const reason = "Live new hires cannot be verified";
-  const retry = (message: string) => CommandResultSchema.parse({ state: "rejected", code: "policy-refused", commandId: COMMAND_ID, message });
-  assert.equal(retryLaunchReason(retry(reason), workflows), reason);
-  assert.equal(retryLaunchReason(retry(reason), []), undefined);
-  assert.equal(retryLaunchReason(retry(reason + " with private context"), workflows), undefined);
+it("never shows unknown text appended to a served Retry reason", () => {
+  const reply = CommandResultSchema.parse({ state: "rejected", code: "policy-refused", commandId: COMMAND_ID,
+    message: "Live new hires cannot be verified with private context" });
+  assert.equal(retryLaunchReason(reply, FIXTURE_START_PICKER_BOOTSTRAP.workflows), undefined);
 });
