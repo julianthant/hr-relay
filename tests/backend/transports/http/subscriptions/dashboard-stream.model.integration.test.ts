@@ -4,7 +4,7 @@ import { DAY, makeWorld, traceOf, uuidOf } from "../../../../support/helpers/bac
 import { TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
-import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
+import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
 import { changeOf, manualTimers, panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
 import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
@@ -261,12 +261,13 @@ it("recovers a pushed panel and a missing note target through the pinned model w
   emit(live);
   let committedNotes: ((records: readonly TimelineEventRecord[]) => void) | undefined;
   const read = vi.fn(async () => panelOf(run, 1));
-  const panel = vi.fn(async () => panelOf(run, 2)).mockRejectedValueOnce(new DashboardReadModelError());
+  const panel = vi.fn(async (id: RunId, body: string) => panelOf(id, body === "pinned-panel" ? 2 : 99))
+    .mockRejectedValueOnce(new DashboardReadModelError());
   const hub = createDashboardStreamHub({ projection: world.projection, schedule: timers.schedule,
     backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: { ...stream, panel },
     runPanels: { read, describeRefusal: failureStatus, committedNotes: {
       subscribe(listener) { committedNotes = listener; return () => { committedNotes = undefined; }; },
-      project() { throw new TargetNotFoundError(); },
+      project() { throw new TargetNotFoundError("fixture note target missing"); },
     } } });
   try {
     const connection = await hub.connect({ day: DAY, run });
