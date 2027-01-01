@@ -20,7 +20,7 @@ function world() {
   const rows = createRowStore();
   const chats = new Map<string, number>();
   const read = vi.fn<(signal: AbortSignal) => Promise<unknown>>(async () => ({}));
-  const start = createChatReads({ chatId, snapshot: () => state, read, timer: run => setTimeout(run, 2000),
+  const start = createChatReads({ chatId, snapshot: () => state, responsePending: () => false, read, timer: run => setTimeout(run, 2000),
     subscribe: listener => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -78,7 +78,7 @@ it('reads work started in another window with the panel closed, and keeps no tim
 it.each(['silent', 'lost'])('reads a waiting reply every 2 seconds on a %s stream until the reply ends', async stream => {
   const chat = world();
   if (stream === 'silent') chat.row(1);
-  chat.open(false);
+  chat.open(true);
   await pass(0);
   chat.read.mockClear();
   chat.queue(waiting);
@@ -97,6 +97,12 @@ it('reads a started run until its link is served, then keeps no timer', async ()
   chat.publish({ messages: [{ id: 'reply', role: 'assistant', text: '', parts: [{ kind: 'session', runId, label: 'Sample, Avery', meta: 'Person Lookup' }] }] });
   await pass(2000);
   expect(chat.read).toHaveBeenCalledTimes(2);
+  show('hidden');
+  await pass(8000);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  show('visible');
+  await pass(0);
+  expect(chat.read).toHaveBeenCalledTimes(3);
   chat.publish({ sessions: [AssistantSessionViewSchema.parse({ runId, label: 'Sample, Avery', workflow: 'Person Lookup', target: { kind: 'run', runId, day: '2026-01-05', section: 'logs' } })] });
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -149,8 +155,10 @@ it('defers a failed idle chat read until the panel opens', async () => {
 
 it('tries a failed read of a change again until it succeeds', async () => {
   const chat = world();
+  chat.open(true);
+  await pass(0);
+  chat.read.mockClear();
   chat.read.mockRejectedValueOnce(new Error('offline'));
-  chat.open(false);
   chat.row(1);
   chat.queue(waiting);
   await pass(2000);

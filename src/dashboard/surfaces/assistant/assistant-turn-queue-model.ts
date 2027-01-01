@@ -10,16 +10,12 @@ type Enqueue = Extract<AssistantTurnOperation, { operation: 'enqueue' }>;
 type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
 type Change = (operation: AssistantTurnOperation) => Promise<void>;
 type Revisions = Readonly<{ conversation?: number; queue?: number }>;
-
 export class AssistantTurnDeliveryUnknown extends Error { constructor() { super(ASSISTANT_UNKNOWN_NOTICE); } }
-
 const progressOf = ({ chain, sessions, proposals, turnQueue }: AssistantM1ConversationWire) =>
   JSON.stringify([chain, sessions, proposals, turnQueue?.steerId]);
-
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
 }
-
 type Unresolved = { readonly operation: Enqueue; readonly key: string; readonly onReceived?: (() => void) | undefined; receivedKey?: string };
 type QueueTracking = Readonly<{
   pending: Set<string>;
@@ -73,7 +69,6 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
   attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void; receiptOnly?: true | undefined }>;
-
 type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
 
 function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: Revisions): Enqueue {
@@ -84,7 +79,6 @@ function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: 
     conversationId, expectedRevision, messageId: crypto.randomUUID(), ...request,
   } };
 }
-
 type ServedQueue = Readonly<{ displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 
 const alreadyReceived = () => new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
@@ -102,12 +96,10 @@ function finishEnqueue(tracking: QueueTracking, messageId: string, settled: bool
   tracking.unresolved.current = undefined;
   if (!settled) forget(tracking, messageId);
 }
-
 function forget({ pending, origins }: QueueTracking, messageId: string): void {
   pending.delete(messageId);
   origins.delete(messageId);
 }
-
 function earlierSend(previous: Unresolved | undefined, key: string, { atPress, receiptOnly }: Pick<SendContext, 'atPress' | 'receiptOnly'>) {
   if (atPress?.receivedKey === key) throw alreadyReceived();
   return receiptOnly === true && previous?.key !== key ? undefined : previous;
@@ -148,7 +140,17 @@ function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWi
   finishEnqueue(tracking, current.operation.request.messageId, true);
   current.onReceived();
 }
-
+type QueueRead = { view: AssistantM1ConversationWire; shown: boolean } | undefined;
+async function followQueue(
+  ctx: ControllerContext,
+  read: (signal: AbortSignal, owner: Binding, paused: () => boolean) => Promise<QueueRead>,
+  signal: AbortSignal,
+): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
+  const opened = ctx.progressOpen;
+  const paused = () => globalThis.document?.visibilityState === 'hidden' || opened && !ctx.progressOpen || ctx.outstanding !== undefined;
+  const result = await read(signal, ctx.binding, paused);
+  return result?.shown === false ? 'deferred' : result?.view;
+}
 export function createTurnQueue(ctx: ControllerContext) {
   const { client, history } = ctx;
   const tracking: QueueTracking = { pending: new Set(), origins: new Map(), unresolved: { current: undefined } };
@@ -157,10 +159,12 @@ export function createTurnQueue(ctx: ControllerContext) {
   const displayedRevision = () => shown?.revision ?? restoredRevision;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string, expectedQueueRevision: number) => ({ ...target(messageId), expectedQueueRevision });
-  async function readQueue(signal: AbortSignal, owner: Binding): Promise<{ view: AssistantM1ConversationWire; shown: boolean } | undefined> {
+  async function readQueue(signal: AbortSignal, owner: Binding, paused?: () => boolean): Promise<QueueRead> {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
-    if (ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined || !history.observe(view)) return undefined;
+    if (ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined) return undefined;
+    if (paused?.()) return { view, shown: false };
+    if (!history.observe(view)) return undefined;
     if (ctx.outstanding !== undefined) return { view, shown: false };
     if (queueViewChanged(shown, view)) {
       restoreQueueView(ctx, view, tracking.origins);
@@ -172,10 +176,6 @@ export function createTurnQueue(ctx: ControllerContext) {
     return { view, shown: true };
   }
   const refreshQueue = async (signal: AbortSignal, owner = ctx.binding) => (await readQueue(signal, owner))?.view;
-  async function followQueue(signal: AbortSignal): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
-    const read = await readQueue(signal, ctx.binding);
-    return read?.shown === false ? 'deferred' : read?.view;
-  }
   async function change(operation: AssistantTurnOperation): Promise<void> {
     if (ctx.retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);
     const owner = ctx.binding;
@@ -188,7 +188,7 @@ export function createTurnQueue(ctx: ControllerContext) {
   }
   return {
     refreshQueue,
-    followQueue,
+    followQueue: (signal: AbortSignal) => followQueue(ctx, readQueue, signal),
     displayedRevision,
     unresolved: () => tracking.unresolved.current,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),

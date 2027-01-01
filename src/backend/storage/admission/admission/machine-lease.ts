@@ -2,9 +2,9 @@ import type { LogoutOperation, ProfileOperation, ProfileRegistryDocument, Profil
 import { createCanonicalCredentials, settleRetiredFirstDuo } from "../../configuration/canonical-credential-store.js";
 import type { FixedLayoutIntent } from "../../maintenance/fixed-layout.js";
 import type { StoppedBackupClosure } from "../../maintenance/profile-inventory.js";
-import type { RuntimeAdmission } from "../admission.js";
-import { acquireStoppedProfileControlUpgrade, assertInstallationLease, fixedLayoutBindings, prepareFixedLayoutPublication,
-  type ExclusiveInstallationLease, type FixedLayoutPublication, type InstallationLease, type StoppedProfileControlUpgradeAdmission } from "../installation.js";
+import type { acquireStoppedProfileControlUpgrade, RuntimeAdmission, StoppedProfileControlUpgradeAdmission } from "../admission.js";
+import { assertInstallationLease, fixedLayoutBindings, prepareFixedLayoutPublication,
+  type ExclusiveInstallationLease, type FixedLayoutPublication, type InstallationLease } from "../installation.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { recordOf } from "./admission-record.js";
 import { readLaneFacet } from "./liveness-scope.js";
@@ -38,7 +38,7 @@ export interface AdmissionMachine {
   beginStoppedMachineControlUpgrade(restore: OfflineMaintenanceOperation): StoppedProfileControlUpgradeAdmission;
 }
 
-export function createMachine(self: RuntimeAdmission): AdmissionMachine {
+export function createMachine(self: RuntimeAdmission, acquire: typeof acquireStoppedProfileControlUpgrade): AdmissionMachine {
   const lease = () => installationLease(self);
   const machine: AdmissionMachine = {
     assertProfileAccountDeletionArchiveClear: (profileId, epoch) => {
@@ -76,7 +76,7 @@ export function createMachine(self: RuntimeAdmission): AdmissionMachine {
     assertOfflineMaintenance: operation => { assertOfflineMaintenance(self, operation); },
     acquireOfflineMaintenance: () => acquireOfflineMaintenance(self),
     maintenanceOperation: () => maintenanceOperation(self),
-    beginStoppedMachineControlUpgrade: restore => beginStoppedMachineControlUpgrade(self, restore),
+    beginStoppedMachineControlUpgrade: restore => beginStoppedMachineControlUpgrade(self, restore, acquire),
   };
   return Object.freeze(recordOf(self).scope === "read-lane" ? readLaneFacet(machine) : machine);
 }
@@ -216,13 +216,13 @@ function installationRootLifetime(self: RuntimeAdmission): RuntimeLifetimeLock {
   return lifetime;
 }
 
-function beginStoppedMachineControlUpgrade(self: RuntimeAdmission, restore: OfflineMaintenanceOperation): StoppedProfileControlUpgradeAdmission {
+function beginStoppedMachineControlUpgrade(self: RuntimeAdmission, restore: OfflineMaintenanceOperation, acquire: typeof acquireStoppedProfileControlUpgrade): StoppedProfileControlUpgradeAdmission {
   self.assertLive();
   self.checks.assertExclusive();
   if (recordOf(self).scope !== "installation") throw new Error("profile-control-upgrade-machine-membership-unknown");
   const context = self.readInstallationContext();
   if (context === undefined) throw new Error("profile-control-upgrade-machine-membership-unknown");
-  return acquireStoppedProfileControlUpgrade(context.workspace, restore, installationRootLifetime(self), installationLease(self));
+  return acquire(context.workspace, restore, installationRootLifetime(self), installationLease(self));
 }
 
 export function stoppedMachineMaintenance(self: RuntimeAdmission): { lease: InstallationLease; restore: OfflineMaintenanceOperation } {

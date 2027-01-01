@@ -3,6 +3,8 @@
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
 stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, and Explorer.
+When the first screen is an invalid navigation link, Relay releases the predicted day stream.
+Open dashboard opens the Queue on its own stream.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, and storage use the typed client. Retained backend
@@ -14,7 +16,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 
 | Surface | Mounted owner | Producer |
 | --- | --- | --- |
-| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal | Public profile state and `state/use-bootstrap.ts` |
+| Startup | `app/dashboard-session-model.ts` selects the workspace, recovery or a startup refusal. Its startup route handoff retires an unclaimed day stream after the first settled screen | Public profile state and request ownership in `state/use-bootstrap.ts` |
 | Workspace and workflow rail | `surfaces/shell/workspace-rail.tsx`, `surfaces/shell/workflow-rail.tsx` | Shared workflow catalog and current run counts |
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
@@ -505,7 +507,7 @@ unavailable rather than looking like a successful receipt.
 ## Run and Rerun
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
-and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
+and current workflow. When a route restores Start for a selected workflow, the initial draft uses that workflow’s defaults. Reopening an edited draft keeps its edits and reports Draft kept. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
@@ -895,10 +897,12 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
-The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
-closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
-no timer, and a hidden window reads nothing.
+The selected conversation refreshes when it opens. While the conversation is visible, Relay checks
+a waiting queued reply two seconds after the last read and checks direct reply progress every half
+second. Closing the panel, opening Chat History or hiding the window stops those periodic checks.
+Chat History still receives updates to the list. A server change can refresh the selected chat even
+with the panel closed. Relay also checks up to three times for a started run whose link is missing.
+A hidden window defers those reads until it returns. An idle chat has no timer.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
@@ -1085,6 +1089,9 @@ Origin-wide browser preferences are never read or adopted.
 ## Spreadsheets
 
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the Columns popover states the reason, and the region around the grid describes it to screen readers. With write access, the popover also points to importing the worksheet as a CSV file, which has neither. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+In the Columns panel, Tab moves from the worksheet to Email, Legal name, Lived name, Employee ID and Transaction Number.
+The panel skips fields outside the current roster, shows each field once and keeps the remaining fields in their served order.
+
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page

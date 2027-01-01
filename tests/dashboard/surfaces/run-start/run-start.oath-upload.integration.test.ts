@@ -88,4 +88,15 @@ it("holds New hire at review and restores the live default only for an all-Rehir
   await act(async () => { rehire.click(); });
   await relay.press(dialog, /^Next$/u);
   assert.deepEqual([count(reason), count(stop), count("Start live run")], [0, 0, 1]);
+  await relay.press(dialog, /^1 Input$/u);
+  const newHire = dialog()?.querySelector<HTMLInputElement>('input[value="new-hire"]');
+  assert.ok(newHire);
+  await act(async () => { newHire.click(); });
+  await relay.press(dialog, /^Next$/u);
+  assert.deepEqual([count(reason), count(stop), count("Start live run"), count("Turn on Dry run to start")], [1, 1, 0, 1]);
+  const heldAgain = buttonsIn(document).find(button => button.closest('[role="dialog"]') && button.textContent === "Start run");
+  assert.ok(heldAgain?.disabled);
+  await act(async () => { heldAgain.click(); });
+  assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
+  assert.equal(relay.stored.writeIntents(), 0);
 });
