@@ -50,7 +50,7 @@ function trackPanelRefreshes(runId: string) {
     const index = lines.findIndex(line => line.startsWith("data: "));
     assert.ok(index >= 0);
     const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(lines[index].slice(6)));
-    if (envelope.type !== "change") return block;
+    if (envelope.type !== "change" && envelope.type !== "snapshot") return block;
     const rows = envelope.rows.map(row => {
       if (row.model !== "run-panel" || row.key !== runId || row.value.state !== "available") return row;
       const { rowRevision, header } = row.value.detail;
@@ -254,7 +254,7 @@ describe("the logs of a separations dry run", () => {
       const originalQueueTitle = await relay.waitFor(() => queueTitle(runId)?.textContent, "the Queue title");
       assert.equal((await relay.client.readProfileSession()).state, "active");
       assert.ok(viewControl());
-      assert.equal(cover(), null);
+      assert.ok(cover() === null);
       assert.equal(captures.requests.length, 0);
       await windowState.show("visible");
       const pending = await relay.waitFor(() => captures.requests.find(request => request.status === 200), "the authenticated capture awaiting delivery");
@@ -275,8 +275,8 @@ describe("the logs of a separations dry run", () => {
       assert.equal(captures.requests.length, covered);
       assert.equal(captures.delivered.size, 0);
       assert.equal(captures.revoked.mock.calls.length, 0);
-      assert.deepEqual(capturePictures(region()), []);
-      assert.deepEqual(capturePictures(other()), []);
+      assert.equal(capturePictures(region()).length, 0);
+      assert.equal(capturePictures(other()).length, 0);
 
       await renameForPanelRefresh(relay, runId, refresh, { displayName: "Recovered run", refuse: false });
       await relay.waitFor(() => (!cover() && viewControl()?.disabled === false) || undefined, "the recovered run panel");
@@ -285,7 +285,7 @@ describe("the logs of a separations dry run", () => {
       const picture = await relay.waitFor(
         () => capturePictures(region()).find(image => captures.delivered.get(image.src) === pending.path), "the matching preview in the visible view");
       assert.ok(picture.isConnected);
-      assert.deepEqual(capturePictures(other()), []);
+      assert.equal(capturePictures(other()).length, 0);
       const resumed = captures.requests.slice(covered);
       assert.deepEqual(resumed.map(request => request.path).sort(), captures.requests.slice(0, covered).map(request => request.path).sort());
       assert.ok(resumed.some(request => request.path === pending.path && request.status === 200 && !request.signal.aborted));

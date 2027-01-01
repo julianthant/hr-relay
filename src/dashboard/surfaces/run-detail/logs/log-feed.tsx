@@ -122,7 +122,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
       long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept]);
   const needle = query.trim();
-  const { covered, data, arrival } = area;
+  const { covered = false, data, arrival } = area;
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops,
     feedOpening(visual, arrival, initialStepId ?? opening, openingReady));
