@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, startTransition } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it, vi } from "vitest";
@@ -12,10 +12,17 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); });
 
-type Pending = { url: string; signal: AbortSignal; resolve: (value: { url: string; release: () => void }) => void; reject: (error: Error) => void };
-function setup() {
+type Resource = { url: string; release: () => void };
+type Pending = { url: string; signal: AbortSignal; resolve: (value: Resource) => void; reject: (error: Error) => void };
+function setup(transitionReplies = false) {
   const pending: Pending[] = [];
-  const client = { fetchAuthenticatedResource: vi.fn((url: string, signal: AbortSignal) => new Promise<{ url: string; release: () => void }>((resolve, reject) => pending.push({ url, signal, resolve, reject }))) } as unknown as DashboardClient;
+  const fetchAuthenticatedResource = vi.fn((url: string, signal: AbortSignal) => {
+    const reply = new Promise<Resource>((resolve, reject) => pending.push({ url, signal, resolve, reject }));
+    return transitionReplies ? { then(receive: (value: Resource) => void, refuse: (error: unknown) => void) {
+      return reply.then(value => startTransition(() => receive(value)), refuse);
+    } } : reply;
+  });
+  const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
   let latest: AuthenticatedImage | undefined;
   function Probe({ source, attempt, withheld }: { source: string; attempt: number; withheld: boolean }) {
     latest = useAuthenticatedImage(source, attempt, withheld);
@@ -44,7 +51,7 @@ describe("authenticated image", () => {
     assert.equal(one.release.mock.calls.length, 1);
   });
   it("discards a queued capture settlement when a synchronous hide retires its URL", async () => {
-    const h = setup(), source = "/artifacts/v1/one";
+    const h = setup(true), source = "/artifacts/v1/one";
     await h.render(source);
     const release = vi.fn(), readUrl = vi.fn(() => "blob:retired");
     const pending = h.pending[0];
