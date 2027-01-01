@@ -1,5 +1,5 @@
 import { planStart } from "../../../src/backend/runs/start/plan.js";
-import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { registeredModule } from "../../support/helpers/registered-workflows.js";
 import { processEidWorkflow } from "../../../src/workflows/process-eid/workflow.js";
 import { CONFIG_SNAPSHOT, NOW, UUID_4 } from "../../support/fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures.js";
@@ -59,7 +59,7 @@ describe("optional mapped fields in approved captures", () => {
 
 it("rechecks the optional mapping version during Start planning and refuses forged captured roster input", () => {
   const f = fixture();
-  const descriptor = compileWorkflow(processEidWorkflow).descriptor;
+  const descriptor = registeredModule(processEidWorkflow).descriptor;
   const deps = { workbooks: f.service, authority: { authority: { runs: { listByItem: () => [] } } },
     clock: manualClock(new Date(NOW)), ids: sequentialIdFactory("b"), planTtlMs: 600_000 };
   const request = { descriptor, submissions: [{ source: "roster" }], dryRun: false,

@@ -190,7 +190,9 @@ it("selects the mapped sample roster without typing, keeps its version on return
     const sources = compatible.workflows.find(item => item.workflowId === id)?.sources;
     assert.deepEqual(sources, [{ libraryId: tracker.libraryId, sheetId: tracker.sheetId, version: tracker.expectedVersion, sheetName: "Roster" }]);
   }
-  const workflows = launchWorkflows(parseWorkflows((await client.bootstrap()).workflows));
+  const entries = parseWorkflows((await client.bootstrap()).workflows);
+  assert.deepEqual(entries.find(entry => entry.id === "process-eid")?.start.launchModes, { state: "live", supportsDryRun: false });
+  const workflows = launchWorkflows(entries);
   const flow = workflows.find(item => item.workflowId === "process-eid");
   assert.ok(flow?.inputRun.state === "present");
   assert.deepEqual(previewRunInput(flow.inputRun.surface, "").submissions, [{ source: "roster" }]);
@@ -211,6 +213,8 @@ it("selects the mapped sample roster without typing, keeps its version on return
   await h.chooseReference(name);
   await dialog.press("Next");
   assert.equal(dialog.stage(), "Start");
+  assert.doesNotMatch(dialog.text(), /Dry run/u);
+  assert.equal(flow.launchHold, undefined);
   assert.ok(dialog.text().includes(name));
   assert.match(dialog.text(), /Worksheets.*Roster/u);
   assert.equal(dialog.disabled("Start run"), true, "the injected sample access disables Start");
