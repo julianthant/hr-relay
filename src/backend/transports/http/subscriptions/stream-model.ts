@@ -31,6 +31,8 @@ interface Pinned {
   readonly key: ViewKey;
   seq: number;
   value?: string | number;
+  replayBaseline?: true;
+  processRevision?: number;
 }
 
 interface Topic {
@@ -40,13 +42,15 @@ interface Topic {
 
 function changed(frame: Live, pin: Pinned | undefined) {
   if (pin === undefined) return undefined;
-  if (frame.failed?.some(item => item.key === pin.key)) throw new DashboardReadModelError();
   const view = frame.views.find(item => item.key === pin.key);
   if (view === undefined) return undefined;
   const seq = view.bodySeq ?? frame.seq;
   if (seq < pin.seq) return undefined;
+  if (pin.processRevision !== undefined && (view.processRevision ?? -1) < pin.processRevision) return undefined;
   const value = pin.key.startsWith("queue-day:") ? view.processRevision : view.body;
-  const updated = seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  const updated = pin.replayBaseline === true || seq > pin.seq || (pin.value !== undefined && pin.value !== value);
+  if (view.processRevision !== undefined) pin.processRevision = view.processRevision;
+  delete pin.replayBaseline;
   pin.value = value;
   pin.seq = seq;
   return updated ? view : undefined;
@@ -109,19 +113,33 @@ function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>,
   };
 }
 
-function pinTopics(owner: StreamOutbox, position: number, stream: ModelStream, context: {
-  owners: Map<StreamOutbox, Topic>; fail: (owner: StreamOutbox, error: unknown) => void;
-}) {
+type TopicOwners = { owners: Map<StreamOutbox, Topic>; fail: (owner: StreamOutbox, error: unknown) => void };
+
+function deliverFrame(sources: Sources, stream: ModelStream, frame: Live, { owners, fail }: TopicOwners): void {
+  if (frame.failed?.length) {
+    const refused = new Map(frame.failed.map(item => [item.key, item.cause]));
+    for (const [owner, topic] of owners) {
+      const cause = refused.get(topic.day.key) ?? (topic.panel === undefined ? undefined : refused.get(topic.panel.key));
+      if (cause !== undefined) fail(owner, cause);
+    }
+  }
+  try { deliver(sources, stream, frame, owners); }
+  catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
+}
+
+function pinTopics(owner: StreamOutbox, { position, resumed }: { position: number; resumed: boolean },
+  stream: ModelStream, context: TopicOwners) {
   const signal = owner.monthCountRead.signal;
   if (signal.aborted) return;
   const { model } = stream;
   if (model === undefined) throw new DashboardReadModelError();
-  const topic: Topic = { day: { key: `queue-day:${owner.day}`, seq: position },
-    ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
+  const current = stream.queueFacts?.();
+  const day: Pinned = { key: `queue-day:${owner.day}`, seq: position,
+    ...(resumed ? { replayBaseline: true } : {}), ...(current === undefined ? {} : { processRevision: current.revision }) };
+  const topic: Topic = { day, ...(owner.run === undefined ? {} : { panel: { key: `run-panel:${owner.run}`, seq: position } }) };
   context.owners.set(owner, topic);
   signal.addEventListener("abort", () => { context.owners.delete(owner); }, { once: true });
   const rejected = (error: unknown) => { if (!signal.aborted) context.fail(owner, error); };
-  const current = stream.queueFacts?.();
   const queue = current === undefined ? undefined : { revision: current.revision, facts: JSON.stringify(current.facts) };
   void model.open(topic.day.key, signal, queue).catch(rejected);
   if (topic.panel !== undefined) void model.open(topic.panel.key, signal).catch(rejected);
@@ -175,14 +193,13 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
     }
     if (seq !== frame.seq && !frame.views.some(view => view.key.startsWith("queue-day:") && view.pinned)) boundary(sources, false);
     seq = frame.seq;
-    try { deliver(sources, stream, frame, owners); }
-    catch (error) { for (const owner of sources.subscribers) fail(owner, error); }
+    deliverFrame(sources, stream, frame, { owners, fail });
   });
   const hold = modelHold(model, close);
   return {
     unsubscribe, refreshWorkers: watchWorkerFacts(stream, owners, fail), hold,
-    connect(owner: StreamOutbox, position: number) {
-      if (!hold(owner)) pinTopics(owner, position, stream, { owners, fail });
+    connect(owner: StreamOutbox, position: number, resumed: boolean) {
+      if (!hold(owner)) pinTopics(owner, { position, resumed }, stream, { owners, fail });
       return () => {
         const failure = failures.get(owner);
         if (failure !== undefined) throw failure;

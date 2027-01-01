@@ -203,7 +203,7 @@ export class DashboardStreamHub {
     }
     const initial: DashboardStreamEnvelope[] = [hello];
     const position = subscriber.entries?.find(entry => entry.kind === "snapshot")?.frame.position ?? this.#projection.position();
-    const check = this.#model?.connect(subscriber, position);
+    const check = this.#model?.connect(subscriber, position, resume !== undefined);
     subscriber.drainInitial(initial);
     if (!held && !subscriber.isClosed) this.#subscribers.add(subscriber);
     const read = dayStreamReader(subscriber, { initial, resumed: resume !== undefined, deferMonthCounts },

@@ -129,6 +129,7 @@ export class StreamOutbox {
 
   reset(envelope: Extract<DashboardStreamEnvelope, { type: "reset-required" }>): void {
     this.monthCountRead.abort();
+    if (envelope.reason === "generation-changed" && this.#phase.state === "reset-pending") this.#phase = { state: "open", outbox: [] };
     const entries = this.entries;
     if (entries === undefined) return;
     this.release(entries);
@@ -210,6 +211,7 @@ export class StreamOutbox {
     this.release(outbox);
     this.#delivery.reset();
     this.#delivery.held.clear();
+    if (this.rebuilding) return this.replace([]);
     if (phase.waiter === undefined) {
       this.#phase = { state: "reset-pending" };
       return;
@@ -225,7 +227,7 @@ export class StreamOutbox {
         return Promise.resolve(undefined);
       case "reset-pending":
         this.#phase = { state: "open", outbox: [] };
-        return Promise.resolve(resetNow(this.#deps.currentCursor()));
+        return this.rebuilding ? this.read() : Promise.resolve(resetNow(this.#deps.currentCursor()));
       case "open": {
         if (phase.waiter !== undefined) {
           return Promise.reject(new Error("dashboard stream connection already has an outstanding next(); one consumer, one demand at a time"));
