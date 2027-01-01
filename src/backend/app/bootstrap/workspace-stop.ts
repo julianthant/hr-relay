@@ -11,7 +11,8 @@ export function noteWorkspaceStop(workspace: string, write: (message: string) =>
     if (!lstatSync(join(workspace, ".tracker", "control", "installation.json"), { throwIfNoEntry: false })?.isFile()) return;
     if (lstatSync(join(workspace, rebuildRuntimeIsolation.stateRoot, "state.db"), { throwIfNoEntry: false })) return;
     if (fixedLayoutUnfinished(readFixedLayoutIntent(workspace)?.phase ?? "absent")) return;
-  } catch {
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
     write(STOP_RECORD_FAILURE);
     return;
   }
@@ -25,7 +26,8 @@ export function noteWorkspaceStop(workspace: string, write: (message: string) =>
         write(STOP_NOTICE_FAILURE);
       }
     };
-  } catch {
+  } catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
     write(STOP_RECORD_FAILURE);
     return;
   }

@@ -19,7 +19,7 @@ import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } fr
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  BACKEND_STOP_MS, SHUTDOWN_BACKUP_WAIT_MS, STOP_RECORD_FAILURE, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
 import { noteWorkspaceStop, reportWorkspaceStop } from "./workspace-stop.js";
 import { assertShutdownMarkersCurrent, shutdownBackupPendingBeforeLock, validateStartupShutdownMarkers } from "../../storage/maintenance/shutdown-markers.js";
@@ -75,7 +75,12 @@ export async function acquireLifetimeLockAfterShutdownBackup(port: number, wait:
   for (;;) {
     try { return await wait.acquire(port); }
     catch (error) {
-      if (!(error instanceof RuntimeAlreadyRunningError) || wait.nowMs() >= deadline || !wait.backupPending() || await wait.backendListening()) throw error;
+      if (!(error instanceof RuntimeAlreadyRunningError) || wait.nowMs() >= deadline) throw error;
+      if (!wait.backupPending()) {
+        if (announced && !await wait.backendListening() && wait.nowMs() < deadline) return wait.acquire(port);
+        throw error;
+      }
+      if (await wait.backendListening()) throw error;
     }
     if (!announced) { announced = true; wait.onWait(); }
     await wait.sleep(1000);
@@ -151,10 +156,12 @@ function writeStopNotice(message: string): void {
 function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let clearMarker: (() => void) | undefined;
+  let markerFailure: unknown;
   let retired = false;
   let disposed = false;
   const retire = () => {
     if (retired) return;
+    if (hasUnprovedSourceClosure(markerFailure)) throw markerFailure;
     lock.assertHeld();
     retired = true;
     try { clearMarker?.(); }
@@ -167,7 +174,14 @@ function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, e
       try { lock.terminateOwnedChildren(); }
       finally { exit(STOP_TIMEOUT_EXIT); }
     }, BACKEND_STOP_MS);
-    if (!retired) clearMarker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
+    if (retired) return;
+    try { clearMarker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice); }
+    catch (error) {
+      if (!hasUnprovedSourceClosure(error)) throw error;
+      markerFailure = error;
+      lock.retainSourceClosure(error);
+      writeStopNotice(STOP_RECORD_FAILURE);
+    }
   };
   const dispose = processShutdownSignals(undefined).subscribe(() => {
     begin();

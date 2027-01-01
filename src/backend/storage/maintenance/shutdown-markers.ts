@@ -176,17 +176,17 @@ function stagePresent(context: Context): boolean {
   return [context.oldStage, context.stage].some(path => lstatSync(path, { throwIfNoEntry: false }) !== undefined);
 }
 
-function publishedRecords(context: Context, observePublication = false) {
-  return [
-    { kind: "pending", source: context.oldPending, target: context.pending },
-    { kind: "stop", source: context.oldStop, target: context.stop },
-  ].map(({ kind, source, target }) => {
-    const format: "pending" | "stop" = kind === "pending" ? "pending" : "stop";
-    const before = read(context, source, format, observePublication);
-    const current = read(context, target, format, observePublication);
-    if (before !== undefined && current !== undefined) throw new Error("shutdown-marker-upgrade-conflict");
-    return { kind: format, source, target, before, current };
-  });
+function publishedRecord(context: Context, kind: "pending" | "stop", observePublication = false) {
+  const source = kind === "pending" ? context.oldPending : context.oldStop;
+  const target = kind === "pending" ? context.pending : context.stop;
+  const before = read(context, source, kind, observePublication);
+  const current = read(context, target, kind, observePublication);
+  if (before !== undefined && current !== undefined) throw new Error("shutdown-marker-upgrade-conflict");
+  return { kind, source, target, before, current };
+}
+
+function publishedPendingNeedsBackup(file: MarkerFile | undefined): boolean {
+  return file !== undefined && PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).stopping === undefined;
 }
 
 function upgradeCustody(operation: OfflineMaintenanceOperation, assertPublishersClosed: () => void) {
@@ -226,7 +226,7 @@ export function upgradeShutdownMarkers({ operation, assertPublishersClosed }: Re
   assertPublishersClosed: () => void;
 }>): void {
   const { context, assertHeld } = upgradeCustody(operation, assertPublishersClosed);
-  const records = publishedRecords(context);
+  const records = [publishedRecord(context, "pending"), publishedRecord(context, "stop")];
   for (const { kind, source, target, before, current } of records) {
     assertHeld();
     assertUnchanged(context, source, kind, before);
@@ -247,11 +247,13 @@ export function upgradeShutdownMarkers({ operation, assertPublishersClosed }: Re
 export function shutdownBackupPendingWithLock(workspace: string, lock: RuntimeLifetimeLock): boolean {
   lock.assertSourceCustody();
   assertShutdownMarkersCurrent(workspace);
-  const { pending } = paths(workspace);
-  if (lstatSync(pending, { throwIfNoEntry: false }) === undefined) return false;
+  const { pending, stop } = paths(workspace);
+  if ([pending, stop].every(path => lstatSync(path, { throwIfNoEntry: false }) === undefined)) return false;
   try {
-    const debt = openShutdownMarkers(workspace).readPending();
-    return debt !== undefined && debt.stopping === undefined;
+    const context = capture(workspace);
+    const debt = read(context, pending, "pending");
+    read(context, stop, "stop");
+    return publishedPendingNeedsBackup(debt);
   } catch (error) {
     lock.retainSourceClosure(error);
     throw error;
@@ -279,8 +281,6 @@ export function shutdownBackupDispositionBeforeLock(workspace: string): "publish
 
 function pendingUnderPublication(context: Context): "publishing" | "pending" | "settled" {
   if (stagePresent(context)) return "publishing";
-  const record = publishedRecords(context, true).find(entry => entry.kind === "pending");
-  const file = record?.before ?? record?.current;
-  return file !== undefined && PendingSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes))).stopping === undefined
-    ? "pending" : "settled";
+  const debt = publishedRecord(context, "pending", true);
+  return publishedPendingNeedsBackup(debt.before ?? debt.current) ? "pending" : "settled";
 }
