@@ -67,7 +67,7 @@ describe("classified log screenshot viewer", () => {
     const comparison = (ordinal: number) => `Capture ${ordinal} · 09:32:38 · UCPath · Termination`;
     assert.deepEqual(choices.map(option => option.textContent), [comparison(1), comparison(3)]);
     await act(async () => choices[1].click());
-    assert.equal(button("Comparison capture").textContent, comparison(3));
+    assert.equal(button("Comparison capture").querySelector('[data-slot="select-value"]')?.textContent, comparison(3));
     assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
     assert.deepEqual(images(), ["Second form", "First form"]);
 
