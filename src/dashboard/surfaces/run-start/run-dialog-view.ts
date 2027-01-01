@@ -69,8 +69,9 @@ function stageHint(stage: RunDialogState["stage"], onLastStage: boolean, [blocke
   return options ?? (onLastStage ? steps : null);
 }
 
-function launchHint(display: RunDialogViewInput, stage: RunDialogState["stage"]) {
+function launchHint(display: RunDialogViewInput, stage: RunDialogState["stage"], onLastStage: boolean, expiredPlan: boolean) {
   const { installed, launchHold, supportsDryRun, dryRun, isRerun, stepsView } = display;
+  if (onLastStage && expiredPlan) return null;
   if (!installed || launchHold?.state !== "preview-only" || !supportsDryRun || dryRun) return null;
   if (isRerun) return stepsView.snapshot?.source.dryRun === false ? "Use Start run for a dry run" : null;
   return stage === "Start" ? "Turn on Dry run to start" : null;
@@ -108,7 +109,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const hint = stageHint(currentStage, onLastStage, reasons, {
     hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
     rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
-  }) ?? (onLastStage && expiredPlan ? null : launchHint(fields, currentStage));
+  }) ?? launchHint(fields, currentStage, onLastStage, expiredPlan);
   const { primary } = runDialogControls(view, gates, fingerprint);
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
