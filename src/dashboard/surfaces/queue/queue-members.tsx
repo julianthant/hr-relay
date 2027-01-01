@@ -21,11 +21,10 @@ import { QueueButtons } from "./queue-row-actions.js";
 import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, view, run, needsSaveAnswer, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
+function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
   line: QueueMemberLine;
   view: MemberView;
   run?: QueueSurfaceWire;
-  needsSaveAnswer?: boolean;
   factColumn: boolean;
   groupWaits: boolean;
   selected: boolean;
@@ -38,6 +37,7 @@ function MemberLine({ line, view, run, needsSaveAnswer, factColumn, groupWaits, 
     event.stopPropagation();
     onSelect?.();
   };
+  const needsSaveAnswer = line.kind === "record" ? line.needsSaveAnswer : run?.needsSaveAnswer;
   const word = needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
@@ -108,7 +108,7 @@ function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workf
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   const run = memberRun(line, runs);
   return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run}
-    needsSaveAnswer={line.needsSaveAnswer} factColumn={factColumn} groupWaits={groupWaits}
+    factColumn={factColumn} groupWaits={groupWaits}
     selected={selected} links={NO_LINKS} actionsOf={hasDamagedFiling(line) ? NO_ACTIONS : actionsOf} handlers={handlers}
     onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member, line.needsSaveAnswer))} />;
 }
@@ -118,7 +118,7 @@ function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel
   const visible = memberAttempt(item, state.selectedRunId);
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
   const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
-  return <MemberLine line={line} view={view} run={visible} needsSaveAnswer={visible.needsSaveAnswer} factColumn={factColumn} groupWaits={groupWaits}
+  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits}
     selected={selected} actionsOf={actionsOf} handlers={handlers}
     onSelect={() => handlers.onSelect(String(visible.runId))} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
