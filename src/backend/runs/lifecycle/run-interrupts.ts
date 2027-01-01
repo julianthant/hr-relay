@@ -6,6 +6,7 @@ import { interruptTransition, pendingInterruptOf } from "../../../rules/runs/run
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../models/run/worker.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { startupResumeCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
@@ -160,7 +161,8 @@ export abstract class RunInterrupts extends RunHistory {
       if (source.state !== "present") return source;
       const current = source.run;
       if (current.version !== request.expectedVersion) return refused({ reason: "conflict", currentVersion: current.version });
-      if (checkInterruptBlocked(repositories, current, request, { operation, resolve: this.dependencies.resolveDescriptor })) return refused({ reason: "policy-refused" });
+      const checkRefusal = checkInterruptRefusal(repositories, current, request, { operation, resolve: this.dependencies.resolveDescriptor });
+      if (checkRefusal !== undefined) return checkRefusal;
       const next = interruptTransition(current, { kind: operation });
       if (source.disposition !== "live" || next.state === "refused" && next.reason !== "not-paused") return refused({ reason: "invalid-state" });
       const admission = operation === "resume" ? repositories.runs.admission() : undefined;
@@ -239,11 +241,13 @@ type PauseRequest = z.infer<typeof CanonicalPauseRequestSchema>;
 type Admission = ReturnType<AuthorityRepositories["runs"]["admission"]>;
 type NewJournal = Extract<LifecycleJournalInspection, { state: "new" }>;
 
-function checkInterruptBlocked(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest,
+function checkInterruptRefusal(repositories: AuthorityRepositories, current: RunRecord, request: PauseRequest,
   { operation, resolve }: { operation: "pause" | "resume"; resolve: RunRecordServiceDependencies["resolveDescriptor"] }) {
-  if (!queuedWriteRecheck(repositories, current)) return false;
-  if (operation === "resume") return queuedCheckControl(repositories, current, resolve?.(current.envelope.workflow)) !== "resume";
-  return request.origin !== "shutdown" && request.origin !== "sign-out";
+  if (!queuedWriteRecheck(repositories, current)) return undefined;
+  if (operation === "pause") return request.origin === "shutdown" || request.origin === "sign-out" ? undefined : refused({ reason: "policy-refused" });
+  if (queuedCheckControl(repositories, current, resolve?.(current.envelope.workflow)) === "resume") return undefined;
+  const startup = current.pause?.origin === "shutdown" && request.commandId === startupResumeCommandId(request.runId, request.expectedVersion);
+  return refused({ reason: startup ? "unresolved-write" : "policy-refused" });
 }
 
 function resumeBlocked(admission: Admission | undefined) {

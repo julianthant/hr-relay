@@ -28,10 +28,9 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
         if (proof.state === "audit-mismatch" || proof.value === undefined) continue;
       }
       if (captureDelegationResume(repositories, runId)?.length !== 0) continue;
-      requireLifecycleApplied(lifecycle.resumePaused({
-        commandId: startupResumeCommandId(runId, version),
-        runId, expectedVersion: version,
-      }));
+      const outcome = lifecycle.resumePaused({ commandId: startupResumeCommandId(runId, version), runId, expectedVersion: version });
+      if (outcome.state === "refused" && outcome.refusal.reason === "unresolved-write") continue;
+      requireLifecycleApplied(outcome);
     }
   });
 }

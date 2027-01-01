@@ -222,6 +222,9 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("resumes an eligible
   const { machine, admission, lifetime: lock } = h.profile;
   reconcileStartupCrash({ database, machine, admission, lock, clock: h.clock, lifecycle });
   const events = [...h.world.events];
+  assert.throws(() => resumeSystemPausedRuns(database, {
+    resumePaused: () => ({ state: "refused", refusal: { reason: "policy-refused" } }),
+  }), /run lifecycle policy-refused/u);
   resumeSystemPausedRuns(database, lifecycle);
   assert.deepEqual(h.world.events, events);
   assert.equal(authority.runs.get(healthy)?.pause, undefined);
