@@ -96,7 +96,7 @@ function SectionResults(props: SectionProps) {
   const state = useSection(props);
   const { target, shown, toolbarFocus, focus, messages, workflows } = state;
   const { workflow, setWorkflow } = sectionWorkflow(props, state.loaded);
-  if (period.hold !== undefined) return <>{period.hold}</>;
+  if (period.hold !== undefined) return null;
   return <section aria-label={name === "Runs" ? "Runs history" : name} className="grid min-w-0 gap-4">
     {!target && <AnalyticsToolbar section={name} period={period} shown={shown} reading={reading}
       toolbarFocus={selection ? toolbarFocus : undefined} workflows={workflows} workflow={workflow} onWorkflow={setWorkflow} />}
@@ -172,6 +172,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
       <PageHeading title="Analytics" actions={<ExportReport csv={csv} range={exportRange(range, loaded)} />} />}
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} />
     <div className="analytics-sections grid min-w-0 gap-9">
+      {period.hold ?? (!browsing?.selection && (period.workflows?.hold ?? period.assistant?.hold))}
       <SectionResults filters={filters} results={results} name="Runs" period={{ ...period, onRetry }} result={primary} browsing={browsing} pending={pending} notice={notice} />
       {!browsing?.selection && <SecondarySections filters={filters} period={{ ...period, onRetry }} primary={primary} results={results} browsing={browsing} />}
     </div>

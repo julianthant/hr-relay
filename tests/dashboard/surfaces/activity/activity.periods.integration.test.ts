@@ -2,10 +2,13 @@
 import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { afterEach, it, vi } from "vitest";
+import { DateCheckNotice } from "../../../../src/dashboard/app/connection-notices.js";
 import { ViewNavigationContext, type ViewNavigation, type ViewRoute } from "../../../../src/dashboard/app/navigation/view-route-model.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
+import { dropKeptResults } from "../../../../src/dashboard/state/async-resource.js";
 import { ActivityReport } from "../../../../src/dashboard/surfaces/activity/activity.js";
+import { changeRunData } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { chooseRecordDates, typeRecordDate } from "../../../support/helpers/dashboard/records-dates.js";
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
@@ -75,11 +78,18 @@ it("shares one pending week across sections and reads only distinct Pacific peri
     await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "week");
     assert.match(section("Workflows").textContent ?? "", /No finished runs/);
     await choose("Workflows", 30);
+    const weekSummary = weekRead.replace("population", "activity");
+    await relay.waitFor(() => reads.length === 3 && section("Assistant").textContent?.includes("No assistant use") || undefined, "separate week summary");
+    await act(async () => changeRunData(client, "2026-02-07"));
+    assert.deepEqual(reads, [weekRead, monthRead, weekSummary]);
+    await act(async () => changeRunData(client, "2026-03-09"));
+    await relay.waitFor(() => reads.length === 5 && !document.querySelector('[aria-label="Analytics report"] [aria-busy="true"]') || undefined, "overlapping refresh");
+    assert.deepEqual(reads.slice(3).sort(), [weekSummary, monthRead]);
     await choose("Assistant", 30);
-    assert.deepEqual(reads, ["population 2026-03-03 2026-03-09", "population 2026-02-08 2026-03-09"]);
+    assert.equal(reads.length, 5);
     await chooseRecordDates(section("Assistant"), "Last 90 days");
-    await relay.waitFor(() => reads.length === 3 && !section("Assistant").querySelector("[aria-busy=true]") || undefined, "usage");
-    assert.equal(reads[2], "activity 2025-12-10 2026-03-09");
+    await relay.waitFor(() => reads.length === 6 && !section("Assistant").querySelector("[aria-busy=true]") || undefined, "usage");
+    assert.equal(reads[5], "activity 2025-12-10 2026-03-09");
     assert.equal(section("Assistant").querySelector("input:checked") === null, true);
     assert.equal(section("Runs history").querySelector<HTMLInputElement>("input:checked")?.value, "Last 30 days");
     assert.deepEqual(relay.stored.runs(), []);
@@ -96,8 +106,15 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
   await relay.ends(runId, "done");
   const exports: string[] = [];
   const selections: string[] = [];
+  const refresh = Promise.withResolvers<void>();
+  const refreshing: string[] = [];
+  let resetting = false;
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
     const request = new URL(url);
+    if (resetting && request.pathname.endsWith("/population")) {
+      refreshing.push(request.searchParams.get("from") ?? "");
+      await refresh.promise;
+    }
     if (request.pathname.endsWith("population.csv")) exports.push(request.searchParams.get("from") ?? "");
     if (request.pathname.endsWith("population/selected")) {
       const body = init?.body;
@@ -142,6 +159,20 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     assert.ok(buttonsIn(section("Runs history")).some(button => button.textContent === "All workflows"));
     const download = buttonsIn(document).find(button => button.textContent === "Export");
     assert.ok(download);
+    await chooseRecordDates(section("Assistant"), "Last 90 days");
+    await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "distinct usage");
+    await choose("Assistant", 30);
+    assert.equal(download.getAttribute("aria-disabled"), null);
+    resetting = true;
+    await act(async () => dropKeptResults(client));
+    assert.equal(download.getAttribute("aria-disabled"), "true");
+    await act(async () => download.click());
+    assert.deepEqual(exports, []);
+    await relay.waitFor(() => refreshing.length === 2 || undefined, "both displayed populations refresh");
+    assert.deepEqual(refreshing.sort(), [shiftDate(today, -29), shiftDate(today, -6)].sort());
+    resetting = false;
+    refresh.resolve();
+    await relay.waitFor(() => download.getAttribute("aria-disabled") === null || undefined, "fresh CSV authority");
     await act(async () => download.click());
     await relay.waitFor(() => downloads.length || undefined, "complete CSV");
     assert.deepEqual(exports, [shiftDate(today, -6)]);
@@ -163,6 +194,7 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     assert.deepEqual(relay.stored.runs(), [{ runId, state: "terminal", outcome: "done" }]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
+    refresh.resolve();
     click.mockRestore();
     if (createDescriptor) Object.defineProperty(URL, "createObjectURL", createDescriptor);
     else Reflect.deleteProperty(URL, "createObjectURL");
@@ -172,20 +204,27 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
   }
 }, 180_000);
 
-it("holds only the default dates and leaves the fixed section readable during a clock check", async () => {
+it.each(["pending", "failed"] as const)("holds only the default dates while the clock check is %s", async checking => {
   try {
-    const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: "2026-02-08..2026-03-09", assistant: "" } }, false, true);
+    const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: "2026-02-08..2026-03-09", assistant: "" } }, false, checking);
     await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") || undefined, "fixed month");
     assert.equal(document.querySelector('[aria-label="Runs history"]'), null);
     assert.equal(document.querySelector('[aria-label="Assistant"]'), null);
     assert.deepEqual(reads, [monthRead]);
+    if (checking === "failed") {
+      const retries = buttonsIn(document).filter(button => button.textContent === "Retry");
+      assert.equal(retries.length, 1);
+      await act(async () => retries[0].click());
+      await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "date retry");
+      assert.deepEqual(reads, [monthRead, weekRead]);
+    }
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     await screen.dispose();
   }
 }, 180_000);
 
-async function routedAnalytics(view: ViewRoute, refuseMonth = false, checking = false) {
+async function routedAnalytics(view: ViewRoute, refuseMonth = false, initialCheck?: "pending" | "failed") {
   const relay = await world.open(undefined, "2026-03-10T06:59:00.000Z");
   const reads: string[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: async (url, init) => {
@@ -207,16 +246,20 @@ async function routedAnalytics(view: ViewRoute, refuseMonth = false, checking = 
   function Page() {
     const [range, setRange] = useState("");
     const [current, setView] = useState(view);
+    const [checking, setChecking] = useState(initialCheck);
     const navigation: ViewNavigation = { view: current, start: false, setStart() {}, update: patch => setView({ ...current, ...patch }) };
     return createElement(ViewNavigationContext.Provider, { value: navigation }, createElement(ActivityReport, {
-      client, today: "2026-03-09", range, routed: true, hold: checking ? "Checking date" : undefined, onRange(next, activityPeriods) {
+      client, today: "2026-03-09", range, routed: true,
+      hold: checking && createElement(DateCheckNotice, { failed: checking === "failed", retry: () => setChecking(undefined) }),
+      onRange(next, activityPeriods) {
         setRange(next);
         setView({ activityPeriods });
       },
     }));
   }
-  await screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
-  return { relay, reads };
+  const mount = () => screen.mountSurface(client, createElement(TooltipProvider, null, createElement(Page)));
+  await mount();
+  return { relay, reads, client, mount };
 }
 
 const weekRead = "population 2026-03-03 2026-03-09";
@@ -313,7 +356,8 @@ it("explains a failed shared month in Assistant and takes focus to the single Wo
 
 it("retries a distinct Assistant summary without reading either population again", async () => {
   try {
-    const { relay, reads } = await routedAnalytics({ activityPeriods: { workflows: "", assistant: "2026-02-08..2026-03-09" } }, true);
+    const { relay, reads, client, mount } = await routedAnalytics(
+      { activityPeriods: { workflows: "", assistant: "2026-02-08..2026-03-09" } }, true);
     const assistant = section("Assistant");
     await relay.waitFor(() => assistant.querySelector('[role="alert"]'), "usage refusal");
     await relay.waitFor(() => section("Workflows").textContent?.includes("No finished runs") || undefined, "independent workflows");
@@ -324,6 +368,12 @@ it("retries a distinct Assistant summary without reading either population again
     await relay.waitFor(() => assistant.textContent?.includes("No assistant use") || undefined, "usage retry");
     const summary = monthRead.replace("population", "activity");
     assert.deepEqual(reads.sort(), [summary, summary, weekRead]);
+    await screen.dispose();
+    await act(async () => changeRunData(client, "2026-02-10"));
+    assert.deepEqual(reads, [summary, summary, weekRead]);
+    await mount();
+    await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "refreshed usage after reopening");
+    assert.deepEqual(reads, [summary, summary, weekRead, summary]);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {
     await screen.dispose();

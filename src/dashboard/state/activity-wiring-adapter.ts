@@ -177,8 +177,7 @@ export function useActivityWiring(client: ActivityClient | undefined, range: Act
   const slots = useSlots(primary, secondary);
   const first = useActivityRange(client, slots.first);
   const second = useActivityRange(client, slots.second);
-  const third = useActivityRange(client, slots.third);
-  const reads = [first, second, third];
+  const reads = [first, second];
   const activityRange = reads[slots.primary];
   const workflows = useReportData(reads[slots.workflows]);
   const assistant = useAssistantUsage(client, secondary?.assistant, reads[slots.assistant]);

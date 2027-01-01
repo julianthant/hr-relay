@@ -30,7 +30,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Runs and Workflows populations, Assistant usage and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
@@ -1324,6 +1324,7 @@ has 7d and 30d controls and a dates menu for those periods, Last 90 days and Cus
 Start and End belong to that section. Its displayed dates identify the results during a change.
 Invalid drafts leave the applied dates in place. A future link shows the dates for correction and
 sends no read for those dates. The clock check holds only sections following the served day.
+Those sections share one notice and a single Retry if the check fails.
 
 An `activity=from..to` link sets all three periods. After an edit, `activity` sets Runs and
 `view.activityPeriods` sets Workflows and Assistant. Empty values follow the served day.

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
@@ -17,7 +17,7 @@ const key = (range: ActivityDateRange) => range.from + ":" + range.to;
 const inactive = { from: "", to: "", enabled: false, attempt: 0 };
 
 export function useSlots(primary: Slot, periods?: { workflows: PeriodRequest; assistant: PeriodRequest }) {
-  const [previous, setPrevious] = useState(["", "", ""]);
+  const [previous, setPrevious] = useState(["", ""]);
   const workflows = periods ? { ...periods.workflows, enabled: !periods.workflows.waiting && !periods.workflows.refusal } : primary;
   const needed = new Map<string, Slot>();
   for (const range of [primary, workflows]) {
@@ -25,9 +25,6 @@ export function useSlots(primary: Slot, periods?: { workflows: PeriodRequest; as
   }
   const usage = periods?.assistant;
   const assistant = usage && !usage.waiting && !usage.refusal ? key(usage) : "";
-  if (usage && assistant && previous.includes(assistant) && !needed.has(assistant)) {
-    needed.set(assistant, { ...usage, enabled: true });
-  }
   const keys = previous.map(value => needed.has(value) ? value : "");
   for (const value of needed.keys()) {
     if (!keys.includes(value)) keys[keys.indexOf("")] = value;
@@ -35,7 +32,7 @@ export function useSlots(primary: Slot, periods?: { workflows: PeriodRequest; as
   if (keys.some((value, index) => value !== previous[index])) setPrevious(keys);
   const slot = (index: number) => needed.get(keys[index]) ?? inactive;
   const index = (range: Slot) => range.enabled ? keys.indexOf(key(range)) : keys.indexOf("");
-  return { first: slot(0), second: slot(1), third: slot(2), primary: index(primary), workflows: index(workflows), assistant: keys.indexOf(assistant) };
+  return { first: slot(0), second: slot(1), primary: index(primary), workflows: index(workflows), assistant: keys.indexOf(assistant) };
 }
 
 export type ActivityClient = Partial<Pick<DashboardClient, "activityReport">> & Pick<DashboardClient, "activityPopulation" | "readActivityPopulation" | "exportActivityPopulationCsv" | "dashboardDay" | "runDetail" | "runSection" | "artifactUrl">;
@@ -44,21 +41,23 @@ export function useActivityRead<Value>(client: ActivityClient | undefined, name:
   const resource = useSettingsRead<Value>(client ?? unavailableActivityClient, name, { invalidation });
   return { resource, read: useSyncExternalStore(resource.subscribe, resource.snapshot, resource.snapshot), reset: resource.stale() };
 }
-function useSummary(client: ActivityClient | undefined, range: PeriodRequest) {
-  const { from, to, attempt } = range;
-  const resource = useSettingsRead<ReturnType<typeof projectAssistantUsage>>(client ?? unavailableActivityClient, "activity-usage:" + key(range), { invalidation: "retain-deferred" });
+function useSummary(client: ActivityClient | undefined, range: PeriodRequest | undefined) {
+  const { from, to, attempt } = range ?? inactive;
+  const active = range ? client : undefined;
+  const resource = useSettingsRead<ReturnType<typeof projectAssistantUsage>>(client ?? unavailableActivityClient, "activity-usage:" + key(range ?? inactive), { invalidation: "retain-deferred" });
+  useEffect(() => () => resource.reset(), [resource]);
   const reset = resource.stale();
   const shown = useSyncExternalStore(subscribeDashboardVisibility, dashboardVisible, dashboardVisible);
   const revision = useMemo(() => ({ from, to, version: 0 }), [from, to, resource]);
   const listen = useCallback((notify: () => void) => {
+    if (!active?.activityReport) return () => undefined;
     const unsubscribe = resource.subscribe(notify);
-    if (!client?.activityReport) return unsubscribe;
-    const stop = subscribeRunData(client, revision, () => resource.invalidate());
+    const stop = subscribeRunData(active, revision, () => resource.invalidate());
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && resource.stale() === reset;
     if (shown && resource.snapshot().state !== "loaded") queueMicrotask(() => {
-      if (!current() || !client.activityReport) return;
-      const report = client.activityReport;
+      if (!current() || !active.activityReport) return;
+      const report = active.activityReport;
       void resource.read(async signal => projectAssistantUsage(await report(from, to, signal)),
         "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(() => undefined, () => resource.snapshot());
     });
@@ -67,16 +66,16 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest) {
       controller.abort();
       stop();
     };
-  }, [client, resource, revision, from, to, reset, attempt, shown]);
+  }, [active, resource, revision, from, to, reset, attempt, shown]);
   const read = useSyncExternalStore(listen, resource.snapshot, resource.snapshot);
-  const failed = !client?.activityReport || read.state === "failed" || read.state === "loading" && !!read.refusal;
+  const failed = !active?.activityReport || read.state === "failed" || read.state === "loading" && !!read.refusal;
   return { failed, reading: !failed && read.state !== "loaded", owner: resource, assistant: failed ? undefined : read.value };
 }
 
 export function useAssistantUsage(client: ActivityClient | undefined, range?: PeriodRequest, population?: ActivityRange) {
   const shared = population?.request.enabled ? population : undefined;
   const separate = range && !range.waiting && !range.refusal && !shared ? range : undefined;
-  const summary = useSummary(separate ? client : undefined, separate ?? inactive);
+  const summary = useSummary(client, separate);
   const result = shared ? {
     failed: !client || !!shared.refusal, reading: shared.base.state === "loading", owner: shared.resource,
     assistant: shared.selection && !shared.refusal ? projectAssistantUsage(shared.selection.report) : undefined,
