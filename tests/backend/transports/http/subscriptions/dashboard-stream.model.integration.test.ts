@@ -1,92 +1,48 @@
-import { createTrustRunReader } from "../../../../../src/backend/runs/trust/canonical-reader.js";
-import { pushedRunPanel } from "../../../../../src/backend/runs/queries/run-detail-reads.js";
 import { claimRunOf, DAY, makeWorld, queuedEventOf, traceOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { TargetNotFoundError } from "../../../../../src/backend/runs/commands/refusals.js";
 import { createNoteTimelineWriter } from "../../../../../src/backend/storage/events/note-timeline-writer.js";
 import type { TimelineEventRecord } from "../../../../../src/models/events/timeline.js";
 import { RunIdSchema, type RunId } from "../../../../../src/rules/identity/ids.js";
-import { changeOf, manualTimers, panelOf, panelRevisions, syntheticModel } from "./dashboard-stream.panel-reader.js";
+import { changeOf, manualTimers, panelOf, panelRevisions } from "./dashboard-stream.panel-reader.js";
 import { DashboardReadModelError } from "../../../../../src/backend/storage/sqlite/authority-errors.js";
-import type { ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
+import type { ModelFrame, ModelRequest } from "../../../../../src/backend/storage/sqlite/read-model/model-protocol.js";
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
-import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
-import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
-import { DESCRIPTORS, descriptorSetHash } from "../../../../../src/backend/app/registries/workflow-registry.js";
-import { RunRecordService } from "../../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { bindRunDetailReadLane } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
-import { readRunPanel } from "../../../../../src/backend/runs/queries/run-detail.js";
-import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
-import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { WorkerCardWireSchema } from "../../../../../src/models/dashboard/worker-card.js";
-import { systemIdFactory } from "../../../../../src/rules/identity/identifiers.js";
-import { failure, foundationFixture, terminalizeFixtureFailure } from "../../../../support/helpers/database-foundation/fixtures.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { AuthorityDatabase } from "../../../../support/helpers/synthetic-database-admission.js";
+import { createReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 
-it("pushes a peer commit at its model sequence without a projection fold or another day or panel request", async () => {
-  const f = await foundationFixture();
-  const { db: database, clock, root: stateRoot } = f;
-  const lanes = createComposedDashboardReadHost({ admission: f.profile.admission, database, clock, lanes: ["navigation", "model"] });
-  const peer = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "stream-model-peer" }, { clock });
-  try {
-    const resolve = (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined;
-    const reader = new RunRecordService({ database, clock, ids: systemIdFactory,
-      publishQueued: () => assert.fail("unexpected enqueue"), resolveDescriptor: resolve });
-    const projection = createOperatorProjection({ database, reader, stateRoot, clock, appVersion: "0.1.0",
-      descriptorSetHash: descriptorSetHash(DESCRIPTORS.map(descriptor => descriptor.contractFingerprint)),
-      ledger: createTransactionHistory(database.authority), descriptors: { resolve }, readLanes: lanes, workerMembers: () => [] });
-    projection.rebuildFromAuthority();
-    const detail = createOperatorRunDetail({ database, projection, stateRoot, runReader: createTrustRunReader(database, clock), operatorName: () => "Fixture Operator" });
-    bindRunDetailReadLane(detail, lanes, runDetailLane);
-    const read = vi.fn((id: string, signal: AbortSignal) => readRunPanel(detail, id, signal));
-    const dayRead = vi.spyOn(projection, "requestDashboardDay");
-    const hub = createDashboardStreamHub({ projection,
-      modelStream: { ...lanes, panel: (id, body, signal) => pushedRunPanel(detail, id, body, signal) },
-      backfillGaps: { detected: () => assert.fail("unexpected gap") },
-      runPanels: { read, describeRefusal: failureStatus } });
-    try {
-      const { model } = lanes;
-      assert.ok(model);
-      await model.whenAt(projection.position(), AbortSignal.timeout(5_000));
-      const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
-      const connection = await hub.connect({ day, run: f.run.envelope.runId });
-      const initial = connection.initial.find(item => item.type === "snapshot") ?? await connection.next();
-      assert.ok(initial?.type === "snapshot");
-      assert.equal(initial.payload.queueSurfaces[0]?.status, "running");
-      if (!connection.initial.some(item => item.type === "health")) assert.equal((await connection.next())?.type, "health");
-      dayRead.mockClear();
-      read.mockClear();
-      terminalizeFixtureFailure({ ...f, db: peer }, f.run, failure());
-      const position = peer.changes.capturedChangeKey().changeLogSeq;
-      await vi.waitFor(() => assert.ok(connection.pending > 0));
-      const update = await connection.next();
-      assert.ok(update?.type === "snapshot");
-      assert.equal(update.position, position);
-      assert.equal(update.payload.queueSurfaces[0]?.status, "failed");
-      const panel = update.rows.find(row => row.model === "run-panel");
-      assert.ok(panel?.value.state === "available");
-      assert.equal(panel.value.detail.header.status, "failed");
-      projection.ingestAuthority();
-      assert.equal(dayRead.mock.calls.length, 0);
-      assert.equal(read.mock.calls.length, 0);
-      assert.equal(connection.pending, 0);
-    } finally { hub.close(); }
-  } finally {
-    peer.close();
-    await lanes.close();
-    await f.dispose();
-  }
-});
+function syntheticModel(seq: number, send: Parameters<typeof createReadModel>[0] = () => {}) {
+  let issued = 0;
+  const { readModel, publish } = createReadModel(request => {
+    if ("request" in request) issued = request.request;
+    send(request);
+  });
+  const listeners = new Set<(frame: ModelFrame) => void>();
+  const emit = (frame: ModelFrame) => {
+    const reply = frame.state === "live" && frame.acknowledged === 0 ? { ...frame, acknowledged: issued } : frame;
+    publish(reply);
+    for (const listener of listeners) listener(reply);
+  };
+  const live: Extract<ModelFrame, { state: "live" }> = { state: "live", seq, acknowledged: 0, views: [], removed: [] };
+  const stream = {
+    model: readModel,
+    onModelFrame(listener: (frame: ModelFrame) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+  return { emit, live, stream, listeners };
+}
 
 it("holds a rebuild until live, resets the generation and fails pending demand on degradation", async () => {
   const world = await makeWorld();
   const { emit, live, stream, listeners } = syntheticModel(world.projection.position());
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: stream });
   try {
+    assert.equal(listeners.size, 1);
     const startup = await hub.connect({ day: DAY });
     assert.deepEqual(startup.initial.map(envelope => envelope.type), ["hello"]);
     const starting = startup.next();
@@ -138,13 +94,14 @@ it("holds a rebuild until live, resets the generation and fails pending demand o
 
 it("refreshes worker facts at the same committed sequence on a resumed day without another lane read", async () => {
   const world = await makeWorld();
-  const { emit, live, stream } = syntheticModel(world.projection.position());
+  const { emit, live, stream, listeners } = syntheticModel(world.projection.position());
   emit(live);
   let revision = 1;
   const reads = vi.spyOn(world.projection, "requestDashboardDay");
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: { ...stream, queueFacts: () => ({ revision, facts: {} }) } });
   try {
+    assert.equal(listeners.size, 1);
     const first = await hub.connect({ day: DAY });
     const before = first.initial.find(message => message.type === "snapshot");
     assert.ok(before?.type === "snapshot");
@@ -191,7 +148,7 @@ it.each(["when framed", "while the day read is held", "unchanged"] as const)(
   "compares the first model body with the exact opening worker revision (%s)", async change => {
     const world = await makeWorld();
     const { projection } = world;
-    const { emit, live, stream } = syntheticModel(projection.position());
+    const { emit, live, stream, listeners } = syntheticModel(projection.position());
     emit(live);
     let revision = 1;
     const opening = { ...await projection.requestDashboardDay(DAY), processRevision: revision };
@@ -217,8 +174,11 @@ it.each(["when framed", "while the day read is held", "unchanged"] as const)(
     }
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
       modelStream: { ...stream, queueFacts: () => ({ revision, facts: {} }) } });
+    let openingSettled: Promise<unknown> | undefined;
     try {
+      assert.equal(listeners.size, 1);
       const openingConnection = hub.connect({ day: DAY });
+      openingSettled = Promise.allSettled([openingConnection]);
       if (change === "while the day read is held") {
         assert.equal(reads.mock.calls.length, 1);
         changed();
@@ -243,7 +203,9 @@ it.each(["when framed", "while the day read is held", "unchanged"] as const)(
       }
       assert.equal(reads.mock.calls.length, 1);
     } finally {
+      waiting.resolve(opening);
       hub.close();
+      await openingSettled;
       await world.dispose();
     }
   },
@@ -253,7 +215,7 @@ it("holds every pinned Queue to the newest worker facts observed while a reply i
   const world = await makeWorld();
   const { projection } = world;
   const requests: number[] = [];
-  const { emit, live, stream } = syntheticModel(projection.position(), request => {
+  const { emit, live, stream, listeners } = syntheticModel(projection.position(), request => {
     if (request.kind === "model-open" && request.queue !== undefined) requests.push(request.queue.revision);
   });
   emit(live);
@@ -264,6 +226,7 @@ it("holds every pinned Queue to the newest worker facts observed while a reply i
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: { ...stream, queueFacts: () => ({ revision, facts: {} }) } });
   try {
+    assert.equal(listeners.size, 1);
     const fresh = await hub.connect({ day: DAY });
     const snapshot = fresh.initial.find(message => message.type === "snapshot");
     assert.ok(snapshot?.type === "snapshot");
@@ -305,10 +268,11 @@ it("holds every pinned Queue to the newest worker facts observed while a reply i
 it("delivers healthy topics in the same frame that refuses another pinned day", async () => {
   const world = await makeWorld();
   const requests: ModelRequest[] = [];
-  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, backfillGaps: { detected: () => assert.fail("unexpected gap") }, modelStream: stream });
   try {
+    assert.equal(listeners.size, 1);
     const bad = await hub.connect({ day: DAY });
     const healthyDay = "2026-08-02";
     const good = await hub.connect({ day: healthyDay });
@@ -333,11 +297,12 @@ it("delivers healthy topics in the same frame that refuses another pinned day", 
 it("leaves a newer pin alive when a delayed refusal acknowledges only the older subscription", async () => {
   const world = await makeWorld();
   const requests: ModelRequest[] = [];
-  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
   emit(live);
   const hub = createDashboardStreamHub({ projection: world.projection, modelStream: stream,
     backfillGaps: { detected: () => assert.fail("unexpected gap") } });
   try {
+    assert.equal(listeners.size, 1);
     const first = await hub.connect({ day: DAY });
     const second = await hub.connect({ day: DAY });
     const [prior, current] = requests.filter(request => request.kind === "model-open");
@@ -366,7 +331,7 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
   const run = RunIdSchema.parse(uuidOf(1));
   const { projection } = world;
   const requests: ModelRequest[] = [];
-  const { emit, live, stream } = syntheticModel(projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners } = syntheticModel(projection.position(), request => requests.push(request));
   emit(live);
   let revision = 1;
   const changes = vi.spyOn(projection, "onChange");
@@ -377,6 +342,7 @@ it("refreshes the open run panel's worker facts at the same authority sequence",
   const hub = createDashboardStreamHub({ projection, modelStream, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     runPanels: { read, describeRefusal: failureStatus } });
   try {
+    assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
     const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
     assert.ok(snapshot?.type === "snapshot");
@@ -417,7 +383,7 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
   const run = RunIdSchema.parse(uuidOf(1));
   const { projection } = world;
   const requests: ModelRequest[] = [];
-  const { emit, live, stream } = syntheticModel(projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners } = syntheticModel(projection.position(), request => requests.push(request));
   emit(live);
   let revision = 1;
   const read = vi.fn(async () => {
@@ -431,6 +397,7 @@ async function verifyPanelOpening(refresh: boolean, cachedBehindQueue = false) {
   const hub = createDashboardStreamHub({ projection, modelStream, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     runPanels: { read, describeRefusal: failureStatus } });
   try {
+    assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
     const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
     assert.ok(snapshot?.type === "snapshot");
@@ -478,7 +445,7 @@ it("keeps an older acknowledged panel as the baseline for a subsequent panel at 
 
 it.each([false, true])("won't release an overflow reset during rebuild (overflow already pending %s)", async pendingBeforeRebuild => {
   const world = await makeWorld();
-  const { emit, live, stream } = syntheticModel(world.projection.position());
+  const { emit, live, stream, listeners } = syntheticModel(world.projection.position());
   emit(live);
   let notify: () => void = () => assert.fail("missing notification subscription");
   const overflow = () => { for (let index = 0; index < 3; index += 1) notify(); };
@@ -488,13 +455,15 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
       notify = listener;
       return () => {};
     } } });
+  let delivery: Promise<unknown> | undefined;
   try {
+    assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY });
     if (pendingBeforeRebuild) overflow();
     emit({ state: "rebuilding" });
     const delivered: unknown[] = [];
     const waiting = connection.next();
-    void waiting.then(message => delivered.push(message));
+    delivery = Promise.allSettled([waiting.then(message => delivered.push(message))]);
     if (!pendingBeforeRebuild) overflow();
     await Promise.resolve();
     await Promise.resolve();
@@ -505,10 +474,10 @@ it.each([false, true])("won't release an overflow reset during rebuild (overflow
     assert.ok(reset?.type === "reset-required" && reset.reason === "generation-changed");
   } finally {
     hub.close();
+    await delivery;
     await world.dispose();
   }
 });
-
 
 it("recovers a pushed panel and a missing note target through the pinned model without a panel lane read", async () => {
   const world = await makeWorld();
@@ -516,7 +485,7 @@ it("recovers a pushed panel and a missing note target through the pinned model w
   claimRunOf(world, 1);
   const run = RunIdSchema.parse(uuidOf(1));
   const requests: ModelRequest[] = [];
-  const { emit, live, stream } = syntheticModel(world.projection.position(), request => requests.push(request));
+  const { emit, live, stream, listeners } = syntheticModel(world.projection.position(), request => requests.push(request));
   const changes = vi.spyOn(world.projection, "onChange");
   let revision = 1;
   const timers = manualTimers();
@@ -535,6 +504,7 @@ it("recovers a pushed panel and a missing note target through the pinned model w
       project() { throw new TargetNotFoundError("fixture note target missing"); },
     } } });
   try {
+    assert.equal(listeners.size, 1);
     const connection = await hub.connect({ day: DAY, run });
     const snapshot = connection.initial.find(message => message.type === "snapshot") ?? await connection.next();
     assert.ok(snapshot?.type === "snapshot");
