@@ -119,6 +119,7 @@ function watchWorkerFacts(stream: ModelStream, owners: Map<StreamOutbox, Topic>,
     const current = queueFacts();
     if (revision === current.revision) return;
     revision = current.revision;
+    for (const { day } of owners.values()) day.processRevision = Math.max(day.processRevision ?? revision, revision);
     const [owner, topic] = first;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, owner.monthCountRead.signal]);
