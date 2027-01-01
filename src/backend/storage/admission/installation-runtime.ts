@@ -18,7 +18,7 @@ import { adoptInstallation, prepareInstallationControl, type AuthorityVerifier, 
 import { createStoppedProfileUpgrade } from "./installation/stopped-profile-upgrade.js";
 import { createFlatStartClean } from "./installation/flat-start-clean.js";
 import { initializeInstallationWorkspace, settleLoginControl } from "./installation/startup-control-recovery.js";
-import { openStoppedProfileControlUpgrade, type StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
+import { issueStoppedUpgradeInput, type StoppedUpgradeInput } from "./stopped-upgrade-input.js";
 import { assertLoginUpgradeCustody, assertRestoreHeld, hasLocalAdmission, issueInstallationLease, openLeaseCustody, withInstallationControl } from "./installation/lease-custody.js";
 import { CONTROL, equalLocator, fail, fixedLockRoot, readLocator, type RuntimePair } from "./installation-locator.js";
 import { convertStoppedLogin, readMachineRegistry, prepareLeaseMethods, observeColdLogoutLifetime,
@@ -27,7 +27,7 @@ import { bindWorkspaceRegistration } from "./workspace-registration-custody.js";
 import { openPredecessorRestore, type PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 
 export type { ExclusiveInstallationLease, InstallationLease, StoppedControlInspection } from "./installation/installation-types.js";
-export type { StoppedProfileControlUpgradeAdmission } from "./installation/stopped-control-upgrade.js";
+export type { StoppedUpgradeInput };
 export type { PredecessorRestoreClaim } from "./installation/predecessor-restore.js";
 export type { ExistingAuthorityEvidence, FreshInitializationWitness } from "./installation/installation-adoption.js";
 export { recoverFixedLayoutPublication, type FixedLayoutPublication } from "./installation/fixed-layout-publication.js";
@@ -233,8 +233,8 @@ function assembleExclusiveLease({ control, workspace, options }: LeaseInput, cus
   });
 }
 export { assertInstallationLease, assertStoppedMachineMaintenance, inspectFlatOfflineRunMaintenance };
-export function acquireStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedProfileControlUpgradeAdmission {
-  return openStoppedProfileControlUpgrade({ workspacePath, restore, lifetime, heldLease, readLocator,
+export function prepareStoppedProfileControlUpgrade(workspacePath: string, restore: OfflineMaintenanceOperation, lifetime: RuntimeLifetimeLock, heldLease?: InstallationLease): StoppedUpgradeInput {
+  return issueStoppedUpgradeInput({ workspacePath, restore, lifetime, heldLease, readLocator,
     readMachineRegistry(control, locator, lease) {
       assertInstallationLease(lease);
       const workspace = lease.readInstallationContext().workspace;
@@ -273,9 +273,9 @@ function acquireStoppedControlInspection(workspace: string, lifetime: Installati
         assertStopped();
         if (target !== workspace || root !== fixedLockRoot(workspace) || !existsSync(root) || !equalLocator(readLocator(control, workspace), locator)) fail("fixed process lock root does not match installation");
       },
-      beginUpgrade(held: OfflineMaintenanceOperation) {
+      prepareUpgrade(held: OfflineMaintenanceOperation) {
         if (held !== operation) fail("offline-maintenance-unissued");
-        return openStoppedProfileControlUpgrade({ workspacePath: workspace, restore: operation, lifetime, heldLease: lease, readLocator, inspection: true, acquireLease: refuse,
+        return issueStoppedUpgradeInput({ workspacePath: workspace, restore: operation, lifetime, heldLease: lease, readLocator, inspection: true, acquireLease: refuse,
           readMachineRegistry: (directory, current) => readMachineRegistry(directory, current, false) });
       },
     });

@@ -289,3 +289,17 @@ it.each([false, true])("refuses an unverified rerun even with dry run support, s
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.deepEqual([plans, commands], [[], []]);
 });
+
+it("keeps a one-click live Rerun in review when the saved mode is outside the live allowance", async () => {
+  const workflow: RunStartWorkflow = { ...typed, launchHold: {
+    state: "preview-only", supportsDryRun: true, reason: REASON, stopPoint: STOP, liveInputMode: "rehire",
+  } };
+  const { dialog, plans, commands, warningChecks, times } = await open(workflow, { rerun: { dryRun: false, inOneClick: true } });
+  await settleLong();
+  assert.equal(dialog.stage(), "Start");
+  assert.deepEqual([times(REASON), times(RERUN_HINT), times(STOP)], [1, 1, 1]);
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.equal(offersLive(), false);
+  assert.deepEqual([plans, commands, warningChecks], [[], [], []]);
+  assert.deepEqual(h.closed, []);
+});

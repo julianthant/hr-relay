@@ -6,7 +6,7 @@ import { createDashboardClient, type DashboardClient } from "../../../../src/das
 import { projectRunLogs, readRunLogs } from "../../../../src/dashboard/state/run-log-adapter.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { scaledMs } from "../../time-scale.js";
-import { startDashboardJourneyProcess, takeJourneyTurn } from "../backend/dashboard-journey-process.js";
+import { startDashboardJourneyProcess, takeJourneyTurn, type PrepareJourney } from "../backend/dashboard-journey-process.js";
 import { createDashboardAppMount } from "./dashboard-app-mount.js";
 import { journeyRequests } from "./journey-requests.js";
 import { loadLazyPages } from "./lazy-pages.js";
@@ -101,12 +101,21 @@ function clientForWindow(origin: string) {
   } });
 }
 
-async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) {
+type JourneyFault = "fail-run-insert" | "refuse-retry" | "assistant-models";
+type JourneyOpen = Readonly<{
+  fault: JourneyFault | undefined;
+  capturedAt: string | undefined;
+  prepare: PrepareJourney | undefined;
+  workflow: "synthetic-onboarding" | undefined;
+}>;
+
+async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[],
+  { fault, capturedAt, prepare, workflow }: JourneyOpen) {
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
     disconnect() {}
   });
-  const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
+  const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow, prepare });
   let { origin } = dashboard;
   let shown: Readonly<{ client: DashboardClient; runId: string; day: string }> | undefined;
   const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
@@ -145,7 +154,7 @@ async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, c
   return relay;
 }
 
-export function createRunJourneyWorld() {
+export function createRunJourneyWorld(workflow?: "synthetic-onboarding") {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
   runFilesInTurn();
@@ -158,5 +167,6 @@ export function createRunJourneyWorld() {
     window.sessionStorage.clear();
     for (const step of cleanups.splice(0).reverse()) await step();
   }
-  return { open: (fault?: "fail-run-insert" | "refuse-retry", capturedAt?: string) => openJourney(screen, cleanups, fault, capturedAt), cleanup };
+  return { open: (fault?: JourneyFault, capturedAt?: string, prepare?: PrepareJourney) =>
+    openJourney(screen, cleanups, { fault, capturedAt, prepare, workflow }), cleanup };
 }

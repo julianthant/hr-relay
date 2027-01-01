@@ -4,10 +4,10 @@ export type RuntimeLocator = InstallationLocator;
 export { requireStoppedControlProfileInventory, type StoppedControlProfileInventory } from "./installation/control-upgrade-inventory.js";
 export { controlUpgradeReceiptSchema, controlUpgradeStep, type ControlUpgradeEvent, type ControlUpgradePhase } from "./installation/control-upgrade-receipt.js";
 export {
-  acquireInstallation, assertInstallationLease, assertStoppedMachineMaintenance, acquireStoppedProfileControlUpgrade,
+  acquireInstallation, assertInstallationLease, assertStoppedMachineMaintenance, prepareStoppedProfileControlUpgrade,
   fixedLayoutBindings, prepareFixedLayoutPublication, recoverFixedLayoutPublication,
   inspectFlatOfflineRunMaintenance,
-  type ExclusiveInstallationLease, type InstallationLease, type StoppedControlInspection, type StoppedProfileControlUpgradeAdmission,
+  type ExclusiveInstallationLease, type InstallationLease, type StoppedControlInspection, type StoppedUpgradeInput,
   type ExistingAuthorityEvidence, type FreshInitializationWitness, type FixedLayoutPublication,
 } from "./installation-runtime.js";
 export { readProfilePublicationRegistry, type ProfilePublicationRead, PROFILE_CUSTODY_PROOF } from "./installation-registry.js";

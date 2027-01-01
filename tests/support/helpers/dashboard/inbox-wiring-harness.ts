@@ -82,7 +82,7 @@ export const firstItem = (wiring: InboxWiring) => { assert(wiring.state.state ==
 export async function openItem(wiring: InboxWiring, item = firstItem(wiring)): Promise<readonly string[]> {
   const steps: string[] = [];
   await act(async () => {
-    wiring.open(item, { current: () => true, ignored: () => { steps.push("ignored"); }, refused: message => { steps.push(message); },
+    wiring.open(item, { signal: new AbortController().signal, current: () => true, ignored: () => { steps.push("ignored"); }, refused: message => { steps.push(message); },
       opened: () => { steps.push("opened"); }, navigate: (_target, opened) => opened() });
     for (let turn = 0; turn < 10; turn += 1) await tick();
   });

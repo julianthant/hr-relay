@@ -36,58 +36,75 @@ function servedReading(servedInstant: string, origins = clockOrigins()) {
   };
 }
 
+export const dashboardVisible = () => document.visibilityState === "visible";
+
+export function subscribeDashboardVisibility(listener: () => void) {
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
 export function visibleInterval(tickMs: number, advance: () => void, onReturn?: () => void): () => void {
-  const visible = () => document.visibilityState === "visible";
-  const start = () => visible() ? setInterval(advance, tickMs) : undefined;
+  const start = () => dashboardVisible() ? setInterval(advance, tickMs) : undefined;
   let handle = start();
   const returned = () => {
-    if (visible()) (onReturn ?? advance)();
+    if (dashboardVisible()) (onReturn ?? advance)();
   };
   const visibilityChanged = () => {
     clearInterval(handle);
     handle = start();
     returned();
   };
-  document.addEventListener("visibilitychange", visibilityChanged);
+  const unsubscribe = subscribeDashboardVisibility(visibilityChanged);
   if (onReturn) window.addEventListener("focus", returned);
   return () => {
     clearInterval(handle);
-    document.removeEventListener("visibilitychange", visibilityChanged);
+    unsubscribe();
     if (onReturn) window.removeEventListener("focus", returned);
   };
 }
 
-export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>): ServedClock {
+export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>) {
   let reading = servedReading(servedInstant);
-  let rereading: "idle" | "pending" | "failed" = "idle";
+  let rereading: "idle" | "pending" | "stale" | "failed" = "idle";
   const now = (): string => reading.now();
-  let current = now();
+  let current = now(), calendarInstant = current;
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
-  const advance = (): void => {
+  const notify = () => {
     current = now();
+    if (rereading === "idle") calendarInstant = current;
     for (const listener of listeners) listener();
-    if (readInstant === undefined || rereading !== "idle" || !reading.drifted()) return;
+  };
+  const refresh = (retry: boolean): void => {
+    if (readInstant === undefined || stop === undefined || !dashboardVisible() || rereading === "pending") return;
+    if ((rereading === "failed" && !retry) || (rereading === "idle" && !reading.drifted())) return;
     rereading = "pending";
     const origins = clockOrigins();
     void readInstant().then(instant => {
-      reading = servedReading(instant, origins);
-      rereading = "idle";
-      if (stop !== undefined && document.visibilityState === "visible") advance();
-    }, () => { rereading = "failed"; });
+      const confirmed = servedReading(instant, origins);
+      rereading = confirmed.drifted() ? "stale" : "idle";
+      if (rereading === "idle") reading = confirmed;
+      if (stop !== undefined && dashboardVisible()) advance();
+    }, () => {
+      rereading = "failed";
+      if (stop !== undefined && dashboardVisible()) notify();
+    });
   };
-  const returned = (): void => {
-    if (rereading === "failed") rereading = "idle";
-    advance();
+  const advance = (retry = false) => {
+    refresh(retry);
+    notify();
   };
   return {
     now,
     current: () => current,
-    subscribe: (listener) => {
+    calendarInstant: () => calendarInstant,
+    checking: () => rereading === "stale" ? "pending" as const : rereading,
+    retry: () => { if (rereading === "failed" && stop !== undefined && dashboardVisible()) advance(true); },
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       if (stop === undefined) {
         current = now();
-        stop = visibleInterval(tickMs, advance, returned);
+        stop = visibleInterval(tickMs, () => advance(), () => advance(true));
       }
       return () => {
         listeners.delete(listener);

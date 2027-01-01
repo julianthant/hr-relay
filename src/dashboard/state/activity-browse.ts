@@ -6,6 +6,7 @@ import { DashboardClientError } from "../client/errors.js";
 import type { ActivityDrilldownData, ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { RunSummary } from "../surfaces/run-detail/data/run-data-model.js";
 import { readWorkflowSource, storedRunWorkflowSource, type WorkflowSourcePolicy } from "../app/workflow-sources.js";
+import { SettingsReadSuperseded } from "./settings-read-model.js";
 import { readRunLogs } from "./run-log-adapter.js";
 import { projectRunLogs } from "./run-wiring-adapter.js";
 import { runRecord } from "./activity-population.js";
@@ -31,6 +32,7 @@ interface ActivityBrowseRead {
   readonly selection: ActivityPopulationSelection;
   readonly result: ActivityPopulationBrowseResult;
   readonly sources: WorkflowSourcePolicy;
+  readonly current?: () => boolean;
 }
 
 function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable: boolean): RunSummary {
@@ -38,21 +40,36 @@ function browseSummary({ facts, status }: QueueSurfaceWire, workflowUnavailable:
   return facts.state === "present" ? { facts: facts.value, ended } : { facts: [], factsUnavailable: workflowUnavailable, ended };
 }
 
-export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
+function requireSelection(current: ActivityBrowseRead["current"]): void {
+  if (current?.() === false) throw new SettingsReadSuperseded();
+}
+
+function selectedLogReads(client: ActivityBrowseClient, current: ActivityBrowseRead["current"]): Pick<ActivityBrowseClient, "runSection" | "runDetail"> {
+  const owned = () => {
+    requireSelection(current);
+    return client;
+  };
+  return {
+    runSection: (...args) => owned().runSection(...args),
+    runDetail: (...args) => owned().runDetail(...args),
+  };
+}
+
+export async function projectActivityBrowse(client: ActivityBrowseClient, { selection, result, sources, current }: ActivityBrowseRead, signal: AbortSignal): Promise<ActivityDrilldownData> {
   signal.throwIfAborted();
   const rows = result.rows.map(row => runRecord(row, selection));
   const selected = result.run;
   let run: ActivityRunRecord | undefined;
   if (selected !== null) {
     if (readWorkflowSource(selected.workflowId, sources) === "hidden") return { state: "unavailable", reason: ERROR_CATALOG.LOGS_UNAVAILABLE_TITLE.text };
-    const day = await client.dashboardDay(selected.day);
+    const day = await client.dashboardDay(selected.day, signal, async () => requireSelection(current));
     signal.throwIfAborted();
     const row = day.queueSurfaces.find(row => row.runId === selected.runId);
     if (row === undefined || row.workflowId !== selected.workflowId || row.attempt !== selected.attempt) throw refused();
     const source = storedRunWorkflowSource(row, sources);
     const metadata = { ...runRecord(selected, selection),
       ...(source === "unavailable" ? { workflowLabel: UNAVAILABLE_WORKFLOW_LABEL } : {}) };
-    const logs = await readRunLogs(client, { row, workflowLabel: metadata.workflowLabel }, signal);
+    const logs = await readRunLogs(selectedLogReads(client, current), { row, workflowLabel: metadata.workflowLabel }, signal);
     run = { ...metadata, summary: browseSummary(row, source === "unavailable"), ...projectRunLogs(logs, client) };
   }
   const workflowId = result.identity.browse.workflow;
