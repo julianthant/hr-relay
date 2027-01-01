@@ -133,6 +133,7 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   const owners = new Map<StreamOutbox, Topic>();
   const failures = new WeakMap<StreamOutbox, DashboardReadModelError>();
   let { generation, seq } = model.position();
+  let rebuilding = model.position().state === "rebuilding";
   const fail = (owner: StreamOutbox, cause?: unknown) => {
     const error = new DashboardReadModelError(cause);
     failures.set(owner, error);
@@ -141,6 +142,7 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
   };
   const unsubscribe = onModelFrame(frame => {
     if (frame.state === "rebuilding") {
+      rebuilding = true;
       for (const owner of sources.subscribers) owner.rebuilding = true;
       return;
     }
@@ -148,8 +150,11 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
       for (const owner of sources.subscribers) fail(owner);
       return;
     }
-    if (generation !== model.position().generation) {
-      generation = model.position().generation;
+    const nextGeneration = model.position().generation;
+    const reset = generation !== nextGeneration || (rebuilding && sources.subscribers.size > 0);
+    rebuilding = false;
+    if (reset) {
+      generation = nextGeneration;
       seq = frame.seq;
       for (const owner of sources.subscribers) owner.rebuilding = false;
       boundary(sources, true);
@@ -167,9 +172,9 @@ export function subscribeModelStream(stream: ModelStream, sources: Sources, clos
       if (owner !== undefined) close(owner);
       throw new DashboardReadModelError();
     }
-    const rebuilding = state === "rebuilding";
-    if (owner !== undefined) owner.rebuilding = rebuilding;
-    return rebuilding;
+    const held = state === "rebuilding";
+    if (owner !== undefined) owner.rebuilding = held;
+    return held;
   };
   return {
     unsubscribe, refreshWorkers, hold,
