@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
-import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
@@ -301,4 +301,37 @@ it("withholds a connected account read after Cancel until its guarded check sett
     assert.equal(f.port.getChecking(), false);
     completion.resolve({ state: "completed", attemptId, account }); await signing;
   } finally { completion.resolve({ state: "completed", attemptId, account }); check.resolve(chatGptStatusFixture(account)); f.port.dispose(); }
+});
+
+
+it("does not replace a held Disconnect when the visible account expires", async () => {
+  vi.useFakeTimers();
+  const disconnected = Promise.withResolvers<Awaited<ReturnType<ChatGptAccountQueries["signOutChatGpt"]>>>();
+  let reads = 0, signOuts = 0;
+  const f = setup({
+    chatGptAccount: async () => { reads++; return chatGptStatusFixture(account); },
+    signOutChatGpt: () => { signOuts++; return disconnected.promise; },
+  });
+  const port: ChatGptAccountPort = f.port;
+  const stop = (port.subscribeForeground ?? port.subscribe)(() => undefined);
+  try {
+    await f.port.refresh();
+    await vi.advanceTimersByTimeAsync(3_599_000);
+    const command = f.port.signOut();
+    await vi.advanceTimersByTimeAsync(1_000);
+    assert.deepEqual(f.port.getSnapshot(), { state: "expired" });
+    assert.equal(reads, 1);
+    assert.equal(signOuts, 1);
+
+    disconnected.resolve({ state: "signed-out", remoteRevocation: "confirmed" });
+    assert.equal(await command, undefined);
+    assert.deepEqual(f.port.getResource(), { state: "empty", account: { state: "signed-out" } });
+    assert.equal(reads, 1);
+    assert.equal(signOuts, 1);
+  } finally {
+    disconnected.resolve({ state: "signed-out", remoteRevocation: "confirmed" });
+    stop();
+    f.port.dispose();
+    vi.useRealTimers();
+  }
 });

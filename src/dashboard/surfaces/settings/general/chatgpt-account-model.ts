@@ -6,7 +6,7 @@ import { systemClock } from "../../../../rules/time/clock.js";
 import { createContext, useSyncExternalStore } from "react";
 import { cancelAccountSignIn, signInAccount, signOutAccount } from "./chatgpt-account-commands.js";
 import { refreshAccount } from "./chatgpt-account-reads.js";
-import { closePopup, notifyAccount, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
+import { closePopup, notifyAccount, refreshExpiredAccount, UNAVAILABLE, type ServedAccount } from "./chatgpt-account-served.js";
 
 export type ChatGptAccountSnapshot =
   | { readonly state: "loading" }
@@ -27,6 +27,7 @@ export interface ChatGptAccountPort {
   readonly mode: "preview" | "live";
   readonly getSnapshot: () => ChatGptAccountSnapshot;
   readonly subscribe: (listener: () => void) => () => void;
+  readonly subscribeForeground?: ChatGptAccountPort["subscribe"];
   readonly signIn: (input: { readonly usePlan: boolean }) => Promise<void>;
   readonly cancelSignIn: () => Promise<void>;
   readonly signOut: () => Promise<ErrorCatalogCode | undefined>;
@@ -61,7 +62,7 @@ export const ChatGptAccountContext = createContext<ChatGptAccountPort>(PREVIEW_C
 const readOnlySubscription = (): (() => void) => () => undefined;
 
 export function useChatGptAccount(port: ChatGptAccountPort, enabled = true): ChatGptAccountSnapshot {
-  return useSyncExternalStore(enabled ? port.subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
+  return useSyncExternalStore(enabled ? port.subscribeForeground ?? port.subscribe : readOnlySubscription, port.getSnapshot, port.getSnapshot);
 }
 
 export function useAccountChecking(port: ChatGptAccountPort, enabled: boolean): boolean {
@@ -125,25 +126,51 @@ function expiryTimer(): ServedAccount["expiry"] {
   };
 }
 
+function createAccountSubscriptions(m: ServedAccount) {
+  const foregrounds = new Set<() => void>();
+  const refreshExpiry = () => refreshExpiredAccount(m);
+  const subscribe = (listener: () => void) => {
+    if (m.disposed) return () => undefined;
+    m.listeners.add(listener);
+    if (!m.loaded && !m.busy && m.listeners.size === 1) {
+      m.loaded = true;
+      void m.refresh();
+    }
+    return () => { m.listeners.delete(listener); };
+  };
+  const stopForeground = () => { globalThis.document?.removeEventListener("visibilitychange", refreshExpiry); };
+  const subscribeForeground = (listener: () => void) => {
+    if (m.disposed) return () => undefined;
+    const stop = subscribe(listener);
+    foregrounds.add(stop);
+    if (foregrounds.size === 1) globalThis.document?.addEventListener("visibilitychange", refreshExpiry);
+    m.foreground = true;
+    refreshExpiry();
+    return () => {
+      if (!foregrounds.delete(stop)) return;
+      stop();
+      if (foregrounds.size !== 0) return;
+      m.foreground = false;
+      stopForeground();
+    };
+  };
+  return { subscribe, subscribeForeground, stopForeground };
+}
+
 export function createServedChatGptAccountPort(client: ChatGptAccountQueries, options: {
   readonly open?: () => ChatGptAuthorizationWindow | undefined;
   readonly nowMs?: () => number;
-} = {}): ChatGptAccountPort & { refresh(): Promise<void>; dispose(): void; getResource(): ChatGptAccountResource; getChecking(): boolean } {
+} = {}): ChatGptAccountPort & { refresh(): Promise<void>; dispose(): void; getResource(): ChatGptAccountResource; getChecking(): boolean;
+      subscribeForeground: NonNullable<ChatGptAccountPort["subscribeForeground"]> } {
   const refresh = (): Promise<void> => refreshAccount(m);
   const { queryStatus, ...assistantAccess } = createAssistantAccessState(client, () => !m.disposed, () => notifyAccount(m));
   const m: ServedAccount = { client, open: () => (options.open ?? openChatGptAuthorizationWindow)(), nowMs: options.nowMs ?? (() => systemClock.nowMs()), expiry: expiryTimer(), queryStatus, refresh,
     listeners: new Set(), snapshot: { state: "loading" }, resource: { state: "loading" }, epoch: 0 };
+  const { stopForeground, ...subscriptions } = createAccountSubscriptions(m);
   return {
+    ...subscriptions,
     mode: "live", getSnapshot: () => m.snapshot, getResource: (): ChatGptAccountResource => m.resource.state === "loaded" && (m.busy || m.refreshing !== undefined) ? { state: "loading" } : m.resource,
     getChecking: () => m.checking === m.epoch, ...assistantAccess,
-    subscribe: listener => {
-      m.listeners.add(listener);
-      if (!m.loaded && !m.busy && m.listeners.size === 1) {
-        m.loaded = true;
-        void refresh();
-      }
-      return () => { m.listeners.delete(listener); };
-    },
     refresh,
     dispose: () => {
       m.disposed = true;
@@ -151,6 +178,7 @@ export function createServedChatGptAccountPort(client: ChatGptAccountQueries, op
       m.controller?.abort();
       closePopup(m);
       m.expiry();
+      stopForeground();
       m.listeners.clear();
     },
     signIn: input => signInAccount(m, input),

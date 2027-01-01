@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import type { ChatGptAccountQueries } from "../../../../../src/dashboard/client/queries/chatgpt-account-queries.js";
-import { createServedChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
+import { createServedChatGptAccountPort, type ChatGptAccountPort } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { type AssistantAccessView, type ChatGptAccountView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { account, attemptId, started, setup } from "./chatgpt-account-model.served-fixture.js";
@@ -75,7 +75,11 @@ it("reads current state once at connected expiry without starting sign-in", asyn
   vi.useFakeTimers(); let reads = 0, now = Date.parse("2026-10-12T12:59:59.000Z");
   const queries: ChatGptAccountQueries = { checkChatGptAccount: async () => chatGptStatusFixture(reads === 1 ? account : { state: "expired" }), signOutChatGpt: async () => ({ state: "signed-out", remoteRevocation: "confirmed" }), testChatGptOcr: async () => ({ state: "completed", model: "Synthetic OCR" }), chatGptAccount: async () => { reads++; return chatGptStatusFixture(reads === 1 ? account : { state: "expired" }); }, startChatGptSignIn: async () => started, completeChatGptSignIn: async () => ({ state: "completed", attemptId, account }), cancelChatGptSignIn: async () => ({ state: "cancelled", attemptId }) };
   const port = createServedChatGptAccountPort(queries, { nowMs: () => now });
-  try { await port.refresh(); now += 1000; await vi.advanceTimersByTimeAsync(1000); assert.equal(reads, 2); assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } }); } finally { port.dispose(); vi.useRealTimers(); }
+  const visiblePort: ChatGptAccountPort = port;
+  const subscribe = visiblePort.subscribeForeground ?? visiblePort.subscribe;
+  const stop = subscribe(() => undefined);
+  const stopSecond = subscribe(() => undefined);
+  try { await port.refresh(); now += 1000; await vi.advanceTimersByTimeAsync(1000); assert.equal(reads, 2); assert.deepEqual(port.getResource(), { state: "failed", code: "CHATGPT_ACCOUNT_EXPIRED", account: { state: "expired" } }); } finally { stopSecond(); stop(); port.dispose(); vi.useRealTimers(); }
 });
 
 it("closes its owned popup immediately on disposal while completion is pending", async () => {

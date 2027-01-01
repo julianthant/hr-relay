@@ -106,6 +106,7 @@ async function readAccount(m: ServedAccount): Promise<void> {
 
 export function refreshAccount(m: ServedAccount): Promise<void> {
   if (m.refreshing !== undefined) return m.refreshing;
+  m.expiryRefreshOwed = false;
   const reading = readAccount(m).finally(() => { if (m.refreshing === reading) {
     m.refreshing = undefined;
     notifyAccount(m);

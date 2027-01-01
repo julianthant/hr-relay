@@ -938,6 +938,11 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. An edit that lost to a different newer value is not sent. It shows one warning toast instead, or the notice in its shortcut editor while that is open and names the change; the newer value and any failure already shown stay. When the same value is stored while an edit waits for an earlier save, the edit settles without a send or a message, and its shortcut editor closes. The Full access setting governs whether the assistant can directly start supported dry runs.
 
+When the known ChatGPT session expires, Relay marks it expired locally. A visible General account card
+or an open Assistant conversation using the connected account can request one account check. The check
+waits while the dashboard tab is hidden or neither surface is open. Chat History and OCR availability
+observers do not request renewal.
+
 **Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
 atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation

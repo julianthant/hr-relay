@@ -153,10 +153,11 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, {
   focus: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
-  const [, conversationId] = focus;
+  const [, conversationId, historyOpen] = focus;
   const { preference } = history;
   const served = useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
+    accountOpen: panelOpen && !historyOpen && conversationId !== undefined,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels: readModels && history.store !== undefined, panelOpen, toast, onNavigation,
   });
   const { models, chooseModel } = served;

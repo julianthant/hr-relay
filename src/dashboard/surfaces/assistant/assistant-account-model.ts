@@ -16,14 +16,15 @@ export type AccountAccess = Readonly<{
   readOnlyReason?: string; accountBinding: AssistantAccessView | ChatGptAccountSnapshot | undefined; readChecking: () => boolean; checking: boolean;
 }>;
 
-export function useAccountAccess(): AccountAccess {
+export function useAccountAccess(foreground: boolean): AccountAccess {
   const accountPort = useContext(ChatGptAccountContext);
   const readOnlyReason = useDashboardReadOnlyReason();
   const subscribe = readOnlyReason === undefined ? accountPort.subscribe : noSubscribe;
-  const account = useSyncExternalStore(subscribe, accountPort.getSnapshot, accountPort.getSnapshot);
   const readAccess = accountPort.getAssistantAccess ?? noAccess;
   const access = useSyncExternalStore(subscribe, readAccess, readAccess);
   const usingApiKey = access?.mode === 'api-key';
+  const accountSubscription = readOnlyReason === undefined && foreground && !usingApiKey ? accountPort.subscribeForeground ?? subscribe : subscribe;
+  const account = useSyncExternalStore(accountSubscription, accountPort.getSnapshot, accountPort.getSnapshot);
   const readChecking = () => accountPort.getAssistantAccess?.()?.mode !== 'api-key' && (accountPort.getChecking?.() ?? false);
   const checking = useSyncExternalStore(subscribe, readChecking, readChecking);
   return {

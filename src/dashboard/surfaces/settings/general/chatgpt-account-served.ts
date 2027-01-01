@@ -14,6 +14,8 @@ export type ServedAccount = {
   snapshot: ChatGptAccountSnapshot;
   resource: ChatGptAccountResource;
   epoch: number;
+  foreground?: boolean;
+  expiryRefreshOwed?: boolean;
   disposed?: boolean;
   busy?: boolean;
   loaded?: boolean;
@@ -49,6 +51,7 @@ export function finish(m: ServedAccount, request: number): void {
   if (isCurrent(m, request)) {
     m.busy = false;
     notifyAccount(m);
+    refreshExpiredAccount(m);
   }
 }
 
@@ -59,6 +62,7 @@ export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountView
 export function problem(m: ServedAccount, state: "failed" | "refused" | "uncertain", code: ErrorCatalogCode = UNAVAILABLE, account: ChatGptAccountView | undefined =
   m.cancelling === undefined && "account" in m.resource ? m.resource.account : undefined): void {
   const held = account === undefined ? {} : { account };
+  m.expiryRefreshOwed = false;
   m.expiry();
   m.resource = { state, code, ...held };
   m.snapshot = { state: "unavailable", code, message: ERROR_CATALOG[code].text, ...held };
@@ -102,14 +106,38 @@ export function accept(m: ServedAccount, account: ChatGptAccountState): void {
     problem(m, "failed", account.code, account);
     return;
   }
-  m.resource = { state: account.state === "signed-out" ? "empty" : "loaded", account };
-  m.snapshot = account;
-  if (account.state === "connected") {
-    const remaining = msUntil(m, account.expiresAt);
-    if (remaining === 0) m.snapshot = { state: "expired" };
-    else m.expiry(() => { void m.refresh(); }, remaining);
-  }
+  m.expiryRefreshOwed = false;
+  const current = account.state === "connected" && msUntil(m, account.expiresAt) === 0 ? { state: "expired" as const } : account;
+  m.resource = { state: current.state === "signed-out" ? "empty" : "loaded", account: current };
+  m.snapshot = current;
+  if (current.state === "connected") scheduleConnectedExpiry(m, current.expiresAt);
   notifyAccount(m);
+}
+
+function scheduleConnectedExpiry(m: ServedAccount, expiresAt: string): void {
+  m.expiry(() => {
+    if (msUntil(m, expiresAt) !== 0) scheduleConnectedExpiry(m, expiresAt);
+    else refreshExpiredAccount(m);
+  }, msUntil(m, expiresAt));
+}
+
+function markConnectedExpired(m: ServedAccount): void {
+  const account = m.snapshot;
+  if (account.state !== "connected" || account.expiresAt === undefined || msUntil(m, account.expiresAt) !== 0) return;
+  const expired = { state: "expired" } as const;
+  m.expiry();
+  m.snapshot = expired;
+  m.resource = { state: "loaded", account: expired };
+  m.expiryRefreshOwed = m.refreshing === undefined;
+  notifyAccount(m);
+}
+
+export function refreshExpiredAccount(m: ServedAccount): void {
+  if (m.disposed) return;
+  markConnectedExpired(m);
+  if (!m.expiryRefreshOwed || m.busy || m.refreshing !== undefined || !m.foreground || globalThis.document?.visibilityState === "hidden") return;
+  m.expiryRefreshOwed = false;
+  void m.refresh();
 }
 
 export async function reconcileProblem(m: ServedAccount, request: number, code?: ErrorCatalogCode, state: "uncertain" | "refused" = "uncertain"): Promise<void> {

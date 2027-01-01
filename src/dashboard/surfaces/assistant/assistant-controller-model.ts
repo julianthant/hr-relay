@@ -117,7 +117,7 @@ function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["
   return writable && state.turnQueue !== undefined && client.assistantChangeTurn !== undefined;
 }
 type AssistantControllerOptions = Readonly<Pick<Binding, "subjectRef" | "view" | "runLabel" | "preferenceChanged" | "toast" | "onNavigation"> & {
-  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean;
+  shellMounted?: boolean; chatId?: string; commands?: DashboardCommandBinding; history?: AssistantHistory; readModels?: boolean; panelOpen?: boolean; accountOpen?: boolean;
 }>;
 
 const opensChat = ({ readModels = true, panelOpen = true }: AssistantControllerOptions) => readModels && panelOpen;
@@ -125,7 +125,7 @@ const servedRows = (commands: DashboardCommandBinding | undefined) => commands?.
 
 export function useAssistantController(client: AssistantQueries, authority: unknown, options: AssistantControllerOptions = {}) {
   const { subjectRef, view, runLabel, shellMounted = true, chatId = "default", commands, history, preferenceChanged, toast, onNavigation } = options;
-  const access = useAccountAccess();
+  const access = useAccountAccess(options.accountOpen ?? opensChat(options));
   const { accountBinding, accountPort, readOnlyReason } = access;
   const writable = readOnlyReason === undefined;
   const liveHistory = writable ? history : undefined;
