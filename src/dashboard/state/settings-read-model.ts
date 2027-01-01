@@ -24,33 +24,41 @@ function readingWith<Value>(previous: Exclude<RetainedRead<Value>, { state: "loa
 }
 
 export type SettingsReadInvalidation = "retain" | "retain-deferred" | "defer";
+type ReadOwner = { signal: AbortSignal; current: () => boolean };
+
+function requireReadOwner(active: boolean, signal: AbortSignal | undefined, current: ReadOwner["current"] | undefined, cancel: () => void): void {
+  if (!active || signal?.aborted === true) throw new SettingsReadSuperseded();
+  if (current?.() === false) {
+    cancel();
+    throw new SettingsReadSuperseded();
+  }
+}
 
 export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidation) {
   let snapshot: RetainedRead<Value> = { state: "idle" };
   let pending: Promise<Value> | undefined;
   let sequence = 0, stale = 0;
-  let last: { read: (signal: AbortSignal) => Promise<Value>; code: ErrorCatalogCode; milliseconds: number; signal?: AbortSignal } | undefined;
+  let last: { read: (signal: AbortSignal) => Promise<Value>; code: ErrorCatalogCode; milliseconds: number; signal: AbortSignal | undefined; owner: ReadOwner | AbortSignal | undefined } | undefined;
   const listeners = new Set<() => void>();
   const supersede = (): void => { sequence += 1; pending = undefined; snapshot = snapshot.value === undefined ? { state: "idle" } : { state: "loaded", value: snapshot.value }; };
   const publish = (next: RetainedRead<Value>): void => { snapshot = next; for (const listener of listeners) listener(); };
-  const startRead = (reader: (signal: AbortSignal) => Promise<Value>, code: ErrorCatalogCode, milliseconds = SETTINGS_READ_DEADLINE_MS, signal?: AbortSignal): Promise<Value> => {
+  const startRead = (reader: (signal: AbortSignal) => Promise<Value>, code: ErrorCatalogCode, milliseconds = SETTINGS_READ_DEADLINE_MS, owner?: ReadOwner | AbortSignal): Promise<Value> => {
+    const { signal, current } = owner !== undefined && "signal" in owner ? owner : { signal: owner, current: undefined };
     if (signal?.aborted) return Promise.reject(new SettingsReadSuperseded());
-    last = { read: reader, code, milliseconds, ...(signal === undefined ? {} : { signal }) };
+    last = { read: reader, code, milliseconds, signal, owner };
     if (pending !== undefined) return pending;
-    const started = ++sequence;
-    const previous = beforeRead(snapshot);
+    const started = ++sequence, previous = beforeRead(snapshot);
     const cancel = () => {
-      if (started !== sequence || snapshot.state !== "loading") return;
-      supersede(); publish(previous);
+      if (started === sequence && snapshot.state === "loading") { supersede(); publish(previous); }
     };
     signal?.addEventListener("abort", cancel, { once: true });
     publish(readingWith<Value>(previous, snapshot.state === "loading" && snapshot.refusal !== undefined));
     const reading = readWithDeadline(reader, code, milliseconds, signal).then(value => {
-      if (started !== sequence) throw new SettingsReadSuperseded();
+      requireReadOwner(started === sequence, signal, current, cancel);
       publish({ state: "loaded", value });
       return value;
     }, (error: unknown) => {
-      if (started !== sequence || signal?.aborted === true) throw new SettingsReadSuperseded();
+      requireReadOwner(started === sequence, signal, current, cancel);
       if (error instanceof SettingsReadSuperseded) cancel();
       else publish({ state: "failed", value: snapshot.value, error });
       throw error;
@@ -72,7 +80,7 @@ export function createSettingsRead<Value>(invalidation?: SettingsReadInvalidatio
       sequence += 1; pending = undefined; stale += 1;
       publish(invalidation === "retain" || invalidation === "retain-deferred" ? readingWith<Value>(beforeRead(snapshot), true) : { state: "loading" });
       if (invalidation === "defer" || invalidation === "retain-deferred" || last === undefined || last.signal?.aborted) return;
-      void startRead(last.read, last.code, last.milliseconds, last.signal).catch(() => snapshot);
+      void startRead(last.read, last.code, last.milliseconds, last.owner).catch(() => snapshot);
     },
   };
 }

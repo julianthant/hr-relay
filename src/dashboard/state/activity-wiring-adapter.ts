@@ -115,9 +115,8 @@ function useActivityBrowse(range: ActivityRange, browse: ActivityBrowse | null, 
         if (!current()) throw new SettingsReadSuperseded();
         if (read.browse === null) throw refused();
         const data = await projectActivityBrowse(client, { selection, result: read.browse, sources }, signal);
-        if (!current()) throw new SettingsReadSuperseded();
         return { selection, data };
-      }, "DASHBOARD_READ_FAILED", undefined, controller.signal).then(value => settle(value.data), fail);
+      }, "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(value => settle(value.data), fail);
     });
     return () => controller.abort();
   }, [base, client, selection, browseInput, browseRequest, sources, browseResource, owner, rangeKey, resource, reset, shown]);
