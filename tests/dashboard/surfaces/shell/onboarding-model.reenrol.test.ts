@@ -27,7 +27,10 @@ async function fixture(routes: Record<string, () => Response | Promise<Response>
   } });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   let reenrol!: ReturnType<typeof useDuoReenrol>;
-  function Probe() { reenrol = useDuoReenrol(client, true, account); return createElement("output", null, reenrol.port?.onboarding?.state ?? "closed"); }
+  function Probe() {
+    reenrol = useDuoReenrol(client, true, account);
+    return createElement("output", null, reenrol.port?.onboarding?.state ?? "closed");
+  }
   await act(async () => root.render(createElement(Probe)));
   return { calls, reenrol: () => reenrol, async close() { await act(async () => root.unmount()); host.remove(); } };
 }
@@ -332,7 +335,10 @@ it.each(["first key", "open browser", "lost reopen reply", "idle replacement"] a
     }
     await tick();
     assert.equal(f.calls.filter(call => call.path.endsWith("/read")).length, scenario === "idle replacement" ? 0 : 1);
-  } finally { await f.close(); vi.useRealTimers(); }
+  } finally {
+    await f.close();
+    vi.useRealTimers();
+  }
 });
 
 it.each(["commit", "cancel"] as const)("continues a pending %s off-screen from a passive draft", async action => {
@@ -357,5 +363,8 @@ it.each(["commit", "cancel"] as const)("continues a pending %s off-screen from a
     assert.equal(requests, 2);
     assert.equal(f.calls.filter(call => call.path.endsWith("/read")).length, action === "commit" ? 1 : 0);
     assert.equal(f.reenrol().port, undefined);
-  } finally { await f.close(); vi.useRealTimers(); }
+  } finally {
+    await f.close();
+    vi.useRealTimers();
+  }
 });
