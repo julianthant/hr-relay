@@ -118,6 +118,25 @@ it.each(TARGET_MUTATIONS)("refuses an applied Start audit naming $case", async (
   assert.equal(database.getMeta().authorityGeneration, before);
 });
 
+it("refuses an unrelated older run presented as a Start supersession", async () => {
+  const { database, harness, kernel, request, audit } = await recordedStart();
+  const unrelated = singleAppliedRunId(kernel.execute(startCommand(createPlan(harness, rejectActiveDescriptor, ["10800003"]))));
+  assert.ok(audit.result.state === "applied");
+  const target = { family: "run", runId: unrelated };
+  const altered = CommandAuditRecordSchema.parse({ ...audit, result: { ...audit.result,
+    affectedTargets: [...audit.result.affectedTargets, target] },
+    versionChanges: [...audit.versionChanges, { target, before: 1, after: 2 }],
+  });
+  const commandAudits = { ...database.authority.commandAudits, findByCommand: () => altered };
+  assert.throws(() => queryWith(database, { commandAudits })(request.commandId), /start-command-result-/u);
+});
+
+it("refuses an applied Start missing its consumed plan from the execution store", async () => {
+  const { database, request } = await recordedStart();
+  const startPlans = { ...database.authority.startPlans, get: () => undefined };
+  assert.throws(() => queryWith(database, { startPlans })(request.commandId), /start-command-result-plan-mismatch/u);
+});
+
 it("refuses an applied Start whose consumed plan mode contradicts its creation journal", async () => {
   const { database, request } = await recordedStart();
   const plan = database.authority.startPlans.get(request.target.startPlanId);
