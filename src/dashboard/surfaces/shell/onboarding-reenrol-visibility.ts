@@ -8,7 +8,15 @@ export function passiveDraft(account: Account | undefined, draft: DuoReenrolStat
     && draft.methods.key.state === "idle" && draft.methods.key.attemptId === undefined;
 }
 
-export function mountSetup(scope: ReenrolScope): () => void {
+export function createReenrolScope(input: Pick<ReenrolScope, "account" | "settle" | "client" | "operationId" | "profileId" | "cancelOnly" | "passive">): ReenrolScope {
+  const scope: ReenrolScope = {
+    ...input, pending: undefined, closing: false, status: "open", revision: 0, inFlightSteps: 0, counts: undefined,
+    mounted: false, mountSetup: () => mountSetup(scope),
+  };
+  return scope;
+}
+
+function mountSetup(scope: ReenrolScope): () => void {
   scope.mounted = true;
   scope.visibilityChanged?.();
   return () => {

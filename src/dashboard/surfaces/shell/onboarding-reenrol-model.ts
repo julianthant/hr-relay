@@ -9,7 +9,7 @@ import { refusedHttp } from "./onboarding-duo-model.js";
 import { confirmRequest, reenrolFailure, reenrolWait, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { errorCode } from "./onboarding-profile-state.js";
 import { firstSetup, settled, useReenrolFinish, type Account, type Finish, type ReenrolScope, type ReenrolView, type SwitchState } from "./onboarding-reenrol-finish.js";
-import { mountSetup, passiveDraft, watchSetup } from "./onboarding-reenrol-visibility.js";
+import { createReenrolScope, passiveDraft, watchSetup } from "./onboarding-reenrol-visibility.js";
 
 const asDraft = (state: DuoReenrolState): ProfileOnboardingState => ({ ...state, state: PROFILE_ONBOARDING_STATE });
 const waitError = (error: unknown): boolean => PROFILE_WAIT_CODES.has(errorCode(error) ?? "");
@@ -156,15 +156,9 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
   }, [client, enabled]);
   const operationId = state?.operationId, profileId = state?.profileId, cancelOnly = state?.cancelOnly === true;
   const initiallyPassive = useRef(false);
-  const scope = useMemo<ReenrolScope>(
-    () => {
-      const owner: ReenrolScope = { account, settle, client, operationId, profileId, cancelOnly, pending: undefined, closing: false,
-        status: "open", revision: 0, inFlightSteps: 0, counts: undefined, passive: initiallyPassive.current, mounted: false,
-        mountSetup: () => mountSetup(owner) };
-      return owner;
-    },
-    [account, settle, client, operationId, profileId, cancelOnly],
-  );
+  const scope = useMemo(() => createReenrolScope({
+    account, settle, client, operationId, profileId, cancelOnly, passive: initiallyPassive.current,
+  }), [account, settle, client, operationId, profileId, cancelOnly]);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const current = useCallback(() => live.current && enabled && currentScope.current === scope && scope.status === "open", [enabled, scope]);
