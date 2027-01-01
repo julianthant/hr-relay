@@ -698,8 +698,8 @@ Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
 installation and owner records. Before registration, the command takes the branch lifetime
-lock, admits the copied workspace exclusively and rebases its active settings. A refusal
-removes the unpublished copy. The disposable clone marker stays in place. The copy retains
+lock, upgrades the copied stores if needed, admits the copied workspace exclusively and
+rebases its active settings. A refusal removes the unpublished copy. The disposable clone marker stays in place. The copy retains
 the source keychain references and the restrictions on keychain writes and Duo signing.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered

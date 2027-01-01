@@ -48,10 +48,12 @@ npm run profile -- task/dashboard-speed/startup-phases --remove
 ```
 
 The first command copies the stopped development data and prints the branch, folder and four
-ports. The new workspace uses its own browser and download folders and the installed Duo
+ports. Relay upgrades the copied store if needed and leaves development unchanged.
+The new workspace uses its own browser and download folders and the installed Duo
 extension by default. Saved paths outside the copy are cleared in the copy only. If Relay
 refuses the settings change, it removes the new folder and leaves the registry unchanged.
-If an active run blocks creation, let it finish in development, quit the dashboard and try again.
+A shutdown hold is allowed. Other admission holds, such as an update, block the settings
+change. Resolve the hold in development, quit the dashboard and try again.
 
 Repeat the command to see the same values without refreshing the copy. The command leaves Git
 worktrees alone. In the matching checkout, run `npm run dashboard` or start `npm run backend`
@@ -67,6 +69,13 @@ dashboard, run the command with `--remove`, then run it again without `--remove`
 Stop the branch dashboard before removal. Removal permanently deletes the
 branch's local changes and frees its ports. Retry `--remove` if cleanup fails.
 A pending removal keeps its ports. The installed profiles cannot be removed this way.
+
+If creation crashes, first confirm that no profile command is running. In `Relay-branches`,
+check `registry.json` for the branch and folder. If the folder belongs to the interrupted
+copy and has no registration, move it outside `Relay-branches` to a private location.
+The registry may be absent on the first copy. Leave registered folders and the registry
+intact. If the registry is unreadable or ownership is uncertain, stop and get help.
+Remove the stale, empty `.registry-lock` directory last, then retry the command.
 
 See [Branch profiles](../../docs/reference/clock-config-secrets.md#branch-profiles) for the
 registry, naming and isolation rules.
