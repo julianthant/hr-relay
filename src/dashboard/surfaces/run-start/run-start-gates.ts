@@ -6,7 +6,7 @@ import type { LaunchGates } from "./run-dialog-model.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
 import { type RunInputPreview } from "./run-start-input-preview.js";
-import { heldLive, previewSubjectCount } from "./run-start-model.js";
+import { launchBlocked, launchHoldFor, previewSubjectCount } from "./run-start-model.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";
@@ -113,7 +113,8 @@ function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputR
 
 export function runStartGates(facts: GateFacts) {
   const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
-  const held = heldLive(facts.workflow, dryRun);
+  const launchHold = launchHoldFor(facts.workflow?.launchHold, facts.preview.submissions, facts.snapshot);
+  const held = launchBlocked(launchHold, dryRun);
   const blockedReason = inputBlockedReason(facts);
   const pdfFields = pdfLaunchFields(facts);
   const inputRefused = rerunInputBlockedOf(facts, blockedReason);
@@ -131,6 +132,6 @@ export function runStartGates(facts: GateFacts) {
     path: launchStages.map(stage => stage.label),
     omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun && !held ? { dryRun } : {}),
   };
-  return { gates, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
+  return { gates, launchHold, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };
 }

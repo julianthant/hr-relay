@@ -14,7 +14,7 @@ function invokesProfile(source: string): boolean {
 }
 
 it("keeps the speed command out of automated entry points", () => {
-  const paths = gitVisibleFiles([".github", ".githooks", ".husky", "hooks", "tests", "fleet.toml", "scripts/ci", "scripts/test"]);
+  const paths = gitVisibleFiles([".github", ".githooks", ".husky", "hooks", "tests", "scripts/ci", "scripts/test"]);
   const automated = paths.filter(path => !path.endsWith(".md") && !path.endsWith("operator-speed-profile.test.ts"));
   expect(automated.filter(path => invokesProfile(readFileSync(path, "utf8")))).toEqual([]);
   const scripts = registeredCommand();

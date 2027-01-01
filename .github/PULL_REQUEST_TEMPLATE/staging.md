@@ -8,7 +8,7 @@
 ## Evidence
 
 - Development head:
-- Full-suite runner result at that head:
+- Staging check result at that head:
 - Open Bugs and fix-forward tickets that ship with this batch:
 
 ## Preview

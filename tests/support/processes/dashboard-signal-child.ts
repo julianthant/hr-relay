@@ -12,6 +12,10 @@ import { startRebuildRuntime } from "../../../src/backend/app/composition/runtim
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { publicWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
+import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { refused } from "../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
+import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -23,6 +27,13 @@ import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "refuse-retry") {
+  const upload = publicWorkflowDescriptor("oath-upload");
+  if (!upload) throw new Error("Missing Oath Upload descriptor");
+  const message = launchRefusal(upload, false);
+  if (!message) throw new Error("Missing Oath Upload hold");
+  mock.method(RunRecordService.prototype, "retry", () => refused({ reason: "policy-refused", message }));
+}
 if (fault === "fail-run-insert") {
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");

@@ -1,3 +1,4 @@
+import { PREREQUISITE_READ_RETRY } from "../../../../rules/workflow/read-replay.js";
 import { defineTask, type ReadTaskImpl } from "../../../../workflow-kit/task.js";
 import type { UcpathStoreDriver } from "../../../../models/ui/ucpath-driver.js";
 import { selectPreferredUcpathCandidate } from "../../../../rules/matching/ucpath-person.js";
@@ -14,7 +15,7 @@ function personOrgRead(retainAssignments?: true) {
   return {
     screenshots: "task",
     sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
-    retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
+    retry: PREREQUISITE_READ_RETRY,
     async run({ input, ctx }) {
       let output;
       try { output = SearchPersonOrgOutputSchema.parse(await ctx.driver.searchPersonOrg(input, retainAssignments)); }

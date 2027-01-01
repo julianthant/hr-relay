@@ -7,7 +7,6 @@ const skipListSchema = z.array(z.strictObject({
   file: z.string().startsWith("tests/"), title: z.string().min(1), platform: z.enum(["darwin", "linux", "win32"]),
 }));
 type SkipEntry = z.infer<typeof skipListSchema>[number];
-export type SkipList = ReadonlyMap<string, ReadonlyMap<string, string>>;
 
 const suiteNames = new Set(["describe", "suite"]);
 const testNames = new Set(["it", "test"]);
@@ -15,17 +14,6 @@ const modifierNames = new Set(["runIf", "skipIf", "each", "for"]);
 
 export function readSkipEntries(root: string): SkipEntry[] {
   return skipListSchema.parse(JSON.parse(readFileSync(join(root, "scripts/test/platform-skips.json"), "utf8")));
-}
-
-export function readSkipList(root: string): SkipList {
-  const list = new Map<string, Map<string, string>>();
-  for (const { file, title, platform } of readSkipEntries(root)) {
-    let titles = list.get(file);
-    if (!titles) list.set(file, titles = new Map<typeof title, typeof platform>());
-    if (titles.has(title)) throw new Error(`Duplicate platform skip: ${file}: ${title}`);
-    titles.set(title, platform);
-  }
-  return list;
 }
 
 type Declaration = { suite: boolean; rows: ts.Expression | undefined };

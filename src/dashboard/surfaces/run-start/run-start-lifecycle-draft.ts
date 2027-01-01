@@ -132,7 +132,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const inputRun = workflow?.inputRun ?? NO_WORKFLOW_SELECTED;
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
-  const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
+  const supportsDryRun = workflow?.launchHold?.state !== "unverified"
+    && (inputRun.state === "present" && inputRun.surface.supportsDryRun === true || workflow?.uploadRun?.supportsDryRun === true);
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 

@@ -29,10 +29,10 @@ export type InterruptTransition =
 const applied = (interrupt: PendingInterrupt): InterruptTransition => ({ state: "applied", interrupt });
 const refused = (reason: InterruptRefusal): InterruptTransition => ({ state: "refused", reason });
 
-function lifecycleInterrupt(to: RunState, claimed: boolean, pending: PendingInterrupt) {
+function lifecycleInterrupt(from: RunState, to: RunState, claimed: boolean, pending: PendingInterrupt) {
   if (to === "terminal") return applied("none");
   if (to === "claimed" && !claimed && (pending === "pause-requested" || pending === "paused")) return refused("pause-pending");
-  const released = claimed && (to === "queued" || to === "parked-gate");
+  const released = claimed && (to === "queued" || to === "parked-gate") || from === "parked-write" && to === "queued";
   return applied(released && pending === "pause-requested" ? "paused" : pending);
 }
 
@@ -51,7 +51,7 @@ export function interruptTransition(run: RunInterruptFacts, event: InterruptEven
   const from = run.lifecycle.state;
   const pending = pendingInterruptOf(run);
   const claimed = isClaimedRunState(from);
-  if (event.kind === "lifecycle") return lifecycleInterrupt(event.to, claimed, pending);
+  if (event.kind === "lifecycle") return lifecycleInterrupt(from, event.to, claimed, pending);
   if (from === "terminal") return refused("settled");
   if (from === "parked-write") return refused("write-parked");
   if (event.kind === "stop") {

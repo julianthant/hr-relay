@@ -73,7 +73,7 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" | "refuse-retry" = "journey", capturedAt?: string) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));

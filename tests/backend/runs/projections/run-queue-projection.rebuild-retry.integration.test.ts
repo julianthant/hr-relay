@@ -248,7 +248,8 @@ it.each(["empty", "previous claim"] as const)("refreshes a worker's %s lookup be
       attempt: older.attempt, spanPath: older.traceId, workerId: slot.workerId });
   }
   const unexpected = (): never => { throw new Error("unexpected queue publication"); };
-  const runReader = new RunRecordService({ database: w.database, clock: w.clock, ids: { uuid: unexpected }, publishQueued: unexpected });
+  const runReader = new RunRecordService({ database: w.database, clock: w.clock, ids: { uuid: unexpected },
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined, publishQueued: unexpected });
   const worker = runningWorkerView(slot);
   const createProjection = () => {
     const projection = createOperatorProjection({

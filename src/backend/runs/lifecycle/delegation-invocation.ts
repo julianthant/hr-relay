@@ -11,7 +11,7 @@ import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { DelegationInvocationRequestSchema, DelegationRefreshRequestSchema } from "../../storage/sqlite/delegation-contracts.js";
 import { authenticateOriginalDelegationGroup, currentDelegationManifests, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
 import { delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
-import { readManualDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
+import { captureDelegationResume, delegationResumeCommandId, readManualDelegationResume } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { authenticateDelegationRefresh } from "../../storage/sqlite/delegation-refresh.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { planRetainedDelegation } from "./delegation-planning.js";
@@ -19,6 +19,11 @@ import { DelegationManifestIdSchema } from "../../../rules/identity/ids.js";
 import type { AdmittedLeaf } from "./delegation-admission.js";
 import { authenticateObservationOrigins } from "./delegation-observations.js";
 import { reusableDelegationRead } from "./delegation-reuse.js";
+
+export function expectedResumeCommandId(repositories: AuthorityRepositories, runId: string, sourceCommandId: string) {
+  const evidence = captureDelegationResume(repositories, runId);
+  return evidence === undefined ? undefined : delegationResumeCommandId(sourceCommandId, evidence);
+}
 
 type Invocation = z.infer<typeof DelegationInvocationRequestSchema>;
 type Prior = { previous: { invocation: Invocation }; original: ReturnType<typeof readDelegationScopeEvidence> };

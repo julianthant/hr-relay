@@ -1,13 +1,13 @@
+import { launchRefusal } from "../../runs/start/launch-modes.js";
 import { readDuoKeyReadiness, type DuoSigningSource } from "../../storage/configuration/duo-signing.js";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
 import { assertCredentialStoreOwner } from "../../storage/configuration/credential-store.js";
-import { CanonicalCredentialError } from "../../storage/configuration/canonical-credential-store.js";
 import { executePreflightRunner, requiredPreflightChecks } from "../../../models/preflight/preflight.js";
 import { dirname, join } from "node:path";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { selectActiveRunSettings, selectRunSettings } from "../../runs/settings/run-settings.js";
 import type { RuntimeIsolation } from "../../../models/config/define-runtime-isolation.js";
-import { systemClock, type Clock } from "../../../rules/time/clock.js";
+import type { Clock } from "../../../rules/time/clock.js";
 import type { BrowserSystemId } from "../../../rules/identity/ids.js";
 import { RuntimeCapabilitySchema } from "../../../models/preflight/preflight-contract.js";
 import { StoredConfigSchema } from "../../../models/config/snapshot.js";
@@ -36,6 +36,7 @@ function resolveWorkflowDescriptor(
 type RuntimeInput = Readonly<{
   admission?: RuntimeAdmission;
   duo?: DuoSigningSource;
+  inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   credentials: CredentialStore;
   database: AuthorityDatabase; clock: Clock; repoRoot: string; isolation: RuntimeIsolation;
   descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
@@ -45,25 +46,8 @@ type RuntimeInput = Readonly<{
   runnerFactory?: RuntimePreflightRunnerFactory;
 }>;
 
-const CREDENTIAL_SETTLE_MS = 400;
-const CREDENTIAL_REREAD_MS = 25;
-
-function settledCredentialReads(source: ProtectedSecretSource): ProtectedSecretSource {
-  return Object.freeze({ read: () => {
-    const deadline = systemClock.monotonicMs() + CREDENTIAL_SETTLE_MS;
-    for (;;) {
-      try { return source.read(); }
-      catch (error) {
-        if (!(error instanceof CanonicalCredentialError) || error.code !== "CREDENTIAL_BUSY" || systemClock.monotonicMs() >= deadline) throw error;
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, CREDENTIAL_REREAD_MS);
-    }
-  } });
-}
-
 function detectors(input: RuntimeInput) {
-  const { database, clock } = input;
-  const protectedSecrets = settledCredentialReads(input.protectedSecrets);
+  const { database, clock, protectedSecrets } = input;
   const runtimeAdmission = requireRuntimeAdmission(input.admission);
   assertCredentialStoreOwner(input.credentials, runtimeAdmission);
   const stateRoot = runtimeAdmission.stateRoot;
@@ -152,11 +136,19 @@ export function composeRuntimePreflight(input: RuntimeInput) {
       ? PreflightAdmissionScopeSchema.parse({ ...identity, descriptorFingerprint: input.descriptorSetHash, requestedCapabilities: ["executor.run"] })
       : workflowPreflightScope(descriptor(workflowId), { ...identity, ...(requestedInstance === undefined ? {} : { resolvedInstance: requestedInstance }) });
   };
-  const runScope = (envelope: RunEnvelope): PreflightAdmissionScope => workflowPreflightScope(
-    resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow), {
+  const runScope = (envelope: RunEnvelope): PreflightAdmissionScope => {
+    const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
+    return workflowPreflightScope(workflow, {
       configSnapshotId: envelope.configSnapshotId, configFingerprint: envelope.configFingerprint,
       descriptorFingerprint: envelope.contractFingerprint, resolvedInstance: envelope.resolvedInstance,
     });
-  return Object.freeze({ admission, prepareSession, currentScope, runScope, descriptor });
+  };
+  const workerScope = (envelope: RunEnvelope, inputValue: unknown): PreflightAdmissionScope => {
+    const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
+    const reason = launchRefusal(workflow, envelope.dryRun, { reader: input.inquiryReceipt, edgeId: envelope.parent?.edgeId, inputs: [inputValue] });
+    if (reason !== undefined) throw new PreflightAdmissionRefusal("blocked", reason);
+    return runScope(envelope);
+  };
+  return Object.freeze({ admission, prepareSession, currentScope, runScope, workerScope, descriptor });
 }
 export type RuntimePreflight = ReturnType<typeof composeRuntimePreflight>;
