@@ -28,6 +28,7 @@ export function buildAssistantController(
     },
     ...createTurnQueue(ctx),
     restoreProgress(signal: AbortSignal) {
+      if (ctx.outstanding !== undefined) return;
       const owner = ctx.binding;
       return refreshProgress(ctx, signal, () => !ctx.retired && ctx.binding === owner && ctx.outstanding === undefined);
     },

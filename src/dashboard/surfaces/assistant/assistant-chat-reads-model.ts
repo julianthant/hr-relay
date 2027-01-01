@@ -74,15 +74,16 @@ function createReader({ read, timer, runs, responsePending }: ServedReads, memor
   let handle: ReturnType<typeof setTimeout> | undefined;
   let reading = false;
   let readingPush = false;
-  const blocked = () => closed.signal.aborted || reading || isHidden() || !open && responsePending?.() === true;
+  let requested = false;
+  const blocked = () => closed.signal.aborted || reading || isHidden();
   function rest(): void {
     clearTimeout(handle);
     handle = undefined;
   }
   function follow(): void {
-    if (blocked()) rest();
-    else if (memory.behind || memory.deferred && responsePending?.() !== true || runs.newRuns()) readNow();
-    else if (runs.follows(open) || open && (memory.failed || memory.deferred)) handle ??= timer(readNow);
+    if (blocked() || responsePending?.() === true) rest();
+    else if (requested || memory.behind || memory.deferred || runs.newRuns()) readNow();
+    else if (runs.follows(open) || open && memory.failed) handle ??= timer(readNow);
     else rest();
   }
   function settle(view: unknown): void {
@@ -96,6 +97,11 @@ function createReader({ read, timer, runs, responsePending }: ServedReads, memor
   function readNow(): void {
     rest();
     if (blocked()) return;
+    if (responsePending?.() === true) {
+      requested = true;
+      return;
+    }
+    requested = false;
     reading = true;
     readingPush = memory.behind || memory.deferred;
     memory.behind = false;

@@ -69,9 +69,11 @@ beforeEach(async () => {
     async assistantConversation(id: string, signal?: AbortSignal) {
       reads += 1;
       readSignal = signal;
-      await heldRead?.promise;
+      const held = heldRead?.promise;
       const turnQueue = server.repository.queueView(id, server.now());
-      return { ...await server.client.assistantConversation(id), turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
+      const view = await server.client.assistantConversation(id);
+      await held;
+      return { ...view, turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
       if (operation.operation === 'steer') {
@@ -89,18 +91,35 @@ beforeEach(async () => {
       return reply.promise;
     },
   });
-  const { assistantChangeTurn: _queueOperation, ...directClient } = client;
-  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const { assistantChangeTurn: _queueOperation, ...directTransport } = client;
+  const directClient = { ...directTransport, async assistantConversation(id: string, signal?: AbortSignal) {
+    const { turnQueue: _queueView, ...view } = await directTransport.assistantConversation(id, signal);
+    return view;
+  } };
+  const portal = { getItem: () => null, removeItem() {} };
+  const history = await createAssistantHistory(client, portal, server.profileId, new AbortController().signal);
+  let directHistory: typeof history | undefined;
   const selected = history.chats.selectedId?.();
   if (selected === undefined) throw new Error('missing chat');
   chatId = selected;
   function Harness({ panelOpen, commands, direct }: { panelOpen: boolean; commands?: DashboardCommandBinding; direct?: true | undefined }) {
-    current = useAssistantController(direct ? directClient : client, server.profileId, { history, chatId, panelOpen, commands, shellMounted: false });
+    current = useAssistantController(direct ? directClient : client, server.profileId, {
+      history: direct ? directHistory : history, chatId, panelOpen, commands, shellMounted: false,
+    });
     return null;
   }
   vi.useFakeTimers();
   root = createRoot(document.createElement('div'));
-  render = (panelOpen, commands, direct) => act(async () => root.render(createElement(Harness, { panelOpen, commands, direct })));
+  render = async (panelOpen, commands, direct) => {
+    if (direct && directHistory === undefined) {
+      const now = server.now(), stored = server.repository.conversation(chatId, now);
+      assert.ok(stored);
+      server.repository.apply({ operation: 'local', conversationId: chatId, expectedRevision: stored.revision,
+        messageId: randomUUID(), text: 'Earlier reply' }, now);
+      directHistory = await createAssistantHistory(directClient, portal, server.profileId, new AbortController().signal);
+    }
+    await act(async () => root.render(createElement(Harness, { panelOpen, commands, direct })));
+  };
   reads = 0;
   listReads = 0;
   steerId = undefined;
@@ -151,6 +170,19 @@ it('follows a visible waiting reply every two seconds, pauses away and resumes o
   expect(current.state.turnQueue?.items).toHaveLength(1);
 });
 
+function settleQueuedReply(replyText: string): void {
+  const now = server.now(), head = server.repository.queueHead(chatId, now);
+  assert.ok(head);
+  const { message, messageId, expectedRevision } = head.request;
+  const accepted = server.repository.accept({ conversationId: chatId, expectedRevision, messageId, text: message, modelText: message,
+    subjectRef: null, attachments: [], proposalAnswer: null, now, queued: true });
+  assert.ok(accepted.state === 'accepted');
+  server.repository.settle(accepted, {
+    delivery: 'answered', usage: { state: 'measured', callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    reply: { id: randomUUID(), kind: 'answer', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: replyText }] }], modelText: replyText },
+  }, now);
+}
+
 it('follows a closed queued reply only when the server reports its update', async () => {
   const { commands, report } = servedRows();
   await render(true, commands);
@@ -158,17 +190,8 @@ it('follows a closed queued reply only when the server reports its update', asyn
   await render(false, commands);
   expect(await readsDuring(4_000)).toBe(0);
 
-  const now = server.now(), head = server.repository.queueHead(chatId, now);
-  assert.ok(head);
-  const { message, messageId, expectedRevision } = head.request;
-  const accepted = server.repository.accept({ conversationId: chatId, expectedRevision, messageId, text: message, modelText: message,
-    subjectRef: null, attachments: [], proposalAnswer: null, now, queued: true });
-  assert.ok(accepted.state === 'accepted');
   const replyText = 'Settled without an open panel';
-  server.repository.settle(accepted, {
-    delivery: 'answered', usage: { state: 'measured', callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
-    reply: { id: randomUUID(), kind: 'answer', parts: [{ kind: 'text', runs: [{ kind: 'plain', text: replyText }] }], modelText: replyText },
-  }, now);
+  settleQueuedReply(replyText);
   await show('hidden');
   const before = reads;
   await report(1);
@@ -181,8 +204,38 @@ it('follows a closed queued reply only when the server reports its update', asyn
   expect(await readsDuring(8_000)).toBe(0);
 });
 
+it('catches up on reopen when a closed queue update was lost and ignores an old read', async () => {
+  await render(true);
+  await act(async () => { await current.queue?.enqueue('Check this', 'ask', []); });
+  const stale = heldRead = Promise.withResolvers<void>();
+  expect(await readsDuring(2_000)).toBe(1);
+  const previous = readSignal;
+  assert.ok(previous);
+  await render(false);
+  expect(previous.aborted).toBe(true);
+  settleQueuedReply('Settled while the panel was closed');
+  heldRead = undefined;
+  expect(await readsDuring(4_000)).toBe(0);
+
+  await show('hidden');
+  const before = reads;
+  await render(true);
+  expect(reads).toBe(before);
+  await show('visible');
+  expect(reads - before).toBe(1);
+  expect(current.state.messages.at(-1)?.text).toBe('Settled while the panel was closed');
+  expect(current.state.turnQueue?.items).toEqual([]);
+  await act(async () => { stale.resolve(); });
+  expect(current.state.messages.at(-1)?.text).toBe('Settled while the panel was closed');
+  expect(current.state.turnQueue?.items).toEqual([]);
+  expect(await readsDuring(4_000)).toBe(0);
+});
+
 it('pauses direct progress while hidden or closed and lets the original reply finish', async () => {
   await render(true, undefined, true);
+  expect(current.state.restored).toBe(true);
+  expect(current.state.turnQueue).toBeUndefined();
+  expect(current.state.messages.at(-1)?.text).toBe('Earlier reply');
   reply = Promise.withResolvers<ScriptedReply>();
   await act(async () => {
     current.onAction({ type: 'edit', value: 'Check this' });
@@ -250,7 +303,7 @@ it('reads the open chat and the list once for a served change while the panel is
   expect(listReads).toBe(1);
 });
 
-it('defers a closed chat update until the model command releases the chat', async () => {
+it('defers a pushed chat update through reopening until the model command releases the chat', async () => {
   const { commands, report } = servedRows();
   await render(false, commands);
   await act(async () => {
@@ -270,11 +323,21 @@ it('defers a closed chat update until the model command releases the chat', asyn
   expect(await readsDuring(4_000)).toBe(0);
   await show('visible');
   expect(reads).toBe(before);
+  await render(true, commands);
+  expect(reads).toBe(before);
+  expect(await readsDuring(4_000)).toBe(0);
   expect(shown()).toBe(false);
+  const outcome = heldRead = Promise.withResolvers<void>();
   await act(async () => { preference.reject(new Error('synthetic lost response')); });
+  expect(reads - before).toBe(1);
+  expect(await readsDuring(4_000)).toBe(0);
+  expect(shown()).toBe(false);
+  heldRead = undefined;
+  await act(async () => { outcome.resolve(); });
   expect(reads - before).toBe(2);
   expect(shown()).toBe(true);
   expect(await readsDuring(10_000)).toBe(0);
+  await render(false, commands);
   const idle = vi.spyOn(server.client, 'assistantConversation').mockRejectedValueOnce(new Error('offline'));
   await report(2);
   expect(idle).toHaveBeenCalledTimes(1);
