@@ -126,8 +126,8 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
   const takeRow = () => {
     const held = rows?.settings();
     if (held?.unavailable === true && held.document === undefined && owns()) failInitialRead(model);
-    if (held?.document === undefined || held.unavailable || (resource.snapshot().value?.revision ?? -1) >= held.document.revision) return;
-    resource.accept(keepNewerProtected(held.document, resource.snapshot().value));
+    if (!owns() || held?.document === undefined || held.unavailable || (resource.snapshot().value?.revision ?? -1) >= held.document.revision) return;
+    resource.accept(keepNewerProtected(held.document, resource.snapshot().value), held);
   };
   const unsubscribeRows = rows?.subscribe(takeRow);
   if (rows !== undefined) takeRow();
