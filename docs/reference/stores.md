@@ -434,9 +434,12 @@ workbook. Retry retains successful upstream reads. Restart reads a changed trans
 
 Only an exact transaction and exact name tokens against either roster spelling can supply an ID.
 The shorter spelling must contain at least two tokens and match a separate occurrence of each
-token in the longer spelling, in any order. A hyphenated or apostrophized name counts as one token.
+token in the longer spelling, in any order. A hyphenated or apostrophized name counts as one token
+toward the minimum. Curly and straight apostrophes match, as do Unicode dashes and hyphens.
+Replacing hyphens with spaces requires the complete spelling in the same order.
 Rows without either name skip lookup. Similar and different names remain unresolved. The Reason
-column explains every blank ID without changing the source worksheet.
+column explains every blank ID without changing the source worksheet. Failed children supply
+a failure ID without a cause, so the workbook directs the operator to the row in Run details.
 
 Process EID refuses pre-existing no-match, detail or grid evidence before submitting the search.
 It accepts an explicit no-match banner only when processing made the search form unavailable

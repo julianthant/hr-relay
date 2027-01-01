@@ -49,15 +49,16 @@ data row in the selected worksheet order and retains its workbook version and st
 Rows with an existing numeric employee ID or an invalid transaction number are skipped. Repeated
 transaction numbers fail their affected rows before UCPath opens. Each eligible row reads the exact
 UCPath transaction and compares its sole hire name against the lived and optional legal spelling.
-Each spelling needs at least two Unicode-aware name tokens, with a distinct token on the other
-side for each token in the shorter spelling. The best result is reported as same, similar or different.
-Similar retains the source matcher’s two-edit token boundary. A mismatch or ambiguous page
-assigns no ID. Pending IDs remain pending.
+Each spelling needs at least two words before Relay compares punctuation. Curly and straight
+apostrophes match, as do dashes and hyphens. Anne-Marie Lee matches Anne Marie Lee when the
+full name agrees in order. Anne-Marie alone still counts as one word. A similar name or an
+ambiguous page leaves the ID blank. Pending IDs remain pending.
 
-The run publishes a separate results workbook with row identities and outcomes, including failed
-children. A recovered child produces a new results workbook and leaves the earlier one available.
-Retry keeps successful reads; restart the batch to read a changed transaction again. It changes neither UCPath nor the source worksheets and does not need SharePoint. Live
-selector verification and operator sign-off remain pending.
+Start reports the selected row count when it exceeds 6,249. The separate results workbook
+retains source row identities and explains blank IDs in the Reason column. For a failed lookup,
+open the row in Run details to see the cause. A recovered child produces a new results workbook
+and leaves the earlier one available. Retry keeps successful reads. Restart the batch to read a
+changed transaction again. Relay leaves UCPath and the source worksheets unchanged.
 
 ## A workflow is a declaration
 

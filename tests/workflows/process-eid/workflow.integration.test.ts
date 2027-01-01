@@ -191,7 +191,7 @@ it("publishes a new immutable results workbook after a member retry", async () =
   assert.ok(after.workbook && before.workbook && "libraryId" in after.workbook && "libraryId" in before.workbook);
   assert.notEqual(after.workbook.libraryId, before.workbook.libraryId);
   assert.equal(f.database.authority.workbooks.read(before.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[15].value,
-    ERROR_CATALOG.PROCESS_EID_TRANSACTION_UNREADABLE.text);
+    ERROR_CATALOG.PROCESS_EID_LOOKUP_FAILED.text);
   assert.equal(f.database.authority.workbooks.read(before.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[12].value, "");
   assert.equal(f.database.authority.workbooks.read(after.workbook.libraryId)?.workbook.sheets[0].rows[1].cells[12].value, "10000001");
   const published = f.database.authority.workbooks.list().length;

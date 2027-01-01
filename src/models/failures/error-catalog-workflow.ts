@@ -4,6 +4,7 @@ export const WORKFLOW_ERRORS = Object.freeze({
   PROCESS_EID_ALREADY_ASSIGNED: catalogEntry("The roster already has an employee ID.", EmptyParametersSchema),
   PROCESS_EID_CANCELLED: catalogEntry("The employee ID lookup was cancelled.", EmptyParametersSchema),
   PROCESS_EID_INVALID_TRANSACTION: catalogEntry("The roster transaction number is missing or invalid.", EmptyParametersSchema),
+  PROCESS_EID_LOOKUP_FAILED: catalogEntry("The employee ID lookup did not complete. Check the row in Run details.", EmptyParametersSchema),
   PROCESS_EID_MISSING_NAME: catalogEntry("The roster has no lived or legal name for this transaction.", EmptyParametersSchema),
   PROCESS_EID_NAME_SIMILAR: catalogEntry("The names are close but do not match. Check the roster and the UCPath transaction.", EmptyParametersSchema),
   PROCESS_EID_NOT_FOUND: catalogEntry("UCPath found no matching transaction.", EmptyParametersSchema),

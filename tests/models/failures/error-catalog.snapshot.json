@@ -331,6 +331,7 @@
   {"code":"PROCESS_EID_ALREADY_ASSIGNED","text":"The roster already has an employee ID.","parameterKeys":[]},
   {"code":"PROCESS_EID_CANCELLED","text":"The employee ID lookup was cancelled.","parameterKeys":[]},
   {"code":"PROCESS_EID_INVALID_TRANSACTION","text":"The roster transaction number is missing or invalid.","parameterKeys":[]},
+  {"code":"PROCESS_EID_LOOKUP_FAILED","text":"The employee ID lookup did not complete. Check the row in Run details.","parameterKeys":[]},
   {"code":"PROCESS_EID_MISSING_NAME","text":"The roster has no lived or legal name for this transaction.","parameterKeys":[]},
   {"code":"PROCESS_EID_NAME_MISMATCH","text":"The UCPath transaction name matches neither roster spelling. No employee ID was assigned.","parameterKeys":[]},
   {"code":"PROCESS_EID_NAME_SIMILAR","text":"The names are close but do not match. Check the roster and the UCPath transaction.","parameterKeys":[]},

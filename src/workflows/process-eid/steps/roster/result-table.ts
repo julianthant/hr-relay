@@ -16,7 +16,7 @@ const skippedReasons = {
 function memberReason(member: z.output<typeof ProcessEidResult>["members"][number], repeated: boolean) {
   if (member.state === "cancelled") return WORKFLOW_ERRORS.PROCESS_EID_CANCELLED.text;
   if (member.state !== "done") return repeated
-    ? WORKFLOW_ERRORS.PROCESS_EID_ROSTER_CONFLICT.text : WORKFLOW_ERRORS.PROCESS_EID_TRANSACTION_UNREADABLE.text;
+    ? WORKFLOW_ERRORS.PROCESS_EID_ROSTER_CONFLICT.text : WORKFLOW_ERRORS.PROCESS_EID_LOOKUP_FAILED.text;
   switch (member.output.state) {
     case "found": return "";
     case "pending": return WORKFLOW_ERRORS.PROCESS_EID_PENDING.text;
