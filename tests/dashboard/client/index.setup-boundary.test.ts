@@ -41,7 +41,8 @@ it("independent Setup consumer reads production readiness and reruns/replays the
     type: "rerun-preflight", target: { expectedConfigFingerprint: fingerprint } };
   const result = await client.rerunPreflight(request); assert.ok(result.report.results.some((r) => r.status === "fail"));
   assert.deepEqual(calls, ["GET /api/v1/bootstrap", "POST /api/v1/preflight/rerun"]);
-  assert.equal(result.state, "completed"); assert.equal(result.commandId, request.commandId);
+  assert.equal(result.state, "completed");
+  assert.equal(result.commandId, request.commandId);
   const count = probes; assert.deepEqual(await client.rerunPreflight(request), result); assert.equal(probes, count);
   const blocked = await client.readiness(); assert.ok(blocked.state === "present"); assert.ok(blocked.checks.some((c) => c.verdict === "fail"));
   await assert.rejects(client.rerunPreflight({ ...request, commandId: "00000000-0000-4000-8000-000000000002", target: { expectedConfigFingerprint: "b".repeat(64) } }));
