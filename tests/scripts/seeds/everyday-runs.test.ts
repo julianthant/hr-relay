@@ -11,12 +11,17 @@ const seed = { now: new Date("2026-11-24T20:00:00.000Z"), existing: [], modules:
 
 it("names every demo run after a made-up person and records the values its finished steps read", () => {
   const copy = planCopySeed(seed);
-  const before = JSON.stringify(copy);
+  const snapshot = () => {
+    const workflows = [...new Set(copy.runs.map(row => row.workflow))];
+    const runs = copy.runs.map(row => ({ ...row, workflow: workflows.indexOf(row.workflow) }));
+    return JSON.stringify({ ...copy, runs, workflows });
+  };
+  const before = snapshot();
   const demo = demoPlan(planCopySeed({ ...seed, inputFor: demoRunInput }));
   const names = new Set<string>(demoPeople.map(([name]) => name));
 
   demoPlan(copy);
-  expect(JSON.stringify(copy)).toBe(before);
+  expect(snapshot()).toBe(before);
   expect(copy.runs.every(row => row.run.displayName?.startsWith("Synthetic ") === true)).toBe(true);
   for (const { run, events } of copy.runs) {
     expect(names).toContain(run.displayName);
