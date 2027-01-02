@@ -15,7 +15,11 @@ import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { mainInstallation, queueMissingWorkbookVersion, shutdownBackup } from "../../../support/fixtures/release/main-installation.js";
+import { runRecordColumns, runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { workbookFormats } from "../../../support/helpers/storage/ready-bound-upgrade.js";
+import { JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
+import { mainInstallation, shutdownBackup } from "../../../support/fixtures/release/main-installation.js";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -53,6 +57,16 @@ function refusal(reason: string) {
     if (reason === "workbook-no-versions-historical-reference-unresolvable") assert.doesNotMatch(line, /[0-9a-f]{8}-[0-9a-f]{4}/u);
     return true;
   };
+}
+
+function queueMissingWorkbookVersion(path: string) {
+  using database = new DatabaseSync(path);
+  const run = runRecordFromRow(database.prepare("SELECT *, NULL AS pause_state FROM runs").get());
+  const reference = workbookFormats.find(row => row.format === "named-keyed");
+  assert.ok(reference);
+  const bound = { schemaHash: deriveSchemaHash(reference.schema, "output"), value: JsonValueSchema.parse(reference.schema.parse(reference.value)) };
+  const queued = runRecordColumns({ ...run, lifecycle: { state: "queued" }, input: { ...run.input, workbookReferences: [bound] } });
+  database.prepare("UPDATE runs SET state='queued', outcome=NULL, lifecycle_json=? WHERE id=?").run(queued.lifecycle_json, run.envelope.runId);
 }
 
 function advanceStore(path: string, generation: boolean) {

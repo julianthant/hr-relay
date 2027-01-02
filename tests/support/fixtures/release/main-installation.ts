@@ -3,44 +3,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { PROFILE_LOG_FILES } from "../../../../src/backend/storage/events/log-mutations.js";
 import { inspectNativeBackupCopy } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { authoritySourceDatabaseIdentity } from "../../../../src/backend/storage/sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import { AUTHORITY_APPLICATION_ID, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { runRecordColumns, runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { workbookFormats } from "../../helpers/storage/ready-bound-upgrade.js";
-import { canonicalJsonStringify, JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
+import { AUTHORITY_APPLICATION_ID } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { BOUND_FIXTURE_SIGN_IN, prepareUnenrolledPredecessor } from "../../helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../helpers/backend/profile-session-world.js";
-import { restorePreRunsNotificationsSettingsRows } from "../storage/person-preferences-predecessor.js";
-import { retainedHistoricalData } from "../storage/retained-historical-data.js";
+import { createSchema30Authority } from "../storage/retained-historical-data.js";
 import { stoppedLoginFiles } from "../storage/stopped-login.js";
 
 const createdAt = "2026-09-06T12:00:00.000Z";
-
-function mainAuthority(profileRoot: string, installationId: string, profileId: string) {
-  const databasePath = join(profileRoot, "state.db");
-  for (const name of ["state.db", "state.db-wal", "state.db-shm", ...PROFILE_LOG_FILES]) rmSync(join(profileRoot, name), { force: true });
-  writeFileSync(databasePath, "", { flag: "wx", mode: 0o600 });
-  {
-    using database = new DatabaseSync(databasePath);
-    for (const migration of SQLITE_MIGRATIONS.filter(row => row.version <= 30)) {
-      for (const statement of migration.statements) database.exec(statement);
-    }
-    database.prepare(`INSERT INTO database_states(id,schema_version,authority_generation,updated_at,search_generation,search_state,installation_id,profile_id)
-      VALUES(1,30,1,?,NULL,'unbuilt',?,?)`).run(createdAt, installationId, profileId);
-    database.exec(`PRAGMA user_version=30; PRAGMA application_id=${AUTHORITY_APPLICATION_ID}; PRAGMA journal_mode=WAL`);
-  }
-  retainedHistoricalData({ databasePath, profileRoot }, false, 30);
-  using prior = new DatabaseSync(databasePath);
-  restorePreRunsNotificationsSettingsRows(prior);
-  return databasePath;
-}
 
 function quitRecords(machine: string, profileRoot: string, owner: { installationId: string; profileId: string; sessionGeneration: number },
   fault?: "open browser" | "unfinished logout") {
@@ -68,7 +43,7 @@ function quitRecords(machine: string, profileRoot: string, owner: { installation
 function foreignAuthority() {
   const root = mkdtempSync(join(tmpdir(), "release-foreign-"));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
-  return mainAuthority(root, randomUUID(), randomUUID());
+  return createSchema30Authority(root, randomUUID(), randomUUID(), createdAt);
 }
 
 export function shutdownBackup(profileRoot: string, foreign = false) {
@@ -107,7 +82,7 @@ export async function mainInstallation(fault?: "open browser" | "unfinished logo
   world.machine.release();
   const machine = join(world.machineRoot, "machine"), control = join(workspace, ".tracker", "control");
   const profileRoot = join(world.machineRoot, "profiles", profileId);
-  const database = mainAuthority(profileRoot, installationId, profileId);
+  const database = createSchema30Authority(profileRoot, installationId, profileId, createdAt);
   const operations = quitRecords(machine, profileRoot, { installationId, profileId, sessionGeneration }, fault);
   const touch = { receiptDigest: "c".repeat(64), softwareInterceptionDisabled: true, operatorConfirmedAt: createdAt };
   const document = { schemaVersion: 4, installationId, revision, sessionGeneration, activeProfileId,
@@ -123,14 +98,4 @@ export async function mainInstallation(fault?: "open browser" | "unfinished logo
     return [path, entry.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : entry.name];
   }).sort();
   return { workspace, lifetime, control, machine, profileRoot, profileId, database, snapshot };
-}
-
-export function queueMissingWorkbookVersion(path: string) {
-  using database = new DatabaseSync(path);
-  const run = runRecordFromRow(database.prepare("SELECT *, NULL AS pause_state FROM runs").get());
-  const reference = workbookFormats.find(row => row.format === "named-keyed");
-  assert.ok(reference);
-  const bound = { schemaHash: deriveSchemaHash(reference.schema, "output"), value: JsonValueSchema.parse(reference.schema.parse(reference.value)) };
-  const queued = runRecordColumns({ ...run, lifecycle: { state: "queued" }, input: { ...run.input, workbookReferences: [bound] } });
-  database.prepare("UPDATE runs SET state='queued', outcome=NULL, lifecycle_json=? WHERE id=?").run(queued.lifecycle_json, run.envelope.runId);
 }
