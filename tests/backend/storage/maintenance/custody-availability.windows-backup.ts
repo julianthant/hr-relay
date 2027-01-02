@@ -13,6 +13,7 @@ import * as startup from "../../../../src/backend/app/composition/startup-person
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as closure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import * as retention from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
+import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
 import { parseIsolatedImportBackupManifest } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
@@ -135,6 +136,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   } finally { await first.close(); }
   fs.renameSync(good, good + ".retiring");
   const second = await RuntimeLifetimeLock.acquire(0);
+  using _refusals = watchRefusals(trace);
   try {
     trace.phase("occupied-start");
     await startup.initializeRegisteredPersonStores(f.workspace, second, { primaryDisplay: null }, clock);
@@ -151,6 +153,31 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
     checkSetAside(stage);
     assert.deepEqual(readFileSync(database), original);
   } finally { await second.close(); }
+}
+
+function watchRefusals(trace: ReturnType<typeof traceBackup>) {
+  const recover = attempts.recoverWindowsAttempts;
+  const resume = retention.resumeShutdownBackupRetirement;
+  const recovery = vi.spyOn(attempts, "recoverWindowsAttempts").mockImplementation((...args) => {
+    try {
+      return recover(...args);
+    } catch (error) {
+      trace.refused(error);
+      throw error;
+    }
+  });
+  const retirement = vi.spyOn(retention, "resumeShutdownBackupRetirement").mockImplementation(async (...args) => {
+    try {
+      return await resume(...args);
+    } catch (error) {
+      trace.refused(error);
+      throw error;
+    }
+  });
+  return { [Symbol.dispose]() {
+    recovery.mockRestore();
+    retirement.mockRestore();
+  } };
 }
 
 async function checkLinkedMove(f: Profile, directory: string, previous: string) {

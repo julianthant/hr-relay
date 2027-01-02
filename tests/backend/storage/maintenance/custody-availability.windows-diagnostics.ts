@@ -143,6 +143,12 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
       throw error;
     },
     phase(phase: string) { phases.push({ phase, calls: 0, stage: "unknown" }); },
+    refused(error: unknown) {
+      const { stage, cause } = backupFailure(error);
+      const code = cause && "code" in cause && typeof cause.code === "string" && /^[A-Z]+$/u.test(cause.code) ? cause.code : undefined;
+      const label = cause && /^[a-z][a-z0-9-]{2,80}$/u.test(cause.message) ? cause.message : "unknown";
+      phases[phases.length - 1].stage = stage === undefined ? code ?? label : maskedStage(stage);
+    },
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
