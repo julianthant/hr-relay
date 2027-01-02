@@ -1,3 +1,6 @@
+import { oathSessions } from "../helpers/backend/oath-signature-world.js";
+import { createServicenowDriver } from "../../../src/backend/systems/servicenow/driver/interpreter.js";
+import { inquiryPage } from "../fixtures/servicenow-page.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,7 +75,17 @@ try {
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };
     };
-    const sessions = args[0] === "separations"
+    const oath = () => oathSessions([], {
+      failRead: existsSync(join(barrier, "fail-signer")),
+      servicenow: () => {
+        const { page } = inquiryPage(undefined, () => {
+          writeFileSync(join(barrier, `inquiry-click-${randomUUID()}`), "");
+          if (existsSync(join(barrier, "lose-inquiry"))) throw new Error("Lost ServiceNow reply");
+        });
+        return createServicenowDriver(page, systemClock, () => undefined);
+      },
+    }, { now: () => systemClock.now().toISOString(), beforeSave: () => undefined });
+    const sessions = args[0] === "oath-upload" || args[0] === "oath-signature" ? oath() : args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });

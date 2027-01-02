@@ -42,6 +42,9 @@ export function contactControls(folder: string) {
 
 export function journeyWorkerControls(controls: string) {
   return {
+    loseInquiryReply() { writeFileSync(join(controls, "lose-inquiry"), ""); },
+    failSigner() { writeFileSync(join(controls, "fail-signer"), ""); },
+    inquiryClicks: () => readdirSync(controls).filter(name => name.startsWith("inquiry-click-")).length,
     holdSearch() { rmSync(searchReleased(controls)); },
     searchHeld: () => readdirSync(controls).some(name => name.startsWith("entered-")),
     releaseSearch() { writeFileSync(searchReleased(controls), ""); },
