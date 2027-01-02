@@ -16,6 +16,8 @@ it("reports only fixed Windows query failures without changing command or mappin
     [{ ...failure, error: Object.assign(new Error("private"), { code: "ETIMEDOUT" }) }, "timeout"],
     [{ ...failure, error: Object.assign(new Error("ETIMEDOUT"), { code: "private" }) }, "spawn"],
     [failure, "signal"], [result("", 50, "private"), "stderr"], [result("private"), "malformed"],
+    [result("clear|42:123:3:C:\\private\\sample.exe"), "malformed"], [result("clear|42:123:3:sample.exe --private"), "malformed"],
+    [result("clear|42:123:3"), "malformed"], [result("clear|42:123:8:sample.exe\nprivate"), "malformed"],
     [result("private", 27), "malformed"], [result("private", 45), "malformed"],
     [result("", 39), "malformed"], [result("", 40), "malformed"], [result("", 54), "malformed"], [result("", 55), "55"],
     [{ ...result("clear"), status: null }, "malformed"], [result("", 1), "1"], [result("", 38), "38"],

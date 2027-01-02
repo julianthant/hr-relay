@@ -83,3 +83,23 @@ export function checkQueryRaces(run: (step: () => undefined) => void, calls: Ret
     assert.equal(calls.mock.calls.length, 5);
   }
 }
+
+export function checkFixtureCensus(run: (step: () => undefined) => void, calls: ReturnType<typeof watchQueries>) {
+  let stage: string | undefined;
+  try {
+    run(() => undefined);
+  } catch (error) {
+    if (error instanceof Error) stage = custodyFailureStage(error);
+    if (stage?.startsWith("protected-process ")) assert.fail("windows-root-" + stage);
+    throw error;
+  } finally {
+    for (const [, args] of calls.mock.calls) assert.ok(args?.at(-1)?.includes("exit 23"));
+    for (const result of calls.mock.results) {
+      assert.ok(result.type === "return");
+      const { status, signal, error, stderr, stdout } = result.value;
+      assert.ok(!error && signal === null && stderr === "" && status === 0 && /^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48]:(?:unavailable|[A-Za-z0-9_.-]{1,128}\.[eE][xX][eE]))*$/u.test(stdout.toString()),
+        stage ?? "unproved");
+    }
+  }
+  assert.ok(calls.mock.calls.length >= 4);
+}

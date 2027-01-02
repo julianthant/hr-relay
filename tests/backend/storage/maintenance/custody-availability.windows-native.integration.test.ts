@@ -41,6 +41,7 @@ import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/s
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { parkedUnknown } from "./custody-availability.custody-files.js";
+import { watchQueryPhase } from "../../../support/helpers/windows-runtime-job.js";
 import * as roots from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
@@ -173,11 +174,12 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.deepEqual(databaseFiles(f.stateRoot), before);
   });
   async function captureBackup(at: typeof clock) {
+    using reader = watchQueryPhase();
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
-      assert.fail(`Windows backup setup failed. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
+      assert.fail(`Windows backup setup failed at ${reader.current()}. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority"), names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));

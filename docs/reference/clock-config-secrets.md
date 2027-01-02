@@ -627,7 +627,9 @@ If Windows denies a live same-user mapping query, Relay requires a recognized
 on the same process. Two readings must agree on the process ID, creation time and protection level.
 An unknown, absent or failed protection result refuses. A stable protected process also blocks
 entry because Relay cannot rule out a read-only view. The backup message identifies the denied
-scan without exposing process details. An executable name never grants an exception.
+scan without exposing process details. Native refusal diagnostics identify only the executable
+name from the Windows Terminal Services snapshot and its numeric protection level. Names outside
+the accepted executable format appear as `unavailable`. An executable name never grants an exception.
 
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 

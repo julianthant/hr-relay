@@ -33,7 +33,7 @@ async function boundedClose(worker: Worker, closed: Promise<Error | undefined>, 
 }
 
 function startHost() {
-  const ready = new Int32Array(new SharedArrayBuffer(4));
+  const ready = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   const worker = new Worker(backendEntry(new URL("./windows-query-worker.js", import.meta.url)), {
     name: "relay-windows-census", workerData: ready, execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
   });
@@ -58,7 +58,10 @@ class QueryHost {
       this.stopped = true;
       this.host = startHost();
       const { ready } = this.host;
-      if (Atomics.wait(ready, 0, 0, 10_000) === "timed-out") return queryFailure("ETIMEDOUT");
+      if (Atomics.wait(ready, 0, 0, 10_000) === "timed-out") {
+        activity.publish(Atomics.load(ready, 1) === 0 ? "worker-timeout" : "compile-timeout");
+        return queryFailure("ETIMEDOUT");
+      }
       const status = Atomics.load(ready, 0);
       if (status === 55) return { signal: null, stderr: "", status, stdout: "", error: undefined };
       if (status !== 1) return queryFailure("ESPAWN");
@@ -74,6 +77,7 @@ class QueryHost {
       if (Atomics.wait(ready, 0, 0, 10_000) === "timed-out") {
         this.stopped = true;
         worker.postMessage("abort");
+        activity.publish("query-timeout");
         return queryFailure("ETIMEDOUT");
       }
       const reply = Reply.parse(receiveMessageOnPort(port1)?.message);

@@ -119,7 +119,7 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   let compiles = 0;
   const query = (event: unknown) => {
     if (event === "compiled") compiles++;
-    else phases[phases.length - 1].calls++;
+    else if (event === "query") phases[phases.length - 1].calls++;
   };
   const refusal = channel("relay.windows.backup-refusal");
   const record = (stage: unknown) => { phases[phases.length - 1].stage = maskedStage(stage); };

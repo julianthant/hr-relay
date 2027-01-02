@@ -9,6 +9,7 @@ if (parentPort !== null) {
   });
   const parent = parentPort;
   const startup = z.instanceof(Int32Array).parse(workerData);
+  Atomics.store(startup, 1, 1);
   function signalStartup(status: 1 | 55 | -1) {
     if (Atomics.compareExchange(startup, 0, 0, status) === 0) Atomics.notify(startup, 0);
   }

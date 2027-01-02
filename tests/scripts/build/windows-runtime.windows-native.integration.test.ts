@@ -27,7 +27,7 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
-import { captureWindowsTree, ipcFailure, runWindowsIpc, type WindowsRun } from "../../support/helpers/windows-runtime-job.js";
+import { captureWindowsTree, ipcFailure, queryPhases, runWindowsIpc, type WindowsRun } from "../../support/helpers/windows-runtime-job.js";
 import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
 
 it.each([
@@ -125,6 +125,8 @@ it("counts packaged warning receipts across the stop request without exposing ch
   expect(backupReceipt(replay + "\r\n" + warning, 10))
     .toBe("windows-root-unproved startup-replay=present warnings=1 before-ready=0 across-stop=0 after-stop=1");
   expect(backupReceipt(noise, 0)).toBeUndefined();
+  expect(readerPhase("reader:compiled\r\nreader:query\nreader:protected-process\nreader:private")).toBe("protected-process");
+  expect(readerPhase("reader:query-timeout private")).toBe("unobserved");
 });
 
 const custodyStages = ["inventory", "process-query", "protected-set-drift", "restart-manager", ...queryOutcomes.map(value => "process-query " + value)];
@@ -146,6 +148,11 @@ function backupWarning(stderr: string) {
     return { reason, message };
   }
   return undefined;
+}
+
+function readerPhase(stderr: string) {
+  return stderr.split(/\r?\n/u).filter(line => line.startsWith("reader:")).map(line => line.slice(7))
+    .findLast(value => queryPhases.includes(value)) ?? "unobserved";
 }
 
 function backupReceipt(stderr: string, stopOffset: number) {
@@ -238,6 +245,9 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   const fake = pathToFileURL(join(folder, "app", "fake-keyring.js")).href;
   const hook = `import { registerHooks } from "node:module";
     import { subscribe } from "node:diagnostics_channel";
+    subscribe("relay.windows.process-query", event => {
+      if (${JSON.stringify(queryPhases)}.includes(event)) process.stderr.write("reader:" + event + "\\n");
+    });
     subscribe("relay.windows.backup-refusal", stage => {
       if (${JSON.stringify(custodyStages)}.includes(stage)) process.stderr.write("custody:" + stage + "\\n");
     });
@@ -274,16 +284,22 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   const messages: unknown[] = [];
   let stderr = "";
   let stopOffset = 0;
+  let requestedStop = false;
   await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env: { ...env, WINDIR: env.SystemRoot } }, child => {
     child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
     child.on("message", (message: unknown) => {
       messages.push(message);
       if (messages.length === 1 && typeof message === "object" && message !== null && "type" in message
         && message.type === "hrauto-dashboard-ready") {
+        requestedStop = true;
         stopOffset = stderr.length;
         child.send({ type: "relay-dashboard-stop" });
       }
     });
+  }).catch((cause: unknown) => {
+    const phase = requestedStop ? "after-stop-request" : "before-ready";
+    const output = requestedStop ? stderr.slice(stopOffset) : stderr;
+    throw new Error(`Packaged dashboard failed ${phase} reader=${readerPhase(output)}`, { cause });
   });
   expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
   const receipt = backupReceipt(stderr, stopOffset);
