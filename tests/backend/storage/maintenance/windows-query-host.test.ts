@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import type { MessagePort } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { profileProcessQuery, windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { watchQueryPhase } from "../../../support/helpers/windows-runtime-job.js";
 import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
 
 const worker = Object.assign(new EventEmitter(), {
@@ -74,6 +75,20 @@ it.each(["55", "timeout", "spawn"])("refuses the first query at startup stage %s
   });
   expect(worker.start).toHaveBeenCalledOnce();
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("abort");
+});
+
+it.each(["worker-timeout", "compile-timeout", "query-timeout"])("identifies %s without accepting an incomplete query", async stage => {
+  using reader = watchQueryPhase();
+  using wait = vi.spyOn(Atomics, "wait");
+  if (stage === "compile-timeout") worker.start.mockImplementationOnce(ready => { Atomics.store(ready, 1, 1); });
+  if (stage === "query-timeout") wait.mockReturnValueOnce("not-equal");
+  wait.mockReturnValueOnce("timed-out");
+  const result = withWindowsQueryHost(async () => {
+    assert.equal(windowsCommandState("root", "volume"), "unproved");
+    assert.equal(reader.current(), stage);
+  });
+  if (stage === "query-timeout") await assert.rejects(result, { message: "windows-query-host-failed" });
+  else await result;
 });
 
 it("keeps the failed startup result when the worker ignores abort", async () => {

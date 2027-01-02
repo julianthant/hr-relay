@@ -110,8 +110,10 @@ public static class CommandReader {
         public uint Protection, Flags;
         public UIntPtr Size, Commit;
     }
+    static readonly System.Collections.Generic.Dictionary<uint, string> Images = new System.Collections.Generic.Dictionary<uint, string>();
     public static uint[] Owners(string user) {
         Stage = 41;
+        Images.Clear();
         IntPtr entries;
         int count;
         if (IntPtr.Size != 8 || !WTSEnumerateProcessesW(IntPtr.Zero, 0, 1, out entries, out count)) throw new InvalidOperationException();
@@ -124,7 +126,10 @@ public static class CommandReader {
                 IntPtr sid = Marshal.ReadIntPtr(entry, 16);
                 Stage = 46;
                 if (sid == IntPtr.Zero) throw new InvalidOperationException();
-                if (new System.Security.Principal.SecurityIdentifier(sid).Value == user) owners.Add(id);
+                if (new System.Security.Principal.SecurityIdentifier(sid).Value != user) continue;
+                owners.Add(id);
+                string image = Marshal.PtrToStringUni(Marshal.ReadIntPtr(entry, 8));
+                if (image != null && System.Text.RegularExpressions.Regex.IsMatch(image, @"\A[A-Za-z0-9_.-]{1,128}\.[eE][xX][eE]\z")) Images[id] = image;
             }
             owners.Sort();
             return owners.ToArray();
@@ -227,7 +232,8 @@ public static class CommandReader {
             if (level > 4 && level != 8) throw Refusal(69);
             if (!SameProcess(handle, id, expected, out after)) throw Refusal(Exited ? 74 : IdentityStage(70));
             if (created != after) throw Refusal(75);
-            Protected += "|" + id + ":" + created + ":" + level;
+            string image;
+            Protected += "|" + id + ":" + created + ":" + level + ":" + (Images.TryGetValue(id, out image) ? image : "unavailable");
             return false;
         }
         Stage = 51;

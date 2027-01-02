@@ -39,7 +39,7 @@ function queryWindowsProcesses(root: string, volume: string): ProcessResult {
 function processEvidence(stdout: string) {
   if (stdout === "mapped") return "mapped" as const;
   if (stdout === "retry:56" || stdout === "retry:60" || stdout === "retry:62") return "retry" as const;
-  if (/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(stdout)) return { protected: stdout };
+  if (/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48]:(?:unavailable|[A-Za-z0-9_.-]{1,128}\.[eE][xX][eE]))*$/u.test(stdout)) return { protected: stdout };
 }
 
 export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "retry" | "command" | { protected: string } | "unproved" {

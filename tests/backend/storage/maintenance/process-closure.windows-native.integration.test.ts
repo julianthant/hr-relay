@@ -7,6 +7,8 @@ import { describe, it, vi } from "vitest";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
+import { watchQueryPhase } from "../../../support/helpers/windows-runtime-job.js";
+import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
 import { profileProcessQuery, windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { proveWindowsProfileClosed } from "../../../../src/backend/storage/browser-root-closure.js";
@@ -163,7 +165,12 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
       const child = await visitor(file, true);
       resources.defer(child.stop);
     });
-    await assert.rejects(withWindowsQueryHost(() => run(probe)), { message: "windows-root-command" });
+    using reader = watchQueryPhase();
+    await assert.rejects(withWindowsQueryHost(() => run(probe)), error => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, "windows-root-command", `${reader.current()} ${custodyFailureStage(error) ?? "unknown"} probes=${probe.mock.calls.length}`);
+      return true;
+    });
     assert.equal(probe.mock.calls.length, 1);
   });
 

@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
@@ -9,7 +10,7 @@ import { type QueryOutcome, windowsCommandState } from "./process-closure.js";
 type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "protected-process" | "unproved";
 
-type Stage = "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
+type Stage = `protected-process ${string}` | "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
 const stages = new WeakMap<Error, Stage>();
 
 export function custodyFailureStage(error: Error) {
@@ -156,6 +157,17 @@ function pinEntries(native: Native, entries: Map<string, string>, pins: Disposab
   }
 }
 
+function protectedRefusal(evidence: string) {
+  const error = new CustodyError("protected-process");
+  const processes = evidence.split("|").slice(1).map(record => {
+    const [, , level, image] = record.split(":");
+    return `${image} level=${level}`;
+  });
+  stages.set(error, `protected-process ${processes.join(", ")}`);
+  channel("relay.windows.process-query").publish("protected-process");
+  return error;
+}
+
 function census(root: string) {
   const native = loadCustodyNative();
   const hasUsers = atStage("restart-manager", () => restartManager(native));
@@ -184,7 +196,8 @@ function census(root: string) {
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
       const available = clearProcesses(volume) && !busy && !atStage("restart-manager", () => hasUsers(files));
       if (clear && available) {
-        if (protectedProcesses !== "clear") throw new CustodyError("protected-process");
+        requireProof(protectedProcesses !== undefined);
+        if (protectedProcesses !== "clear") throw protectedRefusal(protectedProcesses);
         if (pins) pinEntries(native, entries, pins);
         return;
       }

@@ -1,3 +1,4 @@
+import { channel } from "node:diagnostics_channel";
 import { Writable } from "node:stream";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
@@ -225,4 +226,16 @@ export function runWindowsIpc(args: string[], options: WindowsRun, connect?: (ch
       await closed;
     }
   });
+}
+
+export const queryPhases = ["compiled", "query", "protected-process", "worker-timeout", "compile-timeout", "query-timeout"];
+
+export function watchQueryPhase() {
+  const activity = channel("relay.windows.process-query");
+  let phase = "before-compile";
+  const update = (event: unknown) => {
+    if (typeof event === "string" && queryPhases.includes(event)) phase = event;
+  };
+  activity.subscribe(update);
+  return { current: () => phase, [Symbol.dispose]() { activity.unsubscribe(update); } };
 }
