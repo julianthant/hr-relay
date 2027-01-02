@@ -20,8 +20,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const REASON = "Oath Upload requires a dry run";
-const STOP = "Stops before signer Save and inquiry submission";
+const REASON = "Live new hires cannot be verified";
+const STOP = "Stops before saving an I-9 profile or submitting a hire";
 const UNSUPPORTED = "Cannot verify how this workflow can start";
 const START_HINT = "Turn on Dry run to start";
 const RERUN_HINT = "Use Start run for a dry run";

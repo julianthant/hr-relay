@@ -12,12 +12,12 @@ import { usesOcrProvider } from "../../models/workflows/ocr/input.js";
 
 export const oathUploadWorkflow = defineWorkflow({
   id: "oath-upload", version: 1, code: "ou", label: "Oath Upload", icon: "FileText", category: "documents",
-  summary: "Dry run only. Review an oath PDF and preview each signer's oath date.",
+  summary: "Review signers, save oath dates in UCPath and check the filed PDF in ServiceNow.",
   requiredWorkbookFields: [...OCR_ROSTER_FIELDS], workbookReference: { id: OCR_ROSTER_TYPE_ID, keyFieldId: "eid", mode: "all", writableFields: [] },
   workbookCheck: EMPLOYEE_REFERENCE_CHECK, input: OathUploadInputSchema, canonicalInput: OathUploadCanonicalInput,
   inputSubject: "document", surface: { shape: "operation" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS,
   requiresOcrProvider: usesOcrProvider, approvedOcrRecordsRefusal: oathUploadApprovalRefusal,
-  capabilities: { review: false, editData: false, singleAcquisitionPerSystemPerClaim: true, requiresInquiryReceipt: "always" },
+  capabilities: { review: false, editData: false, singleAcquisitionPerSystemPerClaim: true },
   surfaces: { uploadRun: { title: { segments: [{ kind: "literal", text: "Oath Upload PDFs" }] },
     fields: [{ kind: "boolean", field: "extractWithOcr", label: "Extract with OCR", initial: true }],
     pdfInput: { documentField: "document", fileNameField: "fileName", readingIdField: "readingId", fixed: { roster: null, reading: { kind: "subscription" } } },
@@ -34,7 +34,7 @@ export const oathUploadWorkflow = defineWorkflow({
     { nodeId: "members", purpose: "Start one Oath Signature run per approved record." },
     { nodeId: "read-signers", purpose: "Stop unless every signer has a matching result." },
     { nodeId: "read-attachment", purpose: "Check the original PDF identity and digest." },
-    { nodeId: "submit-inquiry", purpose: "Require a ticket receipt with the verified attachment." },
+    { nodeId: "submit-inquiry", purpose: "Submit once and wait for staff to check the ticket and PDF." },
   ],
   rows: [
     { key: "ocr-source-pages", label: "Prepare source pages", members: [{ workflow: "ocr", step: "source-pages" }], target: { workflow: "ocr", step: "source-pages" } },

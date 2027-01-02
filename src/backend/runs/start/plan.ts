@@ -33,7 +33,6 @@ import { checkPlanLaunch, launchRefusal } from "./launch-modes.js";
 import { planInput } from "./plan-input.js";
 
 export interface StartPlannerDeps {
-  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader | undefined;
   readonly workbooks?: Pick<WorkbookLibraryService, "createReferenceCapture">;
   readonly protectedSecrets?: ProtectedSecretSource;
 
@@ -167,7 +166,7 @@ function prepareStart(deps: StartPlannerDeps, request: StartPlanRequest) {
 
   const rawSubmissions = readSubmissions(request);
   const modeRefusal = checkPlanLaunch(descriptor, request.dryRun, {
-    inputs: interruptedRun === undefined ? rawSubmissions : [interruptedRun.input.parsed.value], testSubject: request.testSubject, reader: deps.inquiryReceipt,
+    inputs: interruptedRun === undefined ? rawSubmissions : [interruptedRun.input.parsed.value], testSubject: request.testSubject,
   });
   const typedDates = applyTypedDates(descriptor, rawSubmissions);
   const admittedSubmissions = interruptedRun === undefined
@@ -235,7 +234,7 @@ function appendEntry(context: StartContext, { seenItemIds, planned }: StartBatch
   const { rawInput, plannedInput, itemId, matchKey, itemRuns } = entry;
   const { input, workbookReferences } = plannedInput;
   const { value: canonicalInput, protectedBindings: bindings = [] } = input;
-  checkPlanLaunch(descriptor, request.dryRun, { inputs: [canonicalInput], reader: context.deps.inquiryReceipt });
+  checkPlanLaunch(descriptor, request.dryRun, { inputs: [canonicalInput] });
   const display = protectedSubjectDisplay(bindings, () => ({ title: planning.title(canonicalInput), subtitle: planning.subtitle(canonicalInput) }));
   const outputs = request.dryRun ? [] : planning.plannedOutputs(canonicalInput, workbookReferences.map(parseRunWorkbookReference)
     .filter(reference => reference.request.typeId === planning.workbookReference?.id), omittedSteps);

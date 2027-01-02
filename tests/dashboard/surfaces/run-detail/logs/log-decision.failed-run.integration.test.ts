@@ -77,7 +77,7 @@ it("shows the served launch reason when Queue Retry is refused without starting 
   const starts = relay.stored.startOutcomes();
   await relay.show(ids[0]);
   await relay.press(runActions, /^Retry$/u);
-  const refusals = () => [...document.querySelectorAll('[data-slot="toast-title"]')].filter(title => title.textContent === "Oath Upload requires a dry run");
+  const refusals = () => [...document.querySelectorAll('[data-slot="toast-title"]')].filter(title => title.textContent === "Live new hires cannot be verified");
   await relay.waitFor(() => refusals()[0], "the Retry refusal");
   assert.equal(refusals().length, 1);
   assert.deepEqual(relay.stored.runCommands(ids[0], "retry").map(command => command.state), ["rejected"]);

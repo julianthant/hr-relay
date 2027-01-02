@@ -1,5 +1,4 @@
 import type { LaunchModes } from "../../../models/dashboard/bootstrap.js";
-import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { RerunRefusedError } from "./rerun-source.js";
 import { workflowDefinitionOf, type AnyWorkflowDefinition } from "../../../workflow-kit/workflow-definition.js";
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
@@ -39,15 +38,7 @@ function graphModes(descriptor: AnyWorkflowDescriptor): LaunchModes {
       ...(skip === undefined ? {} : { liveInputMode: skip.mode }) };
 }
 
-export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
-  const requirement = descriptor.capabilities?.requiresInquiryReceipt;
-  if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
-    return "Oath Upload requires a dry run";
-  }
-}
-
 type LaunchContext = {
-  reader?: InquiryReceiptReader | undefined;
   edgeId?: string | undefined;
   inputs?: LaunchInputs;
   testSubject?: string | undefined;
@@ -59,11 +50,7 @@ export function launchModes(descriptor: AnyWorkflowDescriptor, context: LaunchCo
     return { state: "unverified", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
       reason: required.reason };
   }
-  const modes = graphModes(descriptor);
-  const hold = inquiryHold(descriptor, false, context.reader, context.edgeId !== undefined);
-  if (hold === undefined || modes.state === "unverified") return modes;
-  if (!modes.supportsDryRun) return { state: "unverified", supportsDryRun: false, reason: hold };
-  return { state: "preview-only", supportsDryRun: true, reason: hold, stopPoint: "Stops before signer Save and inquiry submission" };
+  return graphModes(descriptor);
 }
 
 function unsupportedMessage(descriptor: AnyWorkflowDescriptor, support: Extract<WorkflowDryRunSupport, { state: "unsupported" }>): string {

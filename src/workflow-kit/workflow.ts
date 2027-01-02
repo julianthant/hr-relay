@@ -76,7 +76,6 @@ export interface WorkflowCapabilitiesSpec {
     }>;
   readonly delegationDisplay?: "inline" | "linked" | "hidden-unless-failed";
   readonly singleAcquisitionPerSystemPerClaim?: true;
-  readonly requiresInquiryReceipt?: NonNullable<WorkflowCapabilities["requiresInquiryReceipt"]>;
 }
 
 export interface DurableArtifactProjectionSpec<S> {

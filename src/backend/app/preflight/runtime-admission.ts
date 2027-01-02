@@ -36,7 +36,6 @@ function resolveWorkflowDescriptor(
 type RuntimeInput = Readonly<{
   admission?: RuntimeAdmission;
   duo?: DuoSigningSource;
-  inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   credentials: CredentialStore;
   database: AuthorityDatabase; clock: Clock; repoRoot: string; isolation: RuntimeIsolation;
   descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
@@ -145,7 +144,7 @@ export function composeRuntimePreflight(input: RuntimeInput) {
   };
   const workerScope = (envelope: RunEnvelope, inputValue: unknown): PreflightAdmissionScope => {
     const workflow = resolveWorkflowDescriptor(input.runDescriptors ?? input.descriptors, envelope.workflow);
-    const reason = launchRefusal(workflow, envelope.dryRun, { reader: input.inquiryReceipt, edgeId: envelope.parent?.edgeId, inputs: [inputValue] });
+    const reason = launchRefusal(workflow, envelope.dryRun, { edgeId: envelope.parent?.edgeId, inputs: [inputValue] });
     if (reason !== undefined) throw new PreflightAdmissionRefusal("blocked", reason);
     return runScope(envelope);
   };

@@ -171,14 +171,14 @@ it("refuses a live parent before enqueue when its registered child is preview-on
   } finally { await h.dispose(); }
 });
 
-it("keeps the installed launch holds limited to New Hire and Oath Upload", () => {
+it("keeps the installed launch holds limited to New Hire", () => {
   const held = PUBLIC_WORKFLOW_DESCRIPTORS.filter(descriptor => launchRefusal(descriptor, false) !== undefined);
-  assert.deepEqual(held.map(descriptor => descriptor.id).sort(), ["oath-upload", "onboarding"]);
+  assert.deepEqual(held.map(descriptor => descriptor.id).sort(), ["onboarding"]);
   for (const descriptor of held) assert.equal(launchRefusal(descriptor, true), undefined);
   const signature = publicWorkflowDescriptor("oath-signature");
   assert.ok(signature);
   assert.equal(launchRefusal(signature, false), undefined);
-  assert.equal(launchRefusal(signature, false, { edgeId: "signature" }), "Oath Upload requires a dry run");
+  assert.equal(launchRefusal(signature, false, { edgeId: "signature" }), undefined);
   assert.equal(launchRefusal(signature, true, { edgeId: "signature" }), undefined);
 });
 
@@ -222,28 +222,6 @@ it.each([
     ...onbaseWorkflow, requiredDelegation,
     steps: () => ({ steps: onbaseWorkflow.steps, result: onbaseWorkflow.result }),
   }));
-});
-
-it.each([false, true])("checks the composed Oath receipt reader before worker preparation, installed %s", async installed => {
-  const upload = publicWorkflowDescriptor("oath-upload");
-  assert.ok(upload);
-  const h = await sourceBoundHarness();
-  try {
-    const { database, clock, profile } = h;
-    const { envelope } = h.start(h.proposal());
-    const receipt = installed ? { inquiryReceipt: { async readAttachment() { return null; } } } : {};
-    const preflight = composeRuntimePreflight({ database, clock, descriptors: { resolve: publicWorkflowDescriptor },
-      descriptorSetHash: upload.contractFingerprint, admission: profile.admission, credentials: boundProfileCredentials(profile.admission),
-      repoRoot: profile.workspace, isolation: rebuildRuntimeIsolation, environment: {}, protectedSecrets: { read: () => initialProtectedStoreRecord() },
-      runnerFactory: healthyRuntimePreflightRunners, ...receipt });
-    const target = { ...envelope, workflow: upload.id, contractFingerprint: upload.contractFingerprint, resolvedInstance: {} };
-    assert.equal(launchRefusal(upload, false, { reader: receipt.inquiryReceipt }), installed ? undefined : "Oath Upload requires a dry run");
-    if (installed) assert.equal(preflight.workerScope(target, {}).descriptorFingerprint, upload.contractFingerprint);
-    else assert.throws(() => preflight.workerScope(target, {}), /Oath Upload requires a dry run/u);
-    assert.equal(preflight.workerScope({ ...target, dryRun: true }, {}).descriptorFingerprint, upload.contractFingerprint);
-    assert.equal(h.browserOpens(), 0);
-    assert.deepEqual(h.world.events, []);
-  } finally { await h.dispose(); }
 });
 
 it("returns the launch reason when Retry would create a forbidden live successor", async () => {

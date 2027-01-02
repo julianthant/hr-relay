@@ -67,7 +67,7 @@ for (const viewport of SIZES) {
     await mount(id);
     await storyOf(CATALOGUE, id).play?.(page);
     const dialog = page.getByRole("dialog");
-    const note = dialog.getByText("Oath Upload requires a dry run. Stops before signer Save and inquiry submission", { exact: true });
+    const note = dialog.getByText("Live new hires cannot be verified. Stops before saving an I-9 profile or submitting a hire", { exact: true });
     await expect(note).toHaveCount(1);
     await expectInside(note, dialog);
     expect(await note.evaluate(node => node.getClientRects().length)).toBe(1);

@@ -1,4 +1,3 @@
-import type { InquiryReceiptReader } from "../../systems/servicenow/driver-declaration.js";
 import { launchModes } from "../start/launch-modes.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
@@ -30,7 +29,6 @@ export interface BootstrapQueryDeps {
   readonly actorLabel: () => string;
   readonly clock: Clock;
 
-  readonly inquiryReceipt?: InquiryReceiptReader | undefined;
   readonly modules: readonly BootstrapModuleView[];
   readonly descriptorSetHash: Fingerprint;
   readonly settingsSchemaHash: Fingerprint;
@@ -110,7 +108,7 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
   return deps.modules.map(({ descriptor, role }) => {
-    const modes = launchModes(descriptor, { reader: deps.inquiryReceipt });
+    const modes = launchModes(descriptor);
     return {
       id: descriptor.id,
       code: descriptor.code,

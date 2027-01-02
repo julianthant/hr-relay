@@ -33,10 +33,10 @@ import { isWitnessAdmissionRefusal, recordWitnessStop } from "../helpers/backend
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
 if (fault === "refuse-retry") {
-  const upload = publicWorkflowDescriptor("oath-upload");
-  if (!upload) throw new Error("Missing Oath Upload descriptor");
+  const upload = publicWorkflowDescriptor("onboarding");
+  if (!upload) throw new Error("Missing Onboarding descriptor");
   const message = launchRefusal(upload, false);
-  if (!message) throw new Error("Missing Oath Upload hold");
+  if (!message) throw new Error("Missing Onboarding hold");
   mock.method(RunRecordService.prototype, "retry", () => refused({ reason: "policy-refused", message }));
 }
 if (fault === "fail-run-insert") {
