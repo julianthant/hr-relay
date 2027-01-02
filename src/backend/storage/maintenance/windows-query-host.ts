@@ -1,6 +1,7 @@
 import { channel } from "node:diagnostics_channel";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import { z } from "zod";
+import { machineMonotonicMs } from "../../../rules/time/clock.js";
 import { windowsJobEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { withWindowsProcessQuery } from "./process-closure.js";
@@ -33,7 +34,8 @@ async function boundedClose(worker: Worker, closed: Promise<Error | undefined>, 
 }
 
 function startHost() {
-  const ready = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+  const ready = new Int32Array(new SharedArrayBuffer(6 * Int32Array.BYTES_PER_ELEMENT));
+  Atomics.store(ready, 5, Math.floor(machineMonotonicMs()));
   const worker = new Worker(backendEntry(new URL("./windows-query-worker.js", import.meta.url)), {
     name: "relay-windows-census", workerData: ready, execArgv: workerExecArgv(), env: windowsJobEnvironment(),
   });
@@ -58,7 +60,10 @@ class QueryHost {
       this.stopped = true;
       this.host = startHost();
       const { ready } = this.host;
-      if (Atomics.wait(ready, 0, 0, 10_000) === "timed-out") {
+      const wait = Atomics.wait(ready, 0, 0, 10_000);
+      const times = [1, 2, 3, 4].map(index => Atomics.load(ready, index) || "-");
+      channel("relay.windows.reader-startup").publish(times.join(","));
+      if (wait === "timed-out") {
         activity.publish(Atomics.load(ready, 1) === 0 ? "worker-timeout" : "compile-timeout");
         return queryFailure("ETIMEDOUT");
       }

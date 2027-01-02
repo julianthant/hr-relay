@@ -127,6 +127,9 @@ it("counts packaged warning receipts across the stop request without exposing ch
   expect(backupReceipt(noise, 0)).toBeUndefined();
   expect(readerPhase("reader:compiled\r\nreader:query\nreader:protected-process\nreader:private")).toBe("protected-process");
   expect(readerPhase("reader:query-timeout private")).toBe("unobserved");
+  expect(readerPhase("startup:2,10,11,90\nstartup:5,20,21,-\r\nreader:compile-timeout\nstartup:private"))
+    .toBe("compile-timeout starts=2 workerMs=5 powershellMs=20 compileStartMs=21 compileEndMs=-");
+  expect(readerPhase("startup:1,2,3,4 private\nreader:compiled")).toBe("compiled");
 });
 
 const custodyStages = ["inventory", "process-query", "protected-set-drift", "restart-manager", ...queryOutcomes.map(value => "process-query " + value)];
@@ -151,8 +154,11 @@ function backupWarning(stderr: string) {
 }
 
 function readerPhase(stderr: string) {
-  return stderr.split(/\r?\n/u).filter(line => line.startsWith("reader:")).map(line => line.slice(7))
+  const starts = [...stderr.matchAll(/^startup:(\d{1,6}|-),(\d{1,6}|-),(\d{1,6}|-),(\d{1,6}|-)$/gmu)];
+  const last = starts.at(-1);
+  const phase = stderr.split(/\r?\n/u).filter(line => line.startsWith("reader:")).map(line => line.slice(7))
     .findLast(value => queryPhases.includes(value)) ?? "unobserved";
+  return last ? `${phase} starts=${starts.length} workerMs=${last[1]} powershellMs=${last[2]} compileStartMs=${last[3]} compileEndMs=${last[4]}` : phase;
 }
 
 function backupReceipt(stderr: string, stopOffset: number) {
@@ -245,6 +251,9 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   const fake = pathToFileURL(join(folder, "app", "fake-keyring.js")).href;
   const hook = `import { registerHooks } from "node:module";
     import { subscribe } from "node:diagnostics_channel";
+    subscribe("relay.windows.reader-startup", times => {
+      if (/^(?:[0-9]{1,6}|-)(?:,(?:[0-9]{1,6}|-)){3}$/u.test(times)) process.stderr.write("startup:" + times + "\\n");
+    });
     subscribe("relay.windows.process-query", event => {
       if (${JSON.stringify(queryPhases)}.includes(event)) process.stderr.write("reader:" + event + "\\n");
     });
@@ -303,7 +312,7 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   });
   expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
   const receipt = backupReceipt(stderr, stopOffset);
-  expect(receipt, receipt).toBeUndefined();
+  expect(receipt, receipt && receipt + " reader=" + readerPhase(stderr.slice(stopOffset))).toBeUndefined();
   expect(readPendingShutdownBackup(workspace)?.size, "Packaged shutdown left a pending backup").toBeUndefined();
   expect(existsSync(backupDirectory), "Packaged dashboard skipped the profile backup").toBe(true);
   expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);

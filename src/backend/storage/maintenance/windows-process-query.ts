@@ -6,6 +6,7 @@ $ProgressPreference = "SilentlyContinue"
 $stage = 10
 trap { exit $stage }
 $stage = 55
+if ($hosted) { [Console]::WriteLine("compiling") }
 Add-Type -TypeDefinition @'
 ${commandReader}
 '@
@@ -99,7 +100,7 @@ if ($result -eq "mapped") { exit 45 }
 [Console]::Write($result)
 `;
 
-export const queryLoop = "$hosted = $true\n" + processScript + String.raw`
+export const queryLoop = '$hosted = $true\n[Console]::WriteLine("powershell")\n' + processScript + String.raw`
 while ($null -ne ($request = [Console]::ReadLine())) {
   $parts = $request.Split(":")
   if ($parts.Count -ne 3) { exit 10 }

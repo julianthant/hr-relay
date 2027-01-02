@@ -164,12 +164,19 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
     const { profileRoot, file } = await setup(resources);
     resources.defer((await visitor(file, true)).stop);
     const activity = channel("relay.windows.process-query");
+    const startup = channel("relay.windows.reader-startup");
+    const times: unknown[] = [];
+    const observe = (event: unknown) => { times.push(event); };
+    startup.subscribe(observe);
+    resources.defer(() => { startup.unsubscribe(observe); });
     const phases: unknown[] = [];
     const record = (event: unknown) => { phases.push(event); };
     activity.subscribe(record);
     resources.defer(() => { activity.unsubscribe(record); });
     const result = await withWindowsQueryHost(async () => windowsCommandState(profileRoot, "synthetic"));
     assert.deepEqual(phases, ["compiled", "query"]);
+    assert.equal(times.length, 1);
+    assert.match(String(times[0]), /^\d+,\d+,\d+,\d+$/u);
     assert.equal(result, "command");
   });
 

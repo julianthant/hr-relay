@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { MessagePort, parentPort, workerData } from "node:worker_threads";
 import { z } from "zod";
+import { machineMonotonicMs } from "../../../rules/time/clock.js";
 import { queryLoop } from "./windows-process-query.js";
 
 if (parentPort !== null) {
@@ -9,7 +10,11 @@ if (parentPort !== null) {
   });
   const parent = parentPort;
   const startup = z.instanceof(Int32Array).parse(workerData);
-  Atomics.store(startup, 1, 1);
+  function mark(index: number) {
+    const elapsed = (Math.floor(machineMonotonicMs()) - Atomics.load(startup, 5)) >>> 0;
+    Atomics.store(startup, index, Math.max(1, elapsed));
+  }
+  mark(1);
   function signalStartup(status: 1 | 55 | -1) {
     if (Atomics.compareExchange(startup, 0, 0, status) === 0) Atomics.notify(startup, 0);
   }
@@ -39,18 +44,29 @@ if (parentPort !== null) {
     if (child.exitCode === null && !child.killed) child.kill();
   }
 
+  const markers = ["powershell", "compiling", "compiled"];
+  let marker = 0;
+  function readStartup() {
+    while (output.includes("\n")) {
+      const expected = markers[marker] + "\r\n";
+      if (!output.startsWith(expected)) return abort();
+      output = output.slice(expected.length);
+      mark(marker + 2);
+      if (++marker === markers.length) {
+        if (output) return abort();
+        compiled = true;
+        signalStartup(1);
+        return;
+      }
+    }
+  }
+
   function read(chunk: string) {
     if (failed) return;
     output += chunk;
     if (output.length > 1024 * 1024) return abort();
+    if (!compiled) return readStartup();
     if (!output.includes("\n")) return;
-    if (!compiled) {
-      if (output !== "compiled\r\n") return abort();
-      compiled = true;
-      output = "";
-      signalStartup(1);
-      return;
-    }
     const prefix = String(serial) + ":";
     if (!pending || !output.startsWith(prefix) || !output.endsWith("\r\n") || output.indexOf("\n") !== output.length - 1) return abort();
     const value = output.slice(prefix.length, -2);
