@@ -30,7 +30,7 @@ afterEach(() => {
   vi.doUnmock("../../electron/dashboard-window.js");
   vi.doUnmock("../../src/backend/storage/windows-private-path.js");
   vi.resetModules();
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function installation() {
