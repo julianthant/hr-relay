@@ -57,10 +57,10 @@ export function LogFeedPadding({ children }: { children: ReactNode }) {
   return <div className="min-w-0 flex-1 overflow-hidden px-4 pb-6 pt-5">{children}</div>;
 }
 
-export function LogTimelineSkeleton() {
+export function LogTimelineSkeleton({ stepCount = 4 }: { stepCount?: number }) {
   return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-2">
     <div className="log-strip">
-      {Array.from({ length: 4 }, (_, index) => <div key={index} className="log-cell">
+      {Array.from({ length: stepCount }, (_, index) => <div key={index} className="log-cell">
         <div className="group">
           <SkeletonText className="w-2/3 text-caption" />
           <Skeleton className="h-2.5" />

@@ -409,6 +409,9 @@ and refreshes and list remounts do not repeat the initial scroll. No selection s
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
+While the first Logs snapshot is loading, the timeline skeleton has one cell per step in the selected
+run's served Queue pipeline. With no matching row or an empty pipeline, it has four placeholder cells.
+
 A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
 failures stay rendered when their log blocks scroll out of view.
 
