@@ -108,9 +108,9 @@ it('refuses a delayed mapping Save after an identical competing Save commits and
   assert.equal(winner.version, first.version + 1);
   assert.deepEqual(encodeEditableWorkbook(winner.workbook), encodeEditableWorkbook(mapped));
   const journal = store.journal(id);
-  assert.deepEqual(journal.map(receipt => receipt.state), ['applied']);
+  assert.deepEqual(journal.map(receipt => [receipt.state, receipt.version]), [['applied', winner.version]]);
 
-  await adapter.reconcileSave(id, () => true);
+  assert.deepEqual(await adapter.reconcileSave(id, () => true), { state: 'confirmed', version: winner.version });
   assert.equal(adapter.draft(id)?.phase, 'saved');
   assert.deepEqual(encodeEditableWorkbook(adapter.draft(id)?.document), encodeEditableWorkbook(winner.workbook));
   assert.deepEqual(store.read(id), winner);
@@ -125,6 +125,7 @@ it('refuses a delayed mapping Save after an identical competing Save commits and
   const delivered = store.journal(id);
   assert.equal(delivered.length, 2);
   assert.deepEqual(delivered[0], journal[0]);
+  assert.notEqual(delivered[1].operationId, journal[0].operationId);
   expect(delivered[1]).toMatchObject({ state: 'refused', reason: 'version-conflict', version: winner.version, changes: [] });
   assert.equal(store.hasQueuedOperation(id), false);
   assert.equal(writes.length, 1);
