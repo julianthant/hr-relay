@@ -25,7 +25,7 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = fa
   assert.ok(surface.surfaceKind === "operation");
   if (partial) {
     assert.deepEqual(queueMemberRollup(surface, []), {
-      total: 3, terminal: 1, failed: 0, failedRecords: 0, missing: { loaded: 0, total: 2, failed: 0 },
+      total: members.length + 2, terminal: members.length, failed: 0, failedRecords: 0, missing: { count: 2, terminal: 0, failed: 0 },
     });
   } else if (skipped) assert.deepEqual(rollupLine(queueMemberRollup(surface, [])), { done: `${MEMBER_WELL_LINES} of ${members.length} done`, rest: ["1 skipped"] });
   const markup = renderToStaticMarkup(createElement(GroupMemberList, {
@@ -34,7 +34,7 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = fa
     handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenRoster },
   }));
   if (partial) {
-    assert.match(markup, />0 of 2 attempts loaded</u);
+    assert.match(markup, />2 not loaded yet</u);
     assert.deepEqual([...markup.matchAll(/data-queue-record-id="([^"]*)"/gu)].map(match => match[1]), members.map(member => member.record.recordId));
   }
   return markup;

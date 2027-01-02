@@ -6,7 +6,6 @@ import { cn } from "../../lib/class-names.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
-import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
@@ -161,8 +160,8 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
   return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
 }
 
-function LoadedNote({ loaded, total }: Readonly<{ loaded: number; total: number }>) {
-  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{loaded} of {plural(total, "attempt")} loaded</span>;
+function LoadedNote({ count }: Readonly<{ count: number }>) {
+  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{count} not loaded yet</span>;
 }
 
 export function GroupMemberList({
@@ -196,9 +195,10 @@ export function GroupMemberList({
   const factLabel = memberFactLabel(shown, runs, state.selectedRunId);
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
-  const canOpenRoster = !batch && handlers.onOpenRoster !== undefined && canViewAllMembers(rollup.total, ordered);
+  const canOpenRoster = !batch && handlers.onOpenRoster !== undefined &&
+    canViewAllMembers(rollup.missing ? surface.memberRollup.total : rollup.total, ordered);
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
-    {group.fold !== "folded" && rollup.missing !== undefined && <LoadedNote loaded={rollup.missing.loaded} total={rollup.missing.total} />}
+    {group.fold !== "folded" && ordered.length > 0 && rollup.missing !== undefined && <LoadedNote count={rollup.missing.count} />}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>

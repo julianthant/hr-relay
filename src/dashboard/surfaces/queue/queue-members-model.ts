@@ -5,7 +5,7 @@ import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type ProposedStatus } from "../shared/status/status-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { expandsMembers, memberAttempt, memberAttempts, missingAttempts } from "./queue-items-model.js";
+import { expandsMembers, hasMissingFailure, memberAttempt, memberAttempts, missingAttempts } from "./queue-items-model.js";
 import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
@@ -102,9 +102,8 @@ export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["statu
 
 export const countedMember = (line: QueueMemberLine): boolean => line.kind === "record" || !line.contextOnly;
 
-function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
-  return MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
-}
+const byTier = (a: QueueMemberLine, b: QueueMemberLine) =>
+  MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
 
 export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
   if ("kind" in surface) return surface.items.map(item => ({ kind: "run" as const, key: item.key, item })).sort(byTier);
@@ -112,10 +111,12 @@ export function queueMemberLines(surface: MemberOwner, members: readonly QueueSu
     const line = { kind: "run" as const, key: JSON.stringify([surface.runId, item.key]), item };
     const run = item.representative;
     if (!expandsMembers(run)) return [line];
-    const nested = queueMemberLines(run, membersOf?.get(run.runId) ?? [], membersOf);
+    const children = membersOf?.get(run.runId) ?? [];
+    const nested = queueMemberLines(run, children, membersOf);
     const statuses = nested.map(memberLineStatus);
     const problem = OWN_STATUS_WINS.includes(run.status) || run.status === "partial";
-    if (memberAttempt(item).needsSaveAnswer || (problem && !statuses.includes(run.status))) return [line, ...nested];
+    if (memberAttempt(item).needsSaveAnswer) return [line, ...nested];
+    if (problem && !statuses.includes(run.status)) return [{ ...line, contextOnly: run.status === "failed" && hasMissingFailure(run, children) }, ...nested];
     const actions = actionsAt(run.actions, "footer").length > 0 && (problem || statuses.every(status => status === "done"));
     if (item.attempts.length > 1 || run.warnings.state === "present" || actions) return [{ ...line, contextOnly: true }, ...nested];
     return [...nested];
@@ -133,9 +134,7 @@ function recordLines(surface: OperationSurfaceWire, members: readonly QueueSurfa
   }));
 }
 
-function accessibleName(name: string, workflow: string, status: string): string {
-  return `${name}, ${workflow}, ${status.toLowerCase()}`;
-}
+const accessibleName = (name: string, workflow: string, status: string) => `${name}, ${workflow}, ${status.toLowerCase()}`;
 
 function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
   const spec = PROPOSED_STATUS[paused ? "queued" : status];
@@ -182,18 +181,20 @@ export function queueMemberRollup(surface: MemberOwner, members: readonly QueueS
     partial?: boolean; skipped?: number; unavailable?: number; missing?: ReturnType<typeof missingAttempts> } {
   const missing = "kind" in surface ? undefined : missingAttempts(surface, members, membersOf);
   const lines = queueMemberLines(surface, members, membersOf).filter(countedMember);
-  if (!("kind" in surface) && missing !== undefined) {
-    const failedRecords = lines.filter(line => line.kind === "record" && memberLineStatus(line) === "failed").length;
-    return { ...surface.memberRollup, missing, failedRecords };
-  }
   const statuses = lines.map(line => {
     if (line.kind === "run") return isTerminalQueueStatus(line.item.representative.status) ? memberAttempt(line.item).status : line.item.representative.status;
     return line.needsSaveAnswer ? line.member.target.status : queueMemberStatus(line.member).status;
   });
+  const terminal = statuses.filter(isTerminalQueueStatus).length, failed = statuses.filter(status => status === "failed").length;
+  if (missing !== undefined) {
+    const failedRecords = lines.filter((line, index) => line.kind === "record" && statuses[index] === "failed").length;
+    return { total: lines.length + missing.count, terminal: terminal + missing.terminal,
+      failed: missing.failed + failed - failedRecords, missing, failedRecords };
+  }
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
-  return { missing, total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
+  return { missing, total: statuses.length, terminal,
     partial: statuses.includes("partial"), skipped: count("skipped"), unavailable: count("unavailable"),
-    failed: statuses.filter(status => status === "failed").length, interrupted: statuses.filter(status => status === "interrupted").length,
+    failed, interrupted: statuses.filter(status => status === "interrupted").length,
     cancelled: statuses.filter(status => status === "cancelled").length };
 }

@@ -1,3 +1,4 @@
+import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { isQueueMember, isQueueTopLevel } from "../../../models/dashboard/queue-parent.js";
 import type { OperationSurfaceWire, QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
@@ -43,33 +44,43 @@ export function expandsMembers(member: QueueSurfaceWire): member is OperationSur
   return member.surfaceKind === "operation" && (member.memberRunIds.length > 0 || (member.recordMembers?.members.length ?? 0) > 0);
 }
 
-type MissingAttempts = { loaded: number; total: number; failed: number };
+type MissingAttempts = { count: number; terminal: number; failed: number };
 
 export function memberAttempts(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[]) {
   const covered = new Set(surface.recordMembers?.runIds);
   const expected = new Set(surface.memberRunIds.filter(id => !covered.has(id)));
   const loaded = members.filter(member => member.parent?.runId === surface.runId && expected.has(member.runId));
-  return { items: groupQueueAttempts(loaded), loaded: loaded.length, total: expected.size };
+  return { items: groupQueueAttempts(loaded), loaded, total: expected.size };
+}
+
+export function hasMissingFailure(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[]): boolean {
+  if (!surface.memberRollup.failed) return false;
+  const { loaded, total } = memberAttempts(surface, members);
+  const covered = surface.memberRollup.total - total;
+  return loaded.length < total && surface.memberRollup.failed > covered + loaded.filter(run => run.status === "failed").length;
 }
 
 export function missingAttempts(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[],
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>): MissingAttempts | undefined {
   const { items, loaded, total } = memberAttempts(surface, members);
-  const gaps = { loaded: 0, total: 0, failed: 0 };
+  const gaps = { count: 0, terminal: 0, failed: 0 };
   for (const { representative } of items) {
     if (!expandsMembers(representative)) continue;
     const nested = missingAttempts(representative, membersOf?.get(representative.runId) ?? [], membersOf);
     if (nested === undefined) continue;
-    gaps.loaded += nested.loaded;
-    gaps.total += nested.total;
+    gaps.count += nested.count;
+    gaps.terminal += nested.terminal;
     gaps.failed += nested.failed;
   }
-  if (loaded < total) {
-    gaps.loaded += loaded;
-    gaps.total += total;
-    gaps.failed = Math.max(gaps.failed, surface.memberRollup.failed);
+  if (loaded.length < total) {
+    const ended = loaded.filter(run => isTerminalQueueStatus(run.status)).length;
+    const covered = surface.memberRollup.total - total;
+    gaps.count += total - loaded.length;
+    gaps.terminal += Math.max(0, Math.min(total - loaded.length, surface.memberRollup.terminal - covered - ended));
+    const failed = items.filter(item => item.representative.status === "failed").length;
+    gaps.failed += Math.max(0, surface.memberRollup.failed - failed);
   }
-  return gaps.total === 0 ? undefined : gaps;
+  return gaps.count === 0 ? undefined : gaps;
 }
 
 export function memberAttempt(item: QueueItemGroup, selectedRunId?: string): QueueSurfaceWire {

@@ -11,19 +11,38 @@ import { queueMemberRollup } from "../../../../src/dashboard/surfaces/queue/queu
 import { group, NOW, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 const { host, render, show } = queueSectionsHost();
 
-it("counts a retried member once when all attempts load and keeps the failed attempt selectable", async () => {
+it.each(["done", "failed"])("keeps the nested member total when the last %s page loads", async state => {
+  const [parent, other, document] = group(10, "August", "running", [["Other", "running"], ["Document", "failed"]]);
+  const [nested, failed, done, last] = group(12, "Document", "failed", [["Filing", "failed"], ["Form", "done"], ["Check", "done"]]);
+  assert.ok(parent && document && other && nested && failed && done && last);
+  const rows = [parent, other, QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent,
+    ...documentAction(7, "Review document", "Check the document") }),
+    done, state === "done" ? failed : last];
+  const wells = [queueItemKey(parent)];
+  await render(rows.filter(row => row !== other), { wells });
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 4 ended · 1 failed");
+  assert.equal(host.querySelector("[data-queue-members] > span")?.textContent, "2 not loaded yet");
+  await render(rows, { wells });
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 4 ended · 1 failed");
+  assert.equal(host.querySelector("[data-queue-members] > span")?.textContent, "1 not loaded yet");
+  await render([...rows, state === "done" ? last : failed], { wells });
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 4 ended · 1 failed");
+  assert.doesNotMatch(host.textContent ?? "", /loaded/iu);
+});
+
+it("counts a loaded retry once and keeps the failed attempt selectable", async () => {
   const [parent, latest, sibling, failed] = group(10, "August", "done", [["Ann", "done"], ["Ben", "done"], ["Ann", "failed"]]);
   assert.ok(parent && latest && sibling && failed);
   const replacement = QueueSurfaceWireSchema.parse({ ...latest, itemId: failed.itemId, attempt: 2 });
   const wells = [queueItemKey(parent)];
   await render([parent, failed, replacement], { wells });
-  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
   assert.match(host.textContent ?? "", /1 failed/u);
 
   const rows = [parent, failed, sibling, replacement];
   await render(rows, { wells });
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
-  assert.doesNotMatch(host.textContent ?? "", /failed|members loaded/iu);
+  assert.doesNotMatch(host.textContent ?? "", /failed|loaded/iu);
   assert.ok(host.querySelector(`[data-demo-row-id="${replacement.runId}"]`));
   assert.ok(host.querySelector(`[data-demo-row-id="${sibling.runId}"]`));
   await render(rows, { wells, selectedRunId: failed.runId });
@@ -31,17 +50,17 @@ it("counts a retried member once when all attempts load and keeps the failed att
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
 });
 
-it("counts a current retry alongside a nested inline group only after its child loads", async () => {
+it("counts a current retry alongside a nested inline group before and after its child loads", async () => {
   const [parent, latest, failed, document] = group(10, "August", "done", [["Ann", "done"], ["Ann", "failed"], ["Document", "done"]]);
   const [nested, child] = group(13, "Document", "done", [["Page", "done"]]);
   assert.ok(parent && latest && failed && document && nested && child);
   const replacement = QueueSurfaceWireSchema.parse({ ...latest, itemId: failed.itemId, attempt: 2 });
   const rows = [parent, failed, replacement, QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent })];
   await render(rows);
-  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
   await render([...rows, child], { wells: [queueItemKey(parent)] });
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 done");
-  assert.doesNotMatch(host.textContent ?? "", /failed|members loaded/iu);
+  assert.doesNotMatch(host.textContent ?? "", /failed|loaded/iu);
   assert.ok(host.querySelector(`[data-demo-row-id="${child.runId}"]`));
 });
 
@@ -52,13 +71,14 @@ it("keeps a missing nested failure visible even when retry attempts fill the app
     QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent }), page];
   const wells = [queueItemKey(parent)];
   await render(rows, { wells });
-  assert.match(host.textContent ?? "", /1 of 2 attempts loaded/u);
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.equal(host.querySelector("[data-queue-members] > span")?.textContent, "1 not loaded yet");
   assert.match(host.textContent ?? "", /1 failed/u);
   assert.equal(queueCards(rows).byRun.get(parent.runId)?.status, "failed");
   await render([...rows, missing], { wells });
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
   assert.match(host.textContent ?? "", /1 failed/u);
-  assert.doesNotMatch(host.textContent ?? "", /attempts loaded/u);
+  assert.doesNotMatch(host.textContent ?? "", /loaded/u);
 });
 
 it("counts shared records separately from retries and keeps an uncovered sibling visible", async () => {
@@ -80,7 +100,8 @@ it("counts shared records separately from retries and keeps an uncovered sibling
   assert.doesNotMatch(host.textContent ?? "", /failed|loaded/iu);
   const mixed = QueueSurfaceWireSchema.parse({ ...nested, parent: document.parent, recordMembers });
   await render([...rows, mixed], { wells });
-  assert.match(host.textContent ?? "", /0 of 1 attempt loaded/u);
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "4 of 4 ended");
+  assert.equal(host.querySelector("[data-queue-members] > span")?.textContent, "1 not loaded yet");
   assert.match(host.textContent ?? "", /failed/u);
   await render([...rows, mixed, sibling], { wells });
   assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "4 of 4 ended");
@@ -253,14 +274,14 @@ it("keeps a failed filing separate from served attempts until the last sibling l
   const partial = queueMemberRollup(parent, []);
   assert.deepEqual(queueMemberRollup(parent, [], new Map()), partial);
   assert.deepEqual(queueMemberRollup(parent, [save, filed], new Map([[parent.runId, [save, filed]]])), partial);
-  assert.deepEqual(partial, { total: 3, terminal: 3, failed: 0, failedRecords: 1, missing: { loaded: 0, total: 1, failed: 0 } });
+  assert.deepEqual(partial, { total: 3, terminal: 3, failed: 0, failedRecords: 1, missing: { count: 1, terminal: 1, failed: 0 } });
   const wells = [queueItemKey(parent)];
   await render([parent, save, filed], { wells });
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed record");
-  assert.match(host.textContent ?? "", /0 of 1 attempt loaded/u);
+  assert.equal(host.querySelector("[data-queue-members] > span")?.textContent, "1 not loaded yet");
   await render([parent, save, filed, sibling], { wells });
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed");
-  assert.doesNotMatch(host.textContent ?? "", /attempt loaded/u);
+  assert.doesNotMatch(host.textContent ?? "", /loaded/u);
 });
 
 it("includes a completed group's warning in the card and accessible sentence without repeating live progress", async () => {

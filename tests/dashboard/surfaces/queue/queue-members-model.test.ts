@@ -117,13 +117,13 @@ describe("queue member status", () => {
     assert.equal(memberTarget(member).target.runId, opened === "own" ? member.target.runId : member.filing.current.runId);
   });
 
-  it("keeps all ten filing records and the failed filing beside the served counts while one sibling is missing", () => {
+  it("keeps all ten filing records and the failed filing in the member count while one sibling is missing", () => {
     const { surface, members } = batchOf(LIVE_STATES.map(([state]) => ({ ...SAVED, state })), true);
     const lines = queueMemberLines(surface, []);
     assert.equal(lines.length, members.length);
     assert.deepEqual(new Set(lines.map(line => line.kind === "record" && line.member)), new Set(members));
     assert.deepEqual(queueMemberRollup(surface, []), {
-      total: 3, terminal: 1, failed: 0, failedRecords: 1, missing: { loaded: 0, total: 1, failed: 0 },
+      total: 11, terminal: 3, failed: 0, failedRecords: 1, missing: { count: 1, terminal: 0, failed: 0 },
     });
   });
 
