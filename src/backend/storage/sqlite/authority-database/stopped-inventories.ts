@@ -11,7 +11,7 @@ import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../../admission/process-root.js";
-import { provedAbsentWriteAttempts } from "./activity-reads.js";
+import { provedAbsentWriteAttempts } from "../../../../rules/write-safety/settled-absence.js";
 import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { inspectionTableNames, readIntPragma, readMetaRow } from "../authority-connection.js";
 import { timelineEvidenceRepositories } from "../authority-run-evidence.js";

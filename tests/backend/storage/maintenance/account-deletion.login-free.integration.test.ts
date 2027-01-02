@@ -227,7 +227,11 @@ async function pendingLogoutInventory(condition: SaveCase) {
   const restore = machine.machine.beginOfflineMaintenance();
   const stopped = machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
   try { return AuthorityDatabase.stopped.readProfileMaintenanceInventory(stopped); }
-  finally { restore.release(); stopped.release(); owner.release(); }
+  finally {
+    restore.release();
+    stopped.release();
+    owner.release();
+  }
 }
 
 it.each(saveCases)("checks a retryable save in the pending logout inventory with %s", async condition => {

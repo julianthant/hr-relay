@@ -1,5 +1,5 @@
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { provedAbsentWriteAttempts } from "../sqlite/authority-database/activity-reads.js";
+import { provedAbsentWriteAttempts } from "../../../rules/write-safety/settled-absence.js";
 import { authenticateStoredWriteResolution, readRunPages, timelineEvidenceRepositories } from "../sqlite/authority-run-evidence.js";
 import { runRecordFromRow } from "../sqlite/run-record-row.js";
 import { readUnresolvedRestoreWrites } from "../sqlite/restore-write-fences.js";
