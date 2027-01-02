@@ -1012,8 +1012,9 @@ control and body content. Back to app closes Settings and has the accessible nam
 `Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the
 keyboard. The rail remains available while served fields load/fail. Search
 targets the exact field/disclosure, supports keyboard traversal, and announces missing targets.
-Section scroll positions are retained within the mounted page. Unsaved and uncertain settings drafts
-participate in exit and unload guards.
+Section scroll positions are retained within the mounted page. Selecting a field in search scrolls to
+it, including when it is selected again. Opening Settings from the Run dialog without a target focuses
+the page content. Unsaved and uncertain settings drafts participate in exit and unload guards.
 
 | Group | Pages |
 | --- | --- |
