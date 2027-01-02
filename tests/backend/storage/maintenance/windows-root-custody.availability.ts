@@ -114,7 +114,10 @@ export function checkAntimalwareCensus(
   const level = typeof mode === "number" ? String(mode) : "8";
   const other = `|43:124:${level}:DefenderSessionHelper.exe`;
   const entries: number[] = [];
-  const step = () => { entries.push(calls.mock.calls.length); return undefined; };
+  const step = () => {
+    entries.push(calls.mock.calls.length);
+    return undefined;
+  };
   if (mode === "stable" || mode === "start and stop") {
     calls.mockReturnValue(answer(antivirus));
     if (mode === "start and stop") calls.mockReturnValueOnce(answer("")).mockReturnValueOnce(answer(antivirus)).mockReturnValueOnce(answer(""));
