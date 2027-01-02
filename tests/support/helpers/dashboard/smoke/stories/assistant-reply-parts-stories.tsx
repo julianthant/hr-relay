@@ -62,7 +62,7 @@ const HIDDEN = "Runs in a hidden browser, screenshots off.", VISIBLE = "Runs in 
 const optionsOf = (line: string): AssistantProposalFact[] => [{ label: "Browser", value: line === VISIBLE ? "Visible" : "Hidden", line }, { label: "Screenshots", value: line === VISIBLE ? "On" : "Off", line }];
 const REAL: AssistantProposalFact = { label: "Saves", value: "Yes", line: "Runs for real and saves.", saves: true };
 const READS: AssistantProposalFact = { label: "Saves", value: "Nothing", line: "Reads data and saves nothing." };
-const STOPS: AssistantProposalFact = { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." };
+const STOPS: AssistantProposalFact = { label: "Saves", value: "Nothing", line: "Stops before the commit: Check Pending Terminations." };
 const PDF: AssistantProposalFact[] = [{ label: "OnBase filing", value: "On", line: "File to OnBase." }, { label: "Roster", value: "New hires fall.xlsx", line: "Roster · New hires fall.xlsx" }];
 type Asked = Readonly<{ label: string; dryRun?: boolean; items: readonly (readonly string[])[]; facts: AssistantProposalFact[] }>;
 const askedParts = ({ label, dryRun = false, items, facts }: Asked) => [
