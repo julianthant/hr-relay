@@ -106,6 +106,14 @@ export const assistantActivity = {
     showPhase(phase, was);
     return release;
   },
+  createReporter(): (phase: AssistantTurnPhase) => () => void {
+    let previous: AssistantTurnPhase | undefined;
+    return phase => {
+      const was = previous;
+      previous = phase;
+      return assistantActivity.report(phase, was);
+    };
+  },
   get: () => activity,
 };
 
