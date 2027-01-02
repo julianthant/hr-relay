@@ -35,14 +35,14 @@ const uncertain = "The run may have started, check the Queue first";
 const savedRows = () => [...dialog()?.querySelectorAll('table[aria-label="Saved spreadsheet rows"] tbody tr') ?? []].map(row => row.textContent);
 const hireRow = `People · Row 2${JOURNEY_HIRE_EMAIL}`;
 
-async function chooseHireRoster(relay: Pick<Session, "press" | "waitFor">) {
+async function chooseHireRoster(relay: Pick<Session, "press" | "waitFor">, firstRow = hireRow) {
   await relay.press(() => document, /^Start run$/u);
   await relay.press(dialog, /^Onboarding$/u);
   const mode = await relay.waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="radio"][name^="Hire mode-"][value="rehire"]'), "Rehire");
   await act(async () => { mode.click(); });
   await relay.waitFor(() => buttonsIn(document).find(node => node.textContent === "Add spreadsheet" && !node.disabled), "the saved roster picker");
   await chooseReference("Hire roster");
-  await relay.waitFor(() => savedRows()[0] === hireRow ? true : undefined, "the saved hire row");
+  await relay.waitFor(() => savedRows()[0] === firstRow ? true : undefined, "the saved hire row");
   assert.ok(mode.isConnected && mode.checked);
 }
 
@@ -202,10 +202,67 @@ function RefreshCatalog() {
 }
 const refreshableComposition = { ...PRODUCT_WORKFLOW_COMPOSITION, harness: { Host: RefreshCatalog } };
 const worksheetChoices = () => [...document.querySelectorAll('[aria-label="Hire roster worksheets"] [role="menuitemcheckbox"]')];
+const NEWER_EMAIL = "newer@example.test";
+type Roster = Awaited<ReturnType<Session["importSpreadsheet"]>>;
+
+async function saveNewerWorksheet(client: Session["client"], roster: Roster) {
+  const { version, workbook } = await client.workbookOpen(roster.libraryId);
+  const [people] = workbook.sheets;
+  const [header, hire] = people.rows;
+  const newer = { ...people, id: "newer", name: "New intake",
+    rows: [header, { ...hire, cells: [{ value: NEWER_EMAIL }, ...hire.cells.slice(1)] }] };
+  const changed = await client.workbookSave(roster.libraryId, version, { ...workbook, sheets: [people, newer] });
+  assert.equal(changed.version, roster.expectedVersion + 1);
+  const compatible = (await client.workbookCompatibility()).workflows.find(flow => flow.workflowId === "onboarding");
+  assert.deepEqual(compatible?.sources.map(source => source.sheetName), ["People", "New intake"]);
+  return changed.version;
+}
+
+async function readWorksheetMenu(relay: Pick<Session, "press" | "waitFor">, trigger: RegExp) {
+  await relay.press(dialog, trigger);
+  const choices = worksheetChoices().map(choice => [choice.textContent, choice.getAttribute("aria-checked")]);
+  const search = document.querySelector('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await relay.waitFor(() => worksheetChoices().length === 0 ? true : undefined, "the worksheet menu to close");
+  return choices;
+}
+
+async function startSavedHire(relay: Pick<Session, "press" | "waitFor" | "stored">, trace: ReturnType<typeof tracePlans>,
+  { roster, name, email }: Readonly<{ roster: Roster; name: string; email: string }>) {
+  await relay.press(dialog, /^Next$/u);
+  await relay.press(dialog, /^Start live run$/u);
+  await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+  assert.deepEqual(trace.requests.map(request => [request.submissions, request.workbookReferences]), [[
+    [{ email, mode: "rehire" }],
+    [{ ...roster, selectedRow: { sheetId: roster.sheetId, rowId: "row-2" } }],
+  ]]);
+  assert.deepEqual(trace.plans.flatMap(plan => plan.planned).map(planned => planned.workbookReferences?.map(reference => [reference.version, reference.worksheets])),
+    [[[roster.expectedVersion, [{ sheetId: roster.sheetId, name }]]]]);
+  const [run] = relay.stored.runs();
+  assert.ok(run);
+  assertQueued(relay.stored, run.runId);
+}
+
+it("starts a fresh Rehire from the newest worksheet when two compatible worksheets are already saved", async () => {
+  const relay = await world.open(undefined, capturedAt);
+  relay.worker.removeDuoSetup();
+  const roster = await relay.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
+    rows: [[JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null]] });
+  assert.equal((await relay.client.readProfileSession()).state, "active");
+  const expectedVersion = await saveNewerWorksheet(relay.client, roster);
+  const trace = tracePlans();
+  const newerRow = `New intake · Row 2${NEWER_EMAIL}`;
+  await relay.show(undefined, undefined, queueDay);
+  await chooseHireRoster(relay, newerRow);
+  assert.deepEqual(await readWorksheetMenu(relay, /^Hire roster worksheets, New intake$/u), [["New intake", "true"], ["People", "false"]]);
+  assert.deepEqual(savedRows(), [newerRow]);
+  await startSavedHire(relay, trace, { roster: { ...roster, sheetId: "newer", expectedVersion }, name: "New intake", email: NEWER_EMAIL });
+}, 180_000);
 
 it("keeps the first default worksheet, its rows and its plan when a newer worksheet becomes compatible before Start", async () => {
   const relay = await world.open(undefined, capturedAt);
-  const { client, stored } = relay;
+  const { client } = relay;
   relay.worker.removeDuoSetup();
   const roster = await relay.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
     rows: [[JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null]] });
@@ -217,39 +274,13 @@ it("keeps the first default worksheet, its rows and its plan when a newer worksh
     await loadLazyPages();
     await chooseHireRoster(relay);
 
-    const { version, workbook } = await client.workbookOpen(roster.libraryId);
-    const [people] = workbook.sheets;
-    const [header, hire] = people.rows;
-    const newer = { ...people, id: "newer", name: "New intake",
-      rows: [header, { ...hire, cells: [{ value: "newer@example.test" }, ...hire.cells.slice(1)] }] };
-    const changed = await client.workbookSave(roster.libraryId, version, { ...workbook, sheets: [people, newer] });
-    assert.equal(changed.version, roster.expectedVersion + 1);
-    const compatible = (await client.workbookCompatibility()).workflows.find(flow => flow.workflowId === "onboarding");
-    assert.deepEqual(compatible?.sources.map(source => source.sheetName), ["People", "New intake"]);
-
+    const expectedVersion = await saveNewerWorksheet(client, roster);
     await relay.press(() => document, /^Refresh catalog$/u);
-    await relay.press(dialog, /^Hire roster worksheets, People$/u);
-    assert.deepEqual(worksheetChoices().map(choice => [choice.textContent, choice.getAttribute("aria-checked")]),
-      [["New intake", "false"], ["People", "true"]]);
-    const search = document.querySelector('input[aria-label="Find a worksheet"]');
-    assert.ok(search);
-    await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
-    await relay.waitFor(() => worksheetChoices().length === 0 ? true : undefined, "the worksheet menu to close");
+    assert.deepEqual(await readWorksheetMenu(relay, /^Hire roster worksheets, People$/u), [["New intake", "false"], ["People", "true"]]);
     await relay.waitFor(() => buttonsIn(document).find(node => node.textContent === "Next" && !node.disabled), "the saved rows to be read again");
     assert.deepEqual(savedRows(), [hireRow]);
 
-    await relay.press(dialog, /^Next$/u);
-    await relay.press(dialog, /^Start live run$/u);
-    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
-    assert.deepEqual(trace.requests.map(request => [request.submissions, request.workbookReferences]), [[
-      [{ email: JOURNEY_HIRE_EMAIL, mode: "rehire" }],
-      [{ ...roster, expectedVersion: changed.version, selectedRow: { sheetId: roster.sheetId, rowId: "row-2" } }],
-    ]]);
-    assert.deepEqual(trace.plans.flatMap(plan => plan.planned).map(planned => planned.workbookReferences?.map(reference => [reference.version, reference.worksheets])),
-      [[[changed.version, [{ sheetId: roster.sheetId, name: "People" }]]]]);
-    const [run] = stored.runs();
-    assert.ok(run);
-    assertQueued(stored, run.runId);
+    await startSavedHire(relay, trace, { roster: { ...roster, expectedVersion }, name: "People", email: JOURNEY_HIRE_EMAIL });
   } finally {
     await screen.dispose();
   }
