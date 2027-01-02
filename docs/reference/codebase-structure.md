@@ -255,7 +255,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/queries/run-detail/receipts-failures.ts` | Serves receipts and failures. Private `failure-evidence.ts` verifies diagnostic bundles, `failure-progress.ts` derives the last completed action and visible field, and `failure-retry.ts` decides whether Retry step is served and names an earlier unresolved save. |
 | `runs/queries/run-detail/` | Read `read-lane.ts` for panel dispatch and `receipts-failures.ts` for retained evidence. `gate-park.ts` owns section admission, command actions and identity and Saved answers. `run-gate.ts` projects open and settled gates. `hire-review.ts` and `reference-review.ts` handle review choices and answers. `identity-gate-evidence.ts` authenticates checkpoints and `identity-gate-detail.ts` presents candidates. `parked-write.ts` verifies parked writes, serves a cancelled save question and names a multi-save refusal, and `parked-write-decision.ts` presents resolution choices. |
 | `runs/queries/daily-records.ts` | Reads a bounded profile selection and its worksheet counts. It applies grouped filters and stable order before paging and binds both to the digest shared with exports. `daily-records-search.ts` filters the read rows by person name or proven employee ID. `daily-records-population.ts` uses the indexed Activity population and classifies batch members. `daily-records-ocr.ts` reuses the Queue's authenticated record presentation, including retained older Emergency Contact runs. `ocr-record-facts.ts` keeps the discarded, lookup and page facts from that same presentation. `daily-records-subject.ts` reads person, job and document facts through the workflow's Records declaration. `daily-records-evidence.ts` classifies lifecycle and receipt actions against declared uploads, and returns unknown for a cancelled run whose save is still unresolved. `models/dashboard/daily-records.ts` defines the loopback response. |
-| `runs/queries/run-logs.ts` | Admits run notes and spans. `run-log-snapshots.ts` retains pages and `run-log-rows.ts` projects operator fields and rows. |
+| `runs/queries/run-logs.ts` | Admits run notes and spans. `run-log-snapshots.ts` retains pages and `run-log-rows.ts` projects operator fields and checks CRM archive paths against the acknowledged publication. |
 | `runs/queries/search.ts` | Coordinates cross-date search. `search-tokens.ts` signs and validates selections and `search-pages.ts` projects results and replays prior pages. |
 | `runs/queries/stored-notification.ts` | Supplies neutral notification summaries for retired workflows. |
 | `runs/start/plan.ts` | Plans entries in submission order. `plan-input.ts` parses each entry and binds its workbook sources. |
@@ -790,7 +790,8 @@ In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, lo
 `served-fixtures/` builds queue state and outcomes and runs scripted workflows with their workbook references.
 The run-start dialog harness uses `run-start-dialog-fixtures.ts` for data and `run-start-dialog-controls.ts` for interactions.
 The state gallery is under `tests/smoke/`. In that folder, `dashboard-workflow-trace.smoke.ts` registers
-the workflow cases and uses `document-traces.ts` and `employment-traces.ts` for their Playwright callbacks.
+the workflow cases and uses `crm-document-traces.ts`, `document-traces.ts` and `employment-traces.ts`
+for their Playwright callbacks.
 `live-update-probes.ts` observes requests and stream events.
 `skeleton-measurements.ts` records browser frames and checks loading indicators and layout.
 `tests/perf/` holds performance checks. The dashboard fixture uses `dashboard-run-seed.ts` to enqueue and claim runs,

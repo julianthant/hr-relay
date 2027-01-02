@@ -292,7 +292,13 @@ projector and resolves the configured documents directory from the source run's 
 configuration snapshot. The named artifact sink validates the artifact and destination filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
 links to an absent destination before head/ack settlement. Existing files, directories and symlinks
 refuse; even byte-identical unowned destinations are collisions. A run cannot register a second named
-output. The zip's folder membership belongs to the producing workflow; publication preserves its bytes.
+output. The workflow chooses the folders inside each ZIP. Publication preserves its bytes.
+
+CRM Document Download saves each worksheet ZIP under the run ID in `paths.onboardingDocsDir`.
+The checkpoint retains the worksheet paths. The verified publication manifest records the paths
+under the documents directory. Logs compares its digest and byte count with the manifest for
+that run. When the verified artifact is the original task manifest, Logs shows its exact paths
+without adding a run folder.
 
 `createXlsxRetentionSink` in `xlsx-retention-sink.ts` owns the four-column layout `stableKey`, `keyValues`, `record`, `projectedAt`. It upserts by stable key and verifies the current head and retained bytes before writing. Existing unowned files, missing recorded files, symbolic-link destinations, and changed bytes refuse. A head-hash conflict preserves the operator file and writes the intended update beside it as `.pending-<outboxId>.xlsx`.
 

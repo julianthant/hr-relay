@@ -261,7 +261,9 @@ publication-conflict protocol; a completed acknowledgment replays without touchi
 For several document destinations, return `collectionArtifactOutput(writer, files)`, where each file
 contains a validated `relativePath` and retained artifact. Use one blocking `documents-file` projection
 keyed by the collection's `artifact.sha256`. The helper retains an exact manifest; publication verifies
-it and every member's bytes, stages the files, and prepares that manifest before publishing members.
+it and every member's bytes, stages the files and prepares the destination manifest before linking
+members. For CRM worksheet archives the destination manifest prefixes each relative path with
+the source run ID. Other collections use the task manifest directly.
 Relative path segments follow the safe filename rules; duplicate destinations, conflicting parents,
 symlink parents within the collection and existing destination files refuse. The configured
 documents directory must itself be a real directory. An alias in its existing parent path can resolve

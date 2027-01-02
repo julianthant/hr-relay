@@ -17,12 +17,20 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
-| CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
+| CRM Document Download | Downloads onboarding PDFs for a batch of people and saves one ZIP per worksheet | CRM | Read only |
 
 "Running" means I use it for real work today. "In review" means the workflow is built and on the
 dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
 touches real records. "Dry run only" means the dashboard offers it, but Relay refuses every live
-start. "Built" means the code is there and the dashboard does not offer it yet.
+start. "Read only" means Relay can read the external system and save files locally.
+
+In Start, I choose **CRM Document Download**, enter employee IDs or email addresses in one batch
+and select saved onboarding worksheets with email and name columns. If several rows match, I
+choose the right row in Logs. Relay reads CRM without changing it. There is no dry run.
+
+I open the finished run in Queue, then **Package worksheet archives** in Logs. **Archive path in
+Documents** shows where to find each ZIP under the configured onboarding documents folder.
+Each run has its own folder, so another download keeps the first ZIP.
 
 Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,
