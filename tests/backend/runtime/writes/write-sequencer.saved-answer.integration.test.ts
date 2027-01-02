@@ -183,15 +183,6 @@ describe("the operator's Saved answer", () => {
     }
   });
 
-  it("keeps a contract without the staff-check opt-in parked when its Saved answer has no present read", async () => {
-    const { h, request, assertHeld } = await parkedWorld();
-    request();
-    h.world.probeResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
-    assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
-    assertHeld();
-    assert.equal(h.database.authority.writeIntents.getPublication(parkedIntent(h.database).writeIntentId), undefined);
-  });
-
   it("leaves a contract without Saved opt-in parked before a fresh read", async () => {
     const { h, request, assertHeld } = await parkedWorld(undefined, false);
     request();

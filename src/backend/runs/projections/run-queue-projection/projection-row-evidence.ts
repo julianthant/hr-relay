@@ -1,5 +1,6 @@
 import { I9CheckCanonicalInput } from "../../../../models/workflows/i9-check/input.js";
 import { approvedI9Employee } from "../../../../rules/i9-check/retention.js";
+import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
@@ -13,6 +14,19 @@ import type { StoredQueueFact } from "../../../storage/sqlite/run-state-facts.js
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
+
+const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
+  ["approve-records", "Approve the records"],
+  ["hire-review", "Review the hire"],
+  ["identity-approval", "Approve or reject the match"],
+  ["roster-choice", "Pick the roster row"],
+  ["worksheet-row-choice", "Pick the rows"],
+  ["document-row-choice", "Pick the rows"],
+]);
+
+export function gateCardLine(gateId: string): string {
+  return GATE_CARD_LINES.get(gateId) ?? (referenceComparisonForGate(gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
+}
 
 export function damageCardLine(message: string | undefined): string | undefined {
   return message === SAVE_ANSWER_HOLD ? "Save unverified. Do not save again" : message;

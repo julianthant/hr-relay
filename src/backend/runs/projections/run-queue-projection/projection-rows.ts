@@ -2,7 +2,6 @@ import { inquiryCheck } from "../inquiry-check.js";
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
 import { DAMAGED_ENDING, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
@@ -15,7 +14,7 @@ import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
-  damageCardLine, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
+  damageCardLine, gateCardLine, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import { notStarting } from "./projection-row-startup.js";
@@ -37,14 +36,6 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
-const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
-  ["approve-records", "Approve the records"],
-  ["hire-review", "Review the hire"],
-  ["identity-approval", "Approve or reject the match"],
-  ["roster-choice", "Pick the roster row"],
-  ["worksheet-row-choice", "Pick the rows"],
-  ["document-row-choice", "Pick the rows"],
-]);
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
   if (descriptor === undefined) return false;
@@ -267,9 +258,7 @@ function cardLine({ lifecycle, envelope }: RunRecord, row: PreparedRow): string 
   if (envelope.workflow === "oath-upload" && lifecycle.state === "parked-write") return "Check the ticket and PDF in ServiceNow";
   if (envelope.workflow === "oath-upload" && failure?.code === "RUN_READ_BACK_FAILED") return "File the ServiceNow inquiry by hand";
   if (lifecycle.state === "parked-write") return "Confirm the save";
-  if (lifecycle.state === "parked-gate") {
-    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
-  }
+  if (lifecycle.state === "parked-gate") return gateCardLine(lifecycle.gateId);
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
   return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
