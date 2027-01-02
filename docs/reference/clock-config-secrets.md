@@ -522,6 +522,8 @@ Offline restore replaces SQLite only. It preserves current canonical head/key/ge
 and mode bits. Windows loads pinned Koffi only when a native operation is needed and observes NTFS
 owner SIDs, DACLs, file identity and reparse metadata through native handles. Null, malformed or
 unsupported ACLs, uncertain identities and all reparse points refuse. Security observations are fresh.
+Each native binding reuses one type descriptor for the 8-byte owner SID and DACL headers and decodes
+the header bytes again on every read.
 
 Application paths require the current token's owner SID. Private access is limited to that SID,
 SYSTEM and Administrators; private directories also require safe inheritable ACEs. The `group-write`

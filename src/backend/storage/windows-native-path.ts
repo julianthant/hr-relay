@@ -82,16 +82,21 @@ type Handles = ReturnType<typeof nativeHandles>;
 
 function nativeSecurity({ koffi, processHandle, openToken, tokenInformation }: Bindings,
   { usingHandle, resource }: Handles) {
-  function bytes(pointer: bigint, size: number): Buffer {
-    const value: unknown = koffi.decode(pointer, koffi.array("uint8", size, "Buffer"));
+  let headerType: ReturnType<typeof koffi.array> | undefined;
+  function bytes(pointer: bigint, size: number, type = koffi.array("uint8", size, "Buffer")): Buffer {
+    const value: unknown = koffi.decode(pointer, type);
     requireFact(Buffer.isBuffer(value) && value.length === size, "native-buffer-unproved");
     return Buffer.from(value);
   }
+  function header(pointer: bigint): Buffer {
+    headerType ??= koffi.array("uint8", 8, "Buffer");
+    return bytes(pointer, 8, headerType);
+  }
   function sid(pointer: unknown): string {
     requireFact(typeof pointer === "bigint" && pointer !== 0n, "native-sid-missing");
-    const header = bytes(pointer, 8);
-    requireFact(header[0] === 1 && header[1] <= 15, "malformed-sid");
-    return parseWindowsSid(bytes(pointer, 8 + header[1] * 4));
+    const head = header(pointer);
+    requireFact(head[0] === 1 && head[1] <= 15, "malformed-sid");
+    return parseWindowsSid(bytes(pointer, 8 + head[1] * 4));
   }
   function currentUser(): string {
     const output: unknown[] = [null];
@@ -107,10 +112,10 @@ function nativeSecurity({ koffi, processHandle, openToken, tokenInformation }: B
       return parseWindowsSid(buffer.subarray(offset, offset + size));
     });
   }
-  return { currentUser, bytes, sid };
+  return { currentUser, bytes, header, sid };
 }
 
-function decodeSecurity({ kernel, control, free }: Bindings, { bytes, sid }: ReturnType<typeof nativeSecurity>) {
+function decodeSecurity({ kernel, control, free }: Bindings, { bytes, header, sid }: ReturnType<typeof nativeSecurity>) {
   function parseSecurity(owner: unknown[], dacl: unknown[], descriptor: unknown[], attributes: Buffer): WindowsSecurity {
     requireFact(typeof descriptor[0] === "bigint" && descriptor[0] !== 0n, "native-security-descriptor-missing");
     const allocation = { pointer: descriptor[0], library: kernel };
@@ -120,7 +125,7 @@ function decodeSecurity({ kernel, control, free }: Bindings, { bytes, sid }: Ret
       requireFact(typeof dacl[0] === "bigint" && dacl[0] !== 0n, "native-null-dacl");
       const flags = [0], revision = [0];
       requireFact(control(descriptor[0], flags, revision) !== 0 && (flags[0] & 4) !== 0, "native-dacl-missing");
-      const head = bytes(dacl[0], 8), size = head.readUInt16LE(2);
+      const head = header(dacl[0]), size = head.readUInt16LE(2);
       requireFact(size >= 8, "malformed-dacl");
       observed = { owner: sid(owner[0]), directory: (attributes.readUInt32LE(0) & 0x10) !== 0,
         aces: parseWindowsAcl(bytes(dacl[0], size)) };
