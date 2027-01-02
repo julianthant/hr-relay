@@ -46,6 +46,7 @@ import * as roots from "../../../../src/backend/storage/maintenance/windows-root
 import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import * as restore from "../../../../src/backend/storage/maintenance/startup-store-restore.js";
+vi.mock("../../../../src/backend/app/host/backend-entry.js", async original => (await import("../../../support/windows-worker-bundle.js")).bundledWorkerEntry(original));
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
   it("releases unfinished backup tracing without replacing a later query hook", checkTraceCleanup);

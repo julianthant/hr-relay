@@ -493,6 +493,16 @@ compiler and configuration. Worker threads and child processes started by `worke
 loader file their parent runs on, so a dashboard in a test child does not compile its modules again.
 Product launch commands and the explicit tsx serialization test keep tsx.
 
+On Windows the same setup also builds the backend bundle once per run with `buildBackend`, the
+build `npm run build` uses, into a new `dist/windows-test-workers-*` folder. Teardown removes it,
+so no bundle survives into another run. `tests/support/windows-worker-bundle.ts` owns the build.
+A Windows native file opts in with one `vi.mock` of `backend-entry.js` that wraps the real
+module. Backup inspection, the Windows query reader, the log writer, the witness writer and the
+storage doctor then start from the bundle. Every other entry, and every child process, still
+starts from source. Spies on `backendEntry` keep wrapping the real function, and main-thread
+spies on `Worker` still see every worker. Worker threads keep the parent's loader flag, which
+passes the bundled JavaScript through unchanged.
+
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,
 sets the volume root to mode `755`, creates a `0700` directory on it, and prints that path. The

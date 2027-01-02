@@ -26,7 +26,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 ] as const;
 
 const TEST_ONLY_ENVIRONMENT_KEYS = [
-  "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
+  "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT", "RELAY_TEST_WORKER_BUNDLE",
   "CI", "INTEGRATION_RUN", "RUNNER_TEMP", "PR_BODY",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
@@ -58,6 +58,7 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
   RELAY_TEST_NATIVE: ["vitest.config.ts", "tests/architecture/tooling/guard-manifest.test.ts"],
   RELAY_TEST_TIME_SCALE: ["tests/support/time-scale.ts"],
   RELAY_TEST_PROCESS_IMPORT: ["tests/support/compiled-process.ts", "tests/support/compiled-process-setup.ts"],
+  RELAY_TEST_WORKER_BUNDLE: ["tests/support/windows-worker-bundle.ts"],
   CI: ["scripts/bench/speed-profile.ts"],
   INTEGRATION_RUN: ["scripts/test/affected-tests.ts"],
   RUNNER_TEMP: ["scripts/test/affected-tests.ts"],
