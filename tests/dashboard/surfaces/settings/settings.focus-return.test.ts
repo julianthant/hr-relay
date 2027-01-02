@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { act, createElement, useState } from "react";
 import { afterEach, it, onTestFinished, vi } from "vitest";
 import { useSettingsFormFocus } from "../../../../src/dashboard/surfaces/settings/editor/settings-autosave-model.js";
-import type { RunStartDialogProps } from "../../../../src/dashboard/surfaces/run-start/run-start-dialog-model.js";
 import { parseRoute } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { active, dashboardServer, start } from "../../app/startup/startup-harness.js";
 import { DOCUMENT, JOB_END_DATE, mountReopenable, settingsClient, settingsPage } from "./settings.editor-harness.js";
@@ -72,25 +71,20 @@ it("restores separate scroll positions when switching between General and Accoun
   await visit("general", 211);
 });
 
-vi.mock("../../../../src/dashboard/surfaces/run-start/run-launch.js", () => ({
-  RunLaunchHost({ settingsFix, hidden }: Pick<RunStartDialogProps, "settingsFix" | "hidden">) {
-    if (hidden || !settingsFix) return null;
-    return createElement("button", { id: "run-settings", onClick: () => settingsFix.open("general") }, "Open Settings");
-  },
-}));
-
 async function openSettings(fromRun: boolean) {
   const app = await start({
     "/api/v1/profile/state": () => Response.json(active),
     "/api/v1/settings/editable": () => Response.json(DOCUMENT),
-  }, dashboardServer(), fromRun ? "/?start=1" : "/");
+  }, dashboardServer(), fromRun ? "/?start=1&settings=general&settingsFrom=run" : "/");
   onTestFinished(() => app.stop());
-  const trigger = await vi.waitFor(() => {
-    const button = document.getElementById(fromRun ? "run-settings" : "settings-gear");
-    assert.ok(button);
-    return button;
-  });
-  await act(async () => { trigger.focus(); trigger.click(); });
+  if (!fromRun) {
+    const gear = await vi.waitFor(() => {
+      const button = app.host.querySelector<HTMLElement>("#settings-gear");
+      assert.ok(button);
+      return button;
+    });
+    await act(async () => { gear.focus(); gear.click(); });
+  }
   await vi.waitFor(() => {
     const content = document.getElementById("dashboard-settings-content");
     assert.ok(content && content.closest("[hidden], [inert]") === null);
