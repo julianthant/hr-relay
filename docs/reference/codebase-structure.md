@@ -791,8 +791,8 @@ In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, lo
 `served-fixtures/` builds queue state and outcomes and runs scripted workflows with their workbook references.
 The run-start dialog harness uses `run-start-dialog-fixtures.ts` for data and `run-start-dialog-controls.ts` for interactions.
 The state gallery is under `tests/smoke/`. In that folder, `dashboard-workflow-trace.smoke.ts` registers
-the workflow cases and uses `crm-document-traces.ts`, `document-traces.ts` and `employment-traces.ts`
-for their Playwright callbacks.
+the workflow cases and uses `crm-document-traces.ts`, `document-traces.ts`, `employment-traces.ts`
+and `i9-traces.ts` for their Playwright callbacks.
 `live-update-probes.ts` observes requests and stream events.
 `skeleton-measurements.ts` records browser frames and checks loading indicators and layout.
 `tests/perf/` holds performance checks. The dashboard fixture uses `dashboard-run-seed.ts` to enqueue and claim runs,
