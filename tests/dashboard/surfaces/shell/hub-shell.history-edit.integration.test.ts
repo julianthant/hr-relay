@@ -200,7 +200,12 @@ it("keeps a peer save when a delayed local draft reaches storage before Delete",
     assert.ok(restored !== null);
     expect(restored.value).toBe("Peer composer");
     expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: "Peer draft", composer: "Peer composer" });
+    const beforeTyping = writes.length;
     await typeDraft("Reviewed text");
+    expect(writes.slice(beforeTyping)).toEqual([{
+      operation: "draft", conversationId: CHAT, previous: { draft: peerDraft.draft, composer: peerDraft.composer },
+      draft: "Reviewed text", composer: "Reviewed text",
+    }]);
     expect((await client.assistantConversation(CHAT)).composer).toBe("Reviewed text");
     await click('#hub-panel-assistant [aria-label="History"]');
     await click('[aria-label="Delete chat Saved chat"]');
