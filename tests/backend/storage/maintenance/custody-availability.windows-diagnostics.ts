@@ -51,7 +51,7 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   let compiles = 0;
   const query = (event: unknown) => {
     if (event === "compiled") compiles++;
-    phases[phases.length - 1].calls++;
+    else phases[phases.length - 1].calls++;
   };
   const refusal = channel("relay.windows.backup-refusal");
   const record = (stage: unknown) => { phases[phases.length - 1].stage = maskedStage(stage); };
@@ -98,7 +98,7 @@ export const childDiagnostics = `
     const { profileProcessQuery } = await import("./src/backend/storage/maintenance/process-closure.ts");
     const { custodyFailureStage } = await import("./src/backend/storage/maintenance/windows-root-custody.ts");
     let calls = 0, stage, matched = false, injected = false;
-    channel("relay.windows.process-query").subscribe(() => { calls++; });
+    channel("relay.windows.process-query").subscribe(event => { if (event === "query") calls++; });
     const query = profileProcessQuery.spawnSync;
     profileProcessQuery.spawnSync = function (...args) {
       calls++;

@@ -24,7 +24,7 @@ it("reports only fixed Windows query failures without changing command or mappin
     [result("", 64), "64"], [result("", 65), "65"], [result("", 66), "66"], [result("", 67), "67"],
     [result("", 68), "68"], [result("", 69), "69"], [result("", 70), "70"], [result("", 71), "71"],
     [result("", 72), "72"], [result("", 73), "73"], [result("", 74), "74"], [result("", 75), "75"],
-    [result("", 76), "malformed"],
+    [result("", 76), "malformed"], [result("", 56), "malformed"], [result("retry:57"), "malformed"],
   ] as const) {
     const calls = query.mock.calls.length;
     query.mockReturnValueOnce(answer);
@@ -33,7 +33,7 @@ it("reports only fixed Windows query failures without changing command or mappin
     assert.deepEqual(outcomes, [expected]);
     assert.equal(query.mock.calls.length, calls + 1);
   }
-  for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("retry:60"), "retry"], [result("retry:62"), "retry"], [result("clear"), { protected: "clear" }]] as const) {
+  for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("retry:56"), "retry"], [result("retry:60"), "retry"], [result("retry:62"), "retry"], [result("clear"), { protected: "clear" }]] as const) {
     query.mockReturnValueOnce(answer);
     assert.deepEqual(windowsCommandState("private", "private", () => assert.fail()), expected);
   }

@@ -41,6 +41,7 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     $command = [CommandReader]::Read($p.ProcessId, $created)
     $failure = [CommandReader]::Failure
     if ($failure -like "CloseHandle:*") { exit 37 }
+    if ($failure -eq "ProcessExiting:258") { return "retry:56" }
     if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess|WaitForSingleObject):") { exit 38 }
     if ([CommandReader]::Exited) { continue }
   }
@@ -80,6 +81,7 @@ if ($owners -notcontains $PID -or $owners -notcontains $relayPid) { exit 42 }
 $stage = 43
 $prefix = $volume + $root.Substring(2) + '\'
 try { $mapped = [CommandReader]::Mapped($owners, $starts, $prefix) } catch {
+  if ([CommandReader]::Stage -in 50,51,52 -and [CommandReader]::Failure -eq "ProcessExiting:258") { return "retry:56" }
   if ([CommandReader]::Stage -eq 60) { return "retry:60" }
   if ([CommandReader]::Stage -eq 62 -and [CommandReader]::Vanished) { return "retry:62" }
   exit ([CommandReader]::Stage)

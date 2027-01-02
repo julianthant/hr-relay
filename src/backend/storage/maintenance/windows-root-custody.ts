@@ -5,6 +5,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { loadCustodyNative } from "../windows-backup-handles.js";
 import { type QueryOutcome, windowsCommandState } from "./process-closure.js";
+import { WindowsQueryStartupError } from "./windows-query-host.js";
 
 type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "unproved";
@@ -13,6 +14,7 @@ type Stage = "inventory" | "process-query" | `process-query ${QueryOutcome}` | "
 const stages = new WeakMap<Error, Stage>();
 
 export function custodyFailureStage(error: Error) {
+  if (error instanceof WindowsQueryStartupError) return `process-query ${error.stage}` as const;
   return stages.get(error);
 }
 

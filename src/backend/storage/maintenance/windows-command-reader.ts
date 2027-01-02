@@ -34,7 +34,11 @@ public static class CommandReader {
         else if (!GetExitCodeProcess(handle, out code)) Fail("GetExitCodeProcess", Marshal.GetLastWin32Error());
         else {
             uint wait = WaitForSingleObject(handle, 0);
-            if (wait != 0 && (wait != 258 || code != 259)) {
+            if (wait == 258 && code != 259) {
+                Fail("ProcessExiting", 258);
+                return false;
+            }
+            if (wait != 0 && wait != 258) {
                 Fail("WaitForSingleObject", -1);
                 return false;
             }
@@ -179,6 +183,7 @@ public static class CommandReader {
     }
     public static bool Mapped(uint[] owners, System.Collections.Generic.Dictionary<uint, long> starts, string root) {
         Stage = 50;
+        Failure = null;
         Protected = "";
         Vanished = false;
         var handles = new IntPtr[owners.Length];

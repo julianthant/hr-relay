@@ -1,4 +1,3 @@
-import { withWindowsQueryHost } from "./windows-query-host.js";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
@@ -12,7 +11,9 @@ import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { backupIdentity, linkedAttempt, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
+import { withWindowsQueryHost } from "./windows-query-host.js";
 import { custodyFailureStage, LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
+
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
   if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
   else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
@@ -97,10 +98,7 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   const held = () => {
     machine.machine.assertOfflineMaintenance(operation);
     machine.checks.assertStateRoot(root);
-    if (!checked) {
-      census();
-      checked = true;
-    }
+    if (!checked) { census(); checked = true; }
   };
   const scope: Scope = { root, active: true, held, census, checkFolder, sources: new Map() };
   try {

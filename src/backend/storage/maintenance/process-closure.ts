@@ -1,7 +1,7 @@
-import { currentWindowsQueryHost } from "./windows-query-host.js";
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { currentWindowsQueryHost } from "./windows-query-host.js";
 import { singleQuery } from "./windows-process-query.js";
 
 const censusSupported = () => process.platform === "darwin";
@@ -35,7 +35,7 @@ export function windowsCommandState(root: string, volume: string, report?: (outc
   if (result.status === 45 && result.stdout === "") return "mapped";
   if (result.status !== 0) return unproved(queryOutcomes.find(stage => Number(stage) === result.status) ?? "malformed");
   if (result.stdout === "mapped") return "mapped";
-  if (result.stdout === "retry:60" || result.stdout === "retry:62") return "retry";
+  if (result.stdout === "retry:56" || result.stdout === "retry:60" || result.stdout === "retry:62") return "retry";
   if (!/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(result.stdout)) return unproved("malformed");
   return { protected: result.stdout };
 }

@@ -591,13 +591,16 @@ against new visitors or authorize a later write.
 
 When a process exits during a command query, Relay checks the process ID and creation time on the
 same handle and requires a [signalled process object](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject).
-A failed identity check, wait or handle close blocks the operation. An owner missing from the
+A final exit code before the signal breaks the clear streak. A failed identity check, wait or
+handle close blocks the operation. An owner missing from the
 command snapshot or two process opens that both report an invalid process ID break the clear
 streak. Access denial alone never qualifies for that retry.
 
-During a Windows backup, one PowerShell process compiles the reader in memory. Every request
-takes a fresh command and owner snapshot and checks mappings again. Relay closes the host when
-the backup scope ends. No compiled reader is loaded from a persistent cache.
+Before backup work begins, one PowerShell process compiles the reader in memory. Startup and
+each request have separate ten-second deadlines. Every request takes a fresh command and owner
+snapshot and checks mappings again. Relay closes the host when the backup scope ends. If the
+worker fails to exit within ten seconds, Relay terminates it and reports failure. No compiled
+reader is loaded from a persistent cache.
 
 The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
 to process IDs and creation times. It compiles the reader before listing processes and opens the
