@@ -50,7 +50,9 @@ it('uses the displayed revision on the first manual rename after a saved local a
   assert.deepEqual(w.server.writes.at(-1), { operation: 'rename', conversationId: chat.id, expectedRevision: revision, title: 'Reviewed chat' });
   const stored = await w.server.client.assistantConversation(chat.id);
   assert.equal(stored.title, 'Reviewed chat');
-  assert.deepEqual(stored.messages.map(message => message.text), ['Synthetic reply']);
+  assert.deepEqual(stored.messages.map(message => message.payload.parts), [
+    [{ kind: 'text', runs: [{ kind: 'plain', text: 'Synthetic reply' }] }],
+  ]);
 });
 
 it('creates one chat for an empty profile and keeps rename, select, drafts and clear on the served rows', async () => {
