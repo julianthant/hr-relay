@@ -19,7 +19,7 @@ afterEach(async () => {
   await world.cleanup();
 }, 60_000);
 
-type Relay = Awaited<ReturnType<typeof world.open>>;
+type Relay = Omit<Awaited<ReturnType<typeof world.open>>, "restart">;
 
 const checkCard = () => document.querySelector<HTMLFormElement>(`[data-decision-state="parked"] form[aria-label="${TITLE}"]`);
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
