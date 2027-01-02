@@ -110,7 +110,11 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   useEffect(() => {
     const id = requestedFocus ?? cards[0]?.record.id;
     const owner = JSON.stringify([runId, id]);
-    if (focused.current !== owner || fullscreenId !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
+    if (focused.current !== owner || fullscreen !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
+    if (fullscreen !== undefined) {
+      focused.current = owner;
+      return;
+    }
     if (focused.current === owner) {
       recoverControl(body.current, control, discarded);
       return;
@@ -120,7 +124,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
       focused.current = owner;
     });
     return () => cancelAnimationFrame(frame);
-  }, [runId, requestedFocus, cards, fullscreenId, discarded, control]);
+  }, [runId, requestedFocus, cards, fullscreen, discarded, control]);
   return {
     body, fullscreen, fullscreenRef,
     setFullscreen: setFullscreenId,
