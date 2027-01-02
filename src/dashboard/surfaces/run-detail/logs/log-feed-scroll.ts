@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { FeedOpening, LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
+import { useReadingPlace, useScrollerNode } from "./log-feed-scroller.js";
 import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, type LogEdge, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
@@ -68,27 +69,30 @@ function startJump([scroller, list, headings, entryTargets, jumpFrame, place]: S
 function useInitialStepScroll([scroller, list, headings, , , place]: ScrollRefs, visual: readonly LogStep[], { stepId: initialStepId, arrival }: FeedOpening, windowed: boolean) {
   const settled = useRef<number>(undefined);
   const listHeight = useRef(0);
+  const { placed, keep } = useReadingPlace(settled);
   const skip = () => { settled.current = arrival; };
   const open = () => {
-    if (settled.current === arrival || initialStepId === null) return;
+    const root = scroller.current;
+    if (settled.current === arrival || initialStepId === null || !root) return;
     if (initialStepId === undefined) {
+      placed.current = 0;
       skip();
       return;
     }
-    const root = scroller.current;
-    if (!root) return;
     if (windowed) {
       if (!list.current || !listHeight.current) return;
       const index = visual.findIndex(step => step.id === initialStepId);
       if (index < 0) throw new Error("log-initial-step-missing");
       skip();
       list.current.scrollToIndex({ index, align: "start" });
+      placed.current = root.scrollTop;
       return;
     }
     const section = headings.current.get(initialStepId)?.closest("section");
     if (!section) throw new Error("log-initial-step-missing");
     skip();
     place(() => placeViewport(root, section));
+    placed.current = root.scrollTop;
   };
   useEffect(() => {
     if (!windowed) listHeight.current = 0;
@@ -98,7 +102,7 @@ function useInitialStepScroll([scroller, list, headings, , , place]: ScrollRefs,
     listHeight.current = height;
     open();
   };
-  return { heightChanged, skip };
+  return { heightChanged, skip, keep };
 }
 
 function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogReach, stops: readonly number[], measureEnd: () => void) {
@@ -132,23 +136,6 @@ function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogRea
   return { near, heights, look, lookAgain, onFocus };
 }
 
-function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: () => void) {
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
-  const attachScroller = useCallback((node: HTMLDivElement | null) => {
-    scroller.current = node;
-    setViewport(node);
-    if (node === null) return undefined;
-    const observer = new ResizeObserver(resized);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      scroller.current = null;
-      setViewport(null);
-    };
-  }, [scroller, resized]);
-  return { viewport, attachScroller };
-}
-
 export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops: readonly number[], opens: FeedOpening) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const [atEnd, setAtEnd] = useState(true);
@@ -163,8 +150,8 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops:
     look(put);
   };
   const refs: ScrollRefs = [scroller, list, headings, entryTargets, jumpFrame, place];
-  const { viewport, attachScroller } = useScrollerNode(scroller, lookAgain);
   const opening = useInitialStepScroll(refs, visual, opens, reach === "listed");
+  const { viewport, attachScroller } = useScrollerNode(scroller, lookAgain, opening.keep);
   useEffect(() => () => cancelJump(jumpFrame), []);
   const reveal = (find: () => Element | null | undefined) => {
     cancelJump(jumpFrame);

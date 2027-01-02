@@ -392,10 +392,10 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
     await relay.waitFor(() => confirmDialog() === null || undefined, "the confirmed failure to close");
     const trigger = () => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]');
-    const menu = await relay.waitFor(trigger, "More actions");
+    const menu = await relay.waitFor(trigger, "More actions"), region = () => document.querySelector('[aria-label="Selected run logs"]'), pressedIn = region();
     await act(async () => { menu.click(); });
     const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun").catch(cause => {
-      throw new Error(`More actions ${JSON.stringify({ events, focus: focus(), sameTrigger: trigger() === menu, expanded: menu.ariaExpanded })}`, { cause });
+      throw new Error(`More actions ${JSON.stringify({ events, focus: focus(), sameTrigger: trigger() === menu, sameRegion: region() === pressedIn, expanded: menu.ariaExpanded })}`, { cause });
     });
     assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
     const parked = relay.stored.parkedWrites();

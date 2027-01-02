@@ -5,7 +5,7 @@ import { TooltipProvider as TooltipProvider_m0 } from '../../../../src/dashboard
 import { act as act_m0,createElement as createElement_m0 } from 'react';
 import { createRoot as createRoot_m0 } from 'react-dom/client';
 import { afterEach as afterEach_m0,beforeEach as beforeEach_m0,describe,it as it_m0 } from 'vitest';
-import { LogPanel as LogPanel_m0 } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
+import { LogPanel as LogPanel_m0, type LogPanelBody } from '../../../../src/dashboard/surfaces/run-detail/log-panel.js';
 import type { LogStep as LogStep_m0 } from '../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js';
 import { FilingAttemptLinks, MemberRunControls } from '../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js';
 import type { DashboardActionHandler } from '../../../../src/dashboard/surfaces/shared/actions/actions.js';
@@ -180,6 +180,36 @@ afterEach_m0(_afterEachFixture1);
       await typeInto(input, 'identity');
       await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 2)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
+    } finally { await act_m0(async () => root.unmount()); host.remove(); }
+  });
+
+  it_m0('keeps the same More actions button and its open menu while the ended run reloads its logs', async () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot_m0(host);
+    const header = { rerun: { label: 'Rerun', run: vi.fn() } };
+    const loading: LogPanelBody = { content: createElement_m0('p', null, 'Loading logs') };
+    const render = (status: string, body: LogPanelBody) => act_m0(async () => root.render(createElement_m0(TooltipProvider_m0, null, createElement_m0(LogPanel_m0, {
+      title: 'Jordan', steps: body === loading ? [] : steps, timeline: [], header: { ...header, status }, body,
+    }))));
+    const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+    const rerun = () => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Rerun');
+    try {
+      await render('Running', { live: true });
+      const pressed = trigger();
+      assert_m0(pressed);
+      await act_m0(async () => {
+        pressed.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      assert_m0.ok(rerun());
+      for (const body of [loading, { live: false }]) {
+        await render('Failed', body);
+        assert_m0.equal(trigger(), pressed);
+        assert_m0.equal(pressed.getAttribute('aria-expanded'), 'true');
+        assert_m0.ok(rerun());
+      }
+      assert_m0.match(host.textContent ?? '', /Employee match/);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
 
