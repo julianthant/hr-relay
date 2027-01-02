@@ -240,6 +240,7 @@ it("keeps the verified page and records the rejected sibling without filing proo
   assert.ok(failedResult);
   const failure = terminalEvidenceResult(failedResult);
   assert.ok(failure?.kind === "failed-evidence");
+  assert.ok(failed.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
   assert.equal(failure.authorization.failureId, failed.lifecycle.failureId);
   assert.deepEqual(writeIntents.listByRun(failed.envelope.runId), []);
   const [intent] = writeIntents.listByRun(verified.envelope.runId);
