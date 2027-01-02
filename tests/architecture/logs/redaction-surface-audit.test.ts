@@ -3,11 +3,16 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vitest";
+import { z } from "zod";
 import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { RunPanelBatchSchema } from "../../../src/models/dashboard/run-panel-batch.js";
 import { EditableSettingsWireSchema } from "../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
-import { auditRedactedProducers, decidableLeaves, REDACTION_SURFACES, redactedProducerSites, SURFACE_LEAF_ORIGINS } from "./helpers/redaction-surface-audit.js";
+import { auditSurfaceOrigins, prepareSurfaceOriginAudit } from "./helpers/redaction-surface-audit/origin-audit.js";
+import {
+  auditRedactedProducers, decidableLeaves, REDACTION_SURFACES, redactedProducerSites,
+  surfaceLeaves, SURFACE_LEAF_ORIGINS, type SurfaceLeafOrigin,
+} from "./helpers/redaction-surface-audit.js";
 
 test.each([
   { id: "wire/run-detail", file: "run-detail", schema: RunDetailWireSchema },
@@ -116,4 +121,34 @@ test("reports every raw producer assignment when several share one source line",
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("reads each surface once per sweep and audits changed schemas afresh", () => {
+  const schema = z.strictObject({ note: z.string() });
+  const surfaces = ["first", "second"].map(id => ({
+    id, schema, module: "src/models/dashboard/workbooks.ts", egress: "operator-loopback" as const,
+  }));
+  const origins: SurfaceLeafOrigin[] = surfaces.map(({ id }) => ({
+    surface: id, path: "note", origin: "repository-authored",
+  }));
+  let reads = 0;
+  const readLeaves = (input: z.ZodType) => {
+    reads += 1;
+    return surfaceLeaves(input);
+  };
+  const audit = prepareSurfaceOriginAudit(surfaces, readLeaves);
+  for (const omitted of origins) {
+    const remaining = origins.filter(entry => entry !== omitted);
+    const missing = audit(remaining);
+    assert.deepEqual(missing, auditSurfaceOrigins(surfaces, remaining));
+    assert.equal(missing.length, 1);
+    assert.ok(missing[0]?.includes(omitted.surface));
+  }
+  assert.deepEqual(audit(origins), []);
+  assert.equal(reads, surfaces.length);
+  const changed = surfaces.map(surface => ({ ...surface, schema: schema.extend({ added: z.string() }) }));
+  const violations = prepareSurfaceOriginAudit(changed, readLeaves)(origins);
+  assert.deepEqual(violations, auditSurfaceOrigins(changed, origins));
+  assert.equal(violations.length, changed.length);
+  assert.equal(reads, surfaces.length + changed.length);
 });
