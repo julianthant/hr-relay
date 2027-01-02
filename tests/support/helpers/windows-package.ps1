@@ -45,15 +45,18 @@ $probe = {
         Where-Object { $_.UninstallString -like "*$install\*" }
     if (@($entry).Count -ne 1) { exit 14 }
     function Protect-Text([string]$text) {
-        if ($text -match 'token|key|passw|secret|credential|authorization|bearer|cookie|session|://|-----BEGIN|-----END') { return '[redacted]' }
+        if ($text -match '(?:token|key|passw\w*|secret|credential|authorization|cookie)["'']?\s*[=:]|bearer\s|-----BEGIN|-----END') { return '[redacted]' }
         $text = $text -replace [regex]::Escape($profileRoot), '[profile]' -replace [regex]::Escape((Split-Path $profileRoot -Leaf)), '[user]'
         $text = $text -replace '[a-z]:[\\/]+Users[\\/]+[^\\/]+', '[profile]'
-        $text = $text -replace '[a-z0-9_+/=-]{24,}', '[redacted]' -replace '[\x00-\x1f]', ' '
+        $text = $text -replace '(?=[a-z_+/=-]*[0-9])[a-z0-9_+/=-]{24,}', '[redacted]' -replace '[\x00-\x1f]', ' '
         return $text.Substring(0, [Math]::Min(320, $text.Length))
     }
     if ((Protect-Text "$profileRoot $($principal.Identity.Name.Split('\')[-1])") -ne '[profile] [user]' -or
         (Protect-Text 'token=sample') -ne '[redacted]' -or (Protect-Text 'key=sample') -ne '[redacted]') {
         throw 'Unsafe Setup diagnostics'
+    }
+    if ((Protect-Text '3f9c1d7ab2e84c60915df7a2') -ne '[redacted]' -or (Protect-Text 'windows-root-protected-process') -ne 'windows-root-protected-process') {
+        throw 'Setup diagnostics hide failure codes'
     }
     function Save-Diagnostics {
         $snapshot = [ordered]@{ logExists = $null; logBytes = $null; tail = @(); children = @(); title = $null }
