@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, holdsWriteAnswer, linkedFailure } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, holdsWriteAnswer, linkedFailure, SAVE_ANSWER_HOLD } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
@@ -157,6 +157,7 @@ function refuseCancelOverUnresolvedWrite(repositories: AuthorityRepositories, re
       if (linkedFailure(repositories, intent) !== undefined) {
         reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
       }
+      if (holdsWriteAnswer(repositories, target.run)) reject(request, "invalid-state", SAVE_ANSWER_HOLD);
       const scope = runId === request.target.runId
         ? `run ${runId}`
         : `run ${runId}, a cascade-cancelled member of ${request.target.runId},`;
