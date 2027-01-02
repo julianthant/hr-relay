@@ -41,12 +41,13 @@ function mountBesideQueue({ report = THREE_RUNS, analytics = true } = {}) {
   const view = { day: AUGUST, enabled: analytics };
   const show = (next: Partial<typeof view>) => act(async () => root.render(createElement(DashboardClientProvider, { client,
     children: createElement(Probe, Object.assign(view, next)) })));
-  const serve = async (day: string, counts: Readonly<Record<string, number>>) => {
+  const serve = async (day: string, counts: Readonly<Record<string, number>>, pending?: () => void) => {
     await show({ day });
     const active = subscription;
     assert.ok(active?.day === day);
     const frame = { ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(day), queueSurfaces: [], monthCounts: [] };
     await act(async () => active.onDay(frame, "pc:1", "pending"));
+    pending?.();
     const monthCounts = Object.entries(counts).map(([counted, count]) => ({ day: LocalDateSchema.parse(counted), count }));
     await act(async () => active.onDay({ ...frame, monthCounts }, "pc:2", "ready"));
   };
@@ -137,6 +138,19 @@ it("refreshes August Analytics read before the first September frame arrives", a
     page.population.mockResolvedValue(THREE_RUNS);
     await page.serve(AUGUST, { [REPORT_DAY]: 3 });
     page.shows(2, 3);
+  } finally { await page.unmount(); }
+});
+
+it("checks the first ready month against Analytics loaded while counts were pending", async () => {
+  const page = mountBesideQueue({ report: TWO_RUNS });
+  try {
+    await page.serve(AUGUST, {}, () => {
+      page.shows(1, 2);
+      page.population.mockResolvedValue(NO_RUNS);
+    });
+    page.shows(2, 0);
+    await page.serve(AUGUST, {});
+    page.shows(2, 0);
   } finally { await page.unmount(); }
 });
 

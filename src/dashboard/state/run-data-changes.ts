@@ -99,10 +99,12 @@ function firstVisitDays(client: object, state: Changes, month: string, counts: D
   for (const { from, to } of state.reading) {
     if (month >= monthOf(from) && month <= monthOf(to)) return everyDayOf(month);
   }
-  const days = new Set(counts.keys());
-  keptActivityRanges.forEach(client, ({ value }) => {
-    for (const row of value.selection.report.days) {
-      if (row.runs > 0 && monthOf(row.day) === month) days.add(row.day);
+  const days = new Set<string>(state.months.size === 1 ? [] : counts.keys());
+  keptActivityRanges.forEach(client, ({ value: { selection: { report } } }) => {
+    if (month < monthOf(report.from) || month > monthOf(report.to)) return;
+    const reported = new Map(report.days.map(row => [row.day, row.runs]));
+    for (const day of changedCountDays(reported, counts)) {
+      if (monthOf(day) === month && day >= report.from && day <= report.to && (reported.get(day) ?? 0) !== (counts.get(day) ?? 0)) days.add(day);
     }
   });
   return [...days];
@@ -114,7 +116,6 @@ function holdMonthCounts(client: object, state: Changes, { day, monthCounts }: D
   const counts = new Map<string, number>(monthCounts.map(row => [row.day, row.count]));
   const held = months.get(month);
   const visited = months.has(month);
-  const first = months.size === 0;
   state.watchedMonth = month;
   months.delete(month);
   months.set(month, counts);
@@ -127,7 +128,7 @@ function holdMonthCounts(client: object, state: Changes, { day, monthCounts }: D
     return everyDayOf(month);
   }
   if (visited) return everyDayOf(month);
-  return first ? [] : firstVisitDays(client, state, month, counts);
+  return firstVisitDays(client, state, month, counts);
 }
 
 export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
