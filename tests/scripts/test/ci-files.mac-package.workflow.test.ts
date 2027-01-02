@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
+import { build } from "esbuild";
 import { expect, it } from "vitest";
+import { BACKEND_ENTRIES } from "../../../src/backend/app/host/backend-entry.js";
 import { expression, job, planFor, summary } from "../../support/helpers/scripts/workflow-steps.js";
 
 const workflow = readFileSync(new URL("../../../.github/workflows/development.yml", import.meta.url), "utf8");
@@ -63,7 +65,7 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   for (const file of ["README.md", "src/dashboard/app/main.tsx", ...macOnly]) expect(starts(file), file).toBe(false);
 });
 
-it("runs only the Setup proof on task pushes that change Windows packaging inputs", () => {
+it("runs only the Setup proof on task pushes that change Windows packaging inputs", async () => {
   const paths = job(workflow, "changes");
   expect(paths).toContain("windows_setup: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows_setup }}");
   const filter = paths.match(/^ {12}windows_setup:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
@@ -87,11 +89,29 @@ it("runs only the Setup proof on task pushes that change Windows packaging input
   const starts = (file: string) => patterns.some(pattern => matchesGlob(file, pattern));
   for (const file of ["electron/main.ts", "electron/electron-builder.json", "scripts/build/windows-package.ts",
     "scripts/build/windows-runtime.ts", "scripts/build/package-runtime.ts", "scripts/ci/npm-command.ts",
+    "scripts/dev/windows-launch.ts", "scripts/verify/test-target-document-number.ts",
     "fast-duo/src/service.js", "fast-duo/relay-manifest.json", "src/dashboard/app/main.tsx", "src/backend/app/host/backend-entry.ts",
     "tests/support/helpers/owned-child.ts", "tests/support/helpers/windows-package.ps1",
     "tests/scripts/build/windows-package.windows-native.integration.test.ts", ".github/workflows/development.yml",
     ".node-version", "package.json", "package-lock.json"]) expect(starts(file), file).toBe(true);
   for (const file of [...macOnly, "README.md", "relay.cmd", "fast-duo/test/service.test.mjs"]) expect(starts(file), file).toBe(false);
+
+  const { metafile } = await build({
+    entryPoints: [...Object.values(BACKEND_ENTRIES), "electron/main.ts", "scripts/build/windows-package.ts",
+      "src/backend/storage/private-path.ts", "vite.dashboard.config.ts", "src/dashboard/app/main.tsx",
+      "tests/scripts/build/windows-package.windows-native.integration.test.ts"],
+    bundle: true, platform: "node", format: "esm", packages: "external", splitting: true,
+    outbase: ".", outdir: "unused", write: false, metafile: true, loader: { ".woff2": "file" },
+  });
+  const exclusions = {
+    "electron/update/**": "The packaged shell loads the updater only on macOS.",
+    "electron/release/**": "Release signature verification belongs to the Mac updater.",
+    "src/**/mac-*": "Only the Mac window uses these controls and styles.",
+    "src/**/*-macos.*": "The Mac app icon is separate from the Windows tray icon.",
+  };
+  const missing = Object.keys(metafile.inputs).filter(file => !starts(file)
+    && !Object.keys(exclusions).some(pattern => matchesGlob(file, pattern)));
+  expect(missing, "Setup inputs missing from windows_setup").toEqual([]);
 });
 
 it.each([
