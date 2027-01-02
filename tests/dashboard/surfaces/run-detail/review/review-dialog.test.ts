@@ -37,9 +37,13 @@ it('full screen hides the record column, the first Escape leaves it and the seco
   const onOpenChange = vi.fn();
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   try {
-    act(() => root.render(createElement(TooltipProvider, null, createElement(ReviewDialog, { open: true, onOpenChange, subject: 'Scan.pdf', children: createElement(RecordReview, props) }))));
+    const first = props.cards[0];
+    assert.ok(first);
+    const cards = [first, { ...first, record: { ...first.record, id: 'r2' } }];
+    const children = createElement(RecordReview, { ...props, cards, approval: { selectedCount: 2 } });
+    act(() => root.render(createElement(TooltipProvider, null, createElement(ReviewDialog, { open: true, onOpenChange, subject: 'Scan.pdf', children }))));
     assert.equal(document.querySelector('button[aria-label="Add record"]') === null, true);
-    const enter = document.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]');
+    const enter = document.querySelector<HTMLButtonElement>('[data-review-record-id="r2"] button[aria-label="Full screen"]');
     assert.ok(enter);
     act(() => enter.click());
     const exit = document.querySelector('[data-review-fullscreen] button[aria-label="Exit full screen"]');
