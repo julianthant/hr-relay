@@ -241,6 +241,7 @@ function checkHistory(repositories: AuthorityRepositories, intent: RequestedInte
 }
 
 function priorCheck(current: RequestedIntent, history: RequestedIntent[], renewed: boolean) {
+  if (renewed && current.authorityReason.code === "interrupted-write") return undefined;
   const prior = history.pop();
   if (prior === undefined || prior.recheck.expectedRunVersion === history.at(-1)?.recheck.expectedRunVersion
     || prior.recheck.nodeId !== current.recheck.nodeId || prior.version + 2 !== current.version
@@ -297,7 +298,6 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     if (renewed && parks.length === 1) {
       return !history.length && verifyOriginal(repositories, { intent, event, chain, timeline, pause: pendingPause(repositories, run, queued.generation, version) });
     }
-    if (renewed && intent.authorityReason.code === "interrupted-write") return false;
     if (!renewed) {
       const edit = parkedEdit(repositories, run.envelope.runId, version, { lifecycle, continuation: queued.continuation });
       if (!edit) return false;
