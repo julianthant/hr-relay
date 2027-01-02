@@ -886,6 +886,18 @@ Name-only CRM discovery independently requires the exact full requested name on 
 and opened record, so CRM-only recovery cannot introduce a prefix employee. A supplied EID keeps
 its exact displayed-EID lookup and name fallback.
 
+Before a CRM-only recovery, Relay verifies the evidence for the employee ID. A selected record
+must reopen with the same record ID, URL, employee ID and name. Dates may change. Identity drift
+detected by the driver or in the returned record stops the run with `PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT`.
+A failed, empty or ambiguous reopen stops it with `PERSON_LOOKUP_CRM_CHECK_FAILED`.
+Several forms must repeat exactly, have distinct record IDs and all carry the recovery employee ID.
+Missing, changed or competing repeat evidence stops the run with `PERSON_LOOKUP_CRM_RESULTS_CHANGED`.
+Only an explicit operator assertion of the same CRM employee ID can stand alone without observed forms.
+These checks also apply to manually entered employment status. On failure Relay returns no person
+result, reads no dates and makes no second UCPath search.
+If UCPath finds nobody and CRM discovery fails, employment status remains undetermined with
+`PERSON_LOOKUP_CRM_CHECK_FAILED`. OCR Review shows a failed lookup and leaves the employee ID blank.
+
 The result uses `active-status` in Search mode. In Match mode, it derives the outcome from the identity, match output, and any verified CRM record. CRM dates are `included` when `crm-dates` runs and `not-requested` otherwise. `requireFact` refuses a missing required fact.
 
 `unselectedCrmRecords` is nullable. `crm-results` runs for an array, including `[]`, and skips when the field is `null`. Its bind builds the same query as `cross-verify`. The task reads the current CRM results and compares them with the discovered records. If they differ, it fails with `PERSON_LOOKUP_CRM_RESULTS_CHANGED`. `crm-results` returns unresolved rows without treating a row as the selected CRM record. When `crmRecord` is present, `crm-selected-record` reopens the record and verifies its current identity and facts. `crm-results` skips on this branch.
@@ -896,6 +908,25 @@ These workflow captures are required even when `captureBrowserScreenshots` is fa
 
 Person Lookup declares no transaction or publication preview boundary. Its optional workbook
 reference check can open a review gate.
+
+## I-9 Check results
+
+Each approved employee has one UCPath check across the selected PDFs. Relay compares a unique match
+with the approved employee key even when Action History has no row. For a conflict, the person’s
+Logs and workbook show “Employee ID does not match” and “Needs review”. The employee IDs, hire
+and separation dates and retention action stay blank. A missing or ambiguous match also leaves the action
+blank. Signer failures remain separate from the employee check. Queue names the PDF by position when
+there is more than one and keeps the lookup reason on unresolved pages left out of approval.
+
+New `check-people` groups use `all` and `block-parent`. Any unfinished group waits on a failed
+person. The operator can retry that person or cancel the run. Successful checks stay in place.
+Relay publishes one workbook only after all approved checks succeed.
+
+Groups admitted with `all-settled` and `allow-partial` keep those terms for replay. The original
+plan fingerprint, ordered children, inputs and other policy fields must still match. When collecting
+an original saved miss, Relay leaves the action blank even if the saved row says Shred. It preserves
+the child evidence. A new group rejects a miss with an action. If the parent already failed before
+publication, the operator starts the read-only audit again. Member Retry is unavailable once it ends.
 
 ## Not built yet
 

@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
+import { ucpathPendingTransactionSetDigest } from "../../../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { readRunPreviewResult, RunResultRecordSchema } from "../../../../../src/models/run/result.js";
 import { withholdOpenDayStream } from "../../../../support/helpers/dashboard/held-day-stream.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_EID } from "../../../../support/helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, compositionPendingSet } from "../../../../support/helpers/separations-composition-data.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
 const world = createRunJourneyWorld();
@@ -24,12 +26,15 @@ const queueRowStatus = (runId: string) => {
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
+  relay.ucpath.startWithNoTransactions();
   relay.breakUcpath();
   const failedRunId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
   await relay.ends(failedRunId, "failed");
+  assert.deepEqual(relay.stored.failures().filter(row => row.runId === failedRunId).map(({ nodeId, code }) => ({ nodeId, code })),
+    [{ nodeId: "job-summary", code: "EMPLOYEE_NOT_FOUND" }]);
   relay.repairUcpath();
   await relay.show(failedRunId);
   const failed = await relay.waitFor(failureCard, "the failure card");
@@ -63,12 +68,29 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.match((await relay.waitFor(confirmDialog, "the approval to be confirmed")).textContent ?? "", /Using the Employee ID you entered\./u);
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), [], "nothing is stored before the operator confirms");
     await relay.press(confirmDialog, /^Approve$/u);
-    await relay.ends(relay.runId, "done");
+    try {
+      await relay.ends(relay.runId, "done");
+    } catch (cause) {
+      const failures = relay.stored.failures().filter(row => row.runId === relay.runId).map(({ nodeId, code }) => ({ nodeId, code }));
+      throw new Error(`Approved separation failed at ${JSON.stringify(failures)}`, { cause });
+    }
     assert.match((await relay.waitFor(answeredCard("done"), "the approved card")).textContent ?? "", /Match approved/u);
     const [stored, ...others] = relay.stored.gateAnswers(relay.runId);
     assert.deepEqual(others, []);
     assert.equal(stored?.gateId, "identity-approval");
     assert.partialDeepStrictEqual(stored.answer, { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" });
+    const preview = readRunPreviewResult(RunResultRecordSchema.parse(relay.stored.result(relay.runId)));
+    assert.ok(preview && preview.externalCommit === "none");
+    assert.deepEqual(preview.steps.find(step => step.nodeId === "dates"), { nodeId: "dates", state: "not-run", reason: "operator-asserted" });
+    const sweep = preview.steps.find(step => step.nodeId === "clear-pending");
+    assert.ok(sweep?.state === "transaction-preview");
+    assert.deepEqual(sweep.preview.outcome, { state: "already-present", proofSource: "live-probe" });
+    assert.partialDeepStrictEqual(sweep.preview.probe, { state: "present", proof: { value: {
+      setDigest: ucpathPendingTransactionSetDigest(compositionPendingSet([])),
+      emplId: COMPOSITION_EID, selectedTransactionIds: "none", protectedTransactionIds: "none", scannedRowCount: 0,
+    } } });
+    assert.deepEqual(relay.ucpath.clicks(), []);
+    assert.deepEqual(relay.ucpath.transactions(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
 

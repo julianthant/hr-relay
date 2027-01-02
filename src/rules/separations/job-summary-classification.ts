@@ -48,7 +48,7 @@ export const JobSummaryClassificationSchema = z.strictObject({
 });
 export type JobSummaryClassification = z.infer<typeof JobSummaryClassificationSchema>;
 
-function classifyJobStatus(hrStatus: UcpathJobCell): JobStatusTier {
+export function classifyJobStatus(hrStatus: UcpathJobCell): JobStatusTier {
   if (hrStatus.state === "absent") return "not-shown";
   if (/inactive|terminated|separated/iu.test(hrStatus.value)) return "inactive";
   if (/active/iu.test(hrStatus.value)) return "active";

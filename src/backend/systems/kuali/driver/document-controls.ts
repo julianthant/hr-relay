@@ -1,3 +1,4 @@
+import { actionControl } from "./separation-checklist.js";
 import type { Locator } from "playwright";
 import type { ElementId } from "../../../../rules/identity/ids.js";
 import { KUALI_RRSS_TIMEKEEPER_FIELD } from "../../../../models/ui/kuali-rrss-document.js";
@@ -90,7 +91,7 @@ async function exactlyOneInternal(visit: KualiVisit,
     );
   }
   assertCurrent();
-  return locator;
+  return actionControl(page, locator);
 }
 
 export async function readInternalText(visit: KualiVisit, name: string): Promise<string> {

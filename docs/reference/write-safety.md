@@ -128,6 +128,31 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
+Separations reads the checklist, heading, employee and controls inside one Kuali Action dialog.
+Only a single Task 1 instruction permits staging. Relay checks the same dialog, document, employee
+and Save control at edit and click dispatch and before forwarding the request. The Save button
+must retain its text and inline label. A name supplied by another element stops the click.
+Task 2 requires independent review even when it shows
+a transaction number and prior Task 1 values.
+
+The employee search clears other criteria and verifies the employee ID and Equals before Search
+and after each return from detail. A complete empty search proves absence. Filing also requires
+a fresh Job Summary read for the employee and selected record on the termination effective date.
+Automatic identity requires the same position on the separation and termination dates.
+Manual identity skips Job Summary and leaves the position and status unconfirmed. Before filing,
+one row for the typed employee and record must match the typed payroll title and department codes.
+Relay checks the position and both codes again before staging. Only dated evidence establishes
+HR status. Missing status alone does not stop filing.
+Recovery uses the original employment checkpoint, including any manual assertion, and either
+the original filing job or the recorded false condition for skipping that read. Missing evidence
+keeps the filing parked. When both identity and filing were entered by hand, Relay checks the
+job on the receipt date before matching the saved transaction for Kuali.
+The filing probe holds Pending and Pushed Back actions on any date unless UCPath identifies a
+hire, rehire or transfer. A readable different date needs no transaction job drill-in. An unreadable
+date or an unknown action on the requested date stops filing. A same-date termination needs one
+subject, the same transaction number, employee, record, position, effective date and both comments.
+An inaccessible job form cannot prove a match. An uncertain submission stays parked.
+
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
 kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
@@ -213,6 +238,12 @@ an occurrence key or opens the browser. Original submissions, unchanged checkpoi
 parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
+
+Separations declares `emptySweepCorrection` for a corrected Employee ID after Job Summary failed
+with `EMPLOYEE_NOT_FOUND` before any write attempt. Both runs must be Separations dry runs.
+With no warning or durable intent, the preview can report an empty sweep only when the original
+set and the live probe agree on the corrected ID, zero rows and the exact set digest. This
+declaration has no effect on live write admission.
 
 Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact
 settlement proof before admission. For a continuation, the sequencer first reads that exact node through `readRunCheckpoint`, which authenticates
@@ -419,7 +450,7 @@ recovery probe therefore parks for:
 | Commit contract | Saved eligibility and identity |
 | --- | --- |
 | `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
-| `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
+| `ucpath/create-termination` | Exact transaction number, subject, employment record, position, effective date and both comment fields. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
@@ -756,7 +787,10 @@ failed for its batch. The run cannot be recovered, rerun or deleted,
 and its row offers none of those actions. A retry or a later run for the same
 record stops at the unresolved save, and its failure record keeps that intent's ID. A run whose workflow is no longer registered cannot be marked as failed.
 
-A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
+A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`.
+That verifier reads the complete employee search and checks same-date details before filtering
+by the requested transaction ID. Proof must match the requested transaction ID and the permanent
+key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence`
 in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck
@@ -813,6 +847,12 @@ Confirmed-operation history is exempt from ordinary timeline expiry. Authorized 
 
 `createReceiptService` reads immutable terminal result or failure, authenticated checkpoints, intents and attempts, and durable gate results. `deriveRunEvidenceReceipt` validates those authorities against the descriptor before composing a receipt. A settled transaction checkpoint without its required intent or proof schema refuses derivation. A terminal label, browser success message, typed transaction number, or log event alone cannot prove a write.
 
+A live probe can establish that the effect was already present before an attempt. That permanent
+observation has no run ID. When a transaction checkpoint reports this outcome without a run-owned
+intent or an explicit reuse link, the receipt binds the original input, cited checkpoints and gate
+answers to the transaction key. It requires exactly one matching observation for the same workflow,
+item, task and proof. Missing or ambiguous evidence stops the receipt. No write attempt is created.
+
 When a run settles a committed write as already present, its checkpoint output digest binds the original intent and confirmation publication IDs. The receipt reader follows that citation to recover the original completion kind after descriptor drift. A historical receipt that needs the citation refuses if it is missing or cannot be authenticated.
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
@@ -847,13 +887,26 @@ Risk 1 is a client that approves a person the review did not name. `src/dashboar
 
 ### UCPath termination and pending sweep
 
-`smart-hr-operation.ts` stages the wizard and restricts commit to the named irreversible controls. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+`smart-hr-operation.ts` stages the wizard and allows only Save and Submit at commit. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+
+The wizard checks the Employee ID input, record and effective date after lookup, before filling
+the form and at Submit. The input does not independently identify the resolved person. Job Summary
+and the saved transaction detail supply position evidence. No wizard position field is verified.
 
 The pending sweep is a separate transaction before filing. It admits only the observed complete eligible/protected set. Eligible rows are Pending or Pushed Back termination rows. The v2 key digests stable transaction ID, EID, action, status, date, and normalized name in both partitions.
 
-Prepare re-reads the set and uniquely joins eligible IDs to Transactions in Progress by verified row identity. Changed, extra, missing, or ambiguous rows refuse before selection and fencing. Verification proves selected IDs absent and protected rows unchanged. A validated empty-set no-op has a different key from a later nonempty set.
+Transactions in Progress has no verified stable ID that links a row to the transaction detail.
+Relay leaves every checkbox untouched and refuses Delete Selected. An empty eligible set can
+proceed only when no unclassified pending action remains. Existing sweep receipts still require selected IDs to be absent and protected rows
+unchanged. An empty set has a different key from a later nonempty set.
 
-Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, and admissible status. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
+Both synthetic Smart HR drivers refuse selection and Delete Selected. The operator must
+handle pending terminations in UCPath before starting again. Model tests supply independent
+grid IDs to exercise hypothetical preflight evidence. Recovery tests seed a historical sweep
+receipt without a Delete click. Saved verifies both receipts and finalizes Kuali after one
+submission. Not saved permits one more submission. An empty set needs only a read.
+
+Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 
 ### Kuali saved-effect proof
 

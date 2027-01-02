@@ -6,12 +6,15 @@ import { FingerprintSchema, PositiveIntSchema } from "../../../../../src/rules/i
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { stageTerminationTask } from "../../../../../src/backend/systems/ucpath/tasks/stage-termination.js";
-import { createDeterministicUcpathSmartHrDriver } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
+import { createDeterministicUcpathSmartHrDriver, createDeterministicUcpathSmartHrWorldDriver, createUcpathSmartHrFakeWorld } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { UcpathStageTermination } from "../../../../../src/models/systems/ucpath/stage-termination.js";
 import {
   UCPATH_SMART_HR_DISPLAYED_PERSON_NAME, UcpathCommitRefusedError, UcpathEmplIdNotRecognizedError, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON,
   UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_CONTINUE_BUTTON,
   UcpathEmploymentRecordMismatchError, UcpathTerminationStagingSchema, UcpathTerminationTargetSchema, UcpathTransactionScanSchema } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { createDeterministicUcpathDriverRow } from "../../../../support/helpers/ucpath-pending-row-fixtures.js";
+import { compositionPendingSet } from "../../../../support/helpers/separations-composition-data.js";
+import { UiActionProofSchema } from "../../../../../src/models/ui/driver.js";
 import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 
 const staging = UcpathTerminationStagingSchema.parse({ ...UcpathStageTermination.example, observedEmplRecord: "4" });
@@ -91,14 +94,30 @@ function capability(remaining = 500) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => remaining);
 }
 
-it("restricts commits to submission and sweep controls", async () => {
+it("allows only submission through the commit capability", async () => {
   const driver = commitFixture();
   const runtime: { click(id: string): Promise<unknown> } = driver;
   for (const id of [UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON]) {
     await assert.rejects(() => runtime.click(id), /no registered non-commit click/u);
-    assert.deepEqual(await driver.commit(id, capability()), { elementId: id, effect: "external-commit", performed: true });
   }
+  const submit = UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON;
+  assert.deepEqual(await driver.commit(submit, capability()), { elementId: submit, effect: "external-commit", performed: true });
   await assert.rejects(driver.commit(UCPATH_SMART_HR_CONTINUE_BUTTON, capability()), /no commit element/u);
+});
+
+it("refuses pending selection and deletion in both Smart HR fixtures", async () => {
+  const { emplId, observedName: displayedName } = staging;
+  const pending = createDeterministicUcpathDriverRow(emplId).transactionRow({ displayedName });
+  const world = createUcpathSmartHrFakeWorld({ emplId, displayedName, rows: [pending] });
+  const target = { emplId, expectedName: displayedName, observedSet: { ...compositionPendingSet(world.rows), emplId } };
+  const refusal = { message: "Review the pending terminations in UCPath, then start again." };
+  for (const driver of [commitFixture(), createDeterministicUcpathSmartHrWorldDriver(world, () => new Date(staging.observedAt))]) {
+    await assert.rejects(driver.stagePendingTerminationSweep(target), refusal);
+    await assert.rejects(driver.commit(UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability()), refusal);
+  }
+  assert.deepEqual(world.rows, [pending]);
+  assert.deepEqual(world.events, []);
+  assert.equal(world.lastCapability, undefined);
 });
 
 it("shares a single driver declaration across UCPath families", () => {
@@ -124,6 +143,7 @@ it("maps rejected employee ids before staging", async () => {
 it("throws a typed post-click refusal instead of an action proof", async () => {
   const driver = commitFixture(false);
   const id = UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON;
+  assert.equal(UiActionProofSchema.safeParse({ elementId: id, effect: "external-commit", performed: false }).success, false);
   await assert.rejects(driver.commit(id, capability()), (error: unknown) =>
     error instanceof UcpathCommitRefusedError && error.elementId === id && error.refusal.includes("after the click"));
 });

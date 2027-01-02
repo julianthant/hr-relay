@@ -19,7 +19,7 @@ import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
 import { requireRerunSource, RerunRefusedError } from "./rerun-source.js";
-import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
+import { isRetiredRunInput, boundNaturalKey, recordedSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
 
@@ -197,12 +197,12 @@ function warningEvidence(context: WarningSource) {
     if (!older && (node?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate, gate.result.schemaHash, deriveSchemaHash(node.result, "output")) ?? gate.result.schemaHash) !== deriveSchemaHash(node.result, "output")
       || !node.result.safeParse(gate.result.value).success)) throw new RerunRefusedError("schema-mismatch", "Rerun gate evidence is invalid");
   }
-  const gateWasSkipped = recordedGateSkipLookup(repositories, descriptor, run);
+  const wasSkipped = recordedSkipLookup(repositories, descriptor, run);
   for (const checkpoint of latest.values()) {
     const node = descriptorRuntimeNodes(descriptor).find(node => node.id === checkpoint.nodeId);
-    if (node?.kind === "transaction") validateRerunTransactionEvidence({ repositories, descriptor, run, node, checkpoint, checkpoints: latest, gates, schemaReader, gateWasSkipped });
+    if (node?.kind === "transaction") validateRerunTransactionEvidence({ repositories, descriptor, run, node, checkpoint, checkpoints: latest, gates, schemaReader, wasSkipped });
   }
-  return { ...context, latest, gates, gateWasSkipped };
+  return { ...context, latest, gates, wasSkipped };
 }
 
 type WarningEvidence = ReturnType<typeof warningEvidence>;
@@ -232,7 +232,7 @@ function validateCoordinates({ source, latest, descriptor, older, schemaReader, 
 }
 
 function warningOutputs(context: WarningEvidence, node: Transaction) {
-  const { repositories, descriptor, source, latest, gates, gateWasSkipped, run, schemaReader } = context;
+  const { repositories, descriptor, source, latest, gates, wasSkipped, run, schemaReader } = context;
   const outputs: Record<string, JsonValue> = {};
   const transactionCheckpoint = latest.get(node.id);
   let missingDependency = false;
@@ -250,7 +250,7 @@ function warningOutputs(context: WarningEvidence, node: Transaction) {
     }
     const delegated = rerunDelegationOutput(repositories, run, dependencyNode, { historical: false, schemaReader });
     if (delegated !== undefined) outputs[dependency] = delegated;
-    else if (!gateWasSkipped(dependencyNode, transactionCheckpoint)
+    else if (!wasSkipped(dependencyNode, transactionCheckpoint, outputs)
       && !orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, node.id, dependency)) missingDependency = true;
   }
   if (missingDependency) {
@@ -294,9 +294,9 @@ function collectWarnings(context: WarningEvidence, continuation: RerunPlan["cont
       || continuation?.checkpoints.some(row => row.nodeId === node.id)) continue;
     const outputs = warningOutputs(context, node);
     if (outputs === undefined) continue;
-    const { system, key, digest } = entry === undefined
-      ? boundNaturalKey(node, run.input.parsed.value, outputs, isRetiredRunInput(descriptor, run, schemaReader))
-      : boundNaturalKey(node, entry.input.value, outputs, false);
+    const { system, key, digest } = boundNaturalKey(node, entry === undefined ? run.input.parsed.value : entry.input.value, outputs, {
+      descriptor, run, checkpoints: context.latest, retired: entry === undefined && isRetiredRunInput(descriptor, run, schemaReader),
+    });
     for (const intent of repositories.writeIntents.listByBusinessKey(system, digest)) {
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
       if (intent.taskId !== node.commit.uses.id || !matchesKey(intent, { system, key, digest })) throw new RerunRefusedError("schema-mismatch", "Rerun warning natural key is invalid");

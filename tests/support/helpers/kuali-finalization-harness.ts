@@ -70,7 +70,10 @@ function finalizationWorlds(options: FinalizationOptions) {
     emplId: FINALIZATION_EID,
     displayedName: FINALIZATION_NAME,
     nextTransactionId: FINALIZATION_TRANSACTION_NUMBER,
-    employmentRecords: [{ transactionId: FINALIZATION_TRANSACTION_NUMBER, emplRecord: FINALIZATION_EMPL_RECORD }],
+    employmentRecords: [{
+      transactionId: FINALIZATION_TRANSACTION_NUMBER, emplRecord: FINALIZATION_EMPL_RECORD,
+      positionNumber: "40012345", comments: "Synthetic request", initiatorComments: "Synthetic request",
+    }],
     rows: [
       {
         transactionId: FINALIZATION_TRANSACTION_NUMBER,

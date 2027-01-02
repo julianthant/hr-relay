@@ -23,7 +23,12 @@ export const readResolvedIdentityTask = defineTask(ReadResolvedIdentity, {
   sessions: [],
   async run({ input, ctx }) {
     const output = resolvePersonLookupIdentity(input);
-    ctx.log.info("Identity cross-check", { method: output.method, candidates: output.candidateEids.length });
+    const candidates = output.candidateEids.length;
+    if (output.method === "no-match" && output.crmErrorCode !== null) {
+      ctx.log.info("Identity cross-check", { code: output.crmErrorCode, candidates });
+    } else {
+      ctx.log.info("Identity cross-check", { method: output.method, candidates });
+    }
     const aliases = new Map<string, NonNullable<DataPoint["aliases"]>>();
     if (output.selected !== null) {
       const source = selectedSource(input, output.selected);

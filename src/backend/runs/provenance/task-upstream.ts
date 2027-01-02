@@ -1,3 +1,5 @@
+import { orderOnlyOmission } from "../../../models/workflow/step-omission.js";
+import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
 import { delegationEvidenceOutput, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../models/run/result.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -129,7 +131,8 @@ function readTask(input: TaskProvenanceCollectorInput) {
     );
   }
   const evidence = TaskUpstreamCheckpointEvidenceSchema.parse(input.upstreamEvidence);
-  validateCheckpointSet(execution.taskId, node.dependsOn, evidence);
+  const required = node.dependsOn.filter(id => !orderOnlyOmission(input.descriptor.stepOmissions, input.stepOmissions, node.id, id));
+  validateCheckpointSet(execution.taskId, required, evidence);
   return { input, execution, nodes, node, evidence };
 }
 
@@ -209,8 +212,7 @@ function validateSkips({ input, nodes, execution }: Task, { visited, skippedIds 
 function childRecords({ input, nodes, execution }: Task, child: Child) {
   const declared = nodes.find((candidate) => candidate.id === child.evidence.nodeId);
   if (declared?.kind !== "child-run" || (child.evidence.parentRunId !== execution.runId && !input.continuation?.permitsDelegation(child.evidence)) || child.evidence.edgeId !== declared.edgeId
-    || child.evidence.manifest.cardinality !== declared.cardinality || child.evidence.manifest.join !== declared.join
-    || canonicalJsonStringify(child.evidence.manifest.policy) !== canonicalJsonStringify(declared.policy)
+    || child.evidence.manifest.cardinality !== declared.cardinality || !admittedJoinMatches(declared, child.evidence.manifest)
     || child.evidence.children.some(member => member.run.envelope.workflow !== declared.target.id)) throw new Error("task-child-upstream-identity-mismatch");
   delegationEvidenceOutput(child.evidence, declared.target.result, input.schemaReader);
   const records = new Map(child.results.map(result => [result.runId, result]));

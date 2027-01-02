@@ -35,6 +35,7 @@ import type {
   KualiTextField,
   KualiTransactionNumberField,
 } from "../../../../models/ui/kuali-separation-document.js";
+import { readChecklistRefusal } from "./separation-checklist.js";
 import type { KualiVisit } from "./document-page.js";
 import {
   NAVIGATION_TIMEOUT_MS,
@@ -111,7 +112,14 @@ export async function readSeparationDocument(visit: KualiVisit, input: Readonly<
       observedAt: now(),
     });
   }
-  return readForm(visit, actionId, heading.documentNumber);
+  const unavailable = (reason: string) => KualiSeparationDocumentReadSchema.parse({
+    state: "document-unavailable", actionId, reason, observedUrl: page.url(), observedAt: now(),
+  });
+  const refusal = await readChecklistRefusal(visit, heading.documentNumber);
+  if (refusal !== undefined) return unavailable(refusal);
+  const result = await readForm(visit, actionId, heading.documentNumber);
+  const changed = await readChecklistRefusal(visit, heading.documentNumber);
+  return changed === undefined ? result : unavailable(changed);
 }
 
 async function readForm(visit: KualiVisit, actionId: string, documentNumber: string) {
