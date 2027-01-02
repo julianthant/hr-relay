@@ -57,7 +57,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
 | `fixtures/process-eid-page.ts` | Synthetic UCPath transaction page states with exact lookup, pending employee ID and conflicting identity evidence. |
 | `fixtures/process-eid.ts` | Synthetic captured roster, transaction result and task contexts for Process EID. |
-| `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
+| `fixtures/crm-doc-download.ts` | Synthetic CRM identities, retained worksheet rows and the document journey driver. |
+| `fixtures/crm-idocs.ts` | Retained CRM identity, email changes and unsupported displayed-field cases. |
+| `fixtures/crm-pdf.ts` | Complete synthetic PDF bytes for CRM viewer tests. |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
 | `helpers/backend/oath-signature-recovery.ts` | Real command kernel for current and stale signer recovery requests. |

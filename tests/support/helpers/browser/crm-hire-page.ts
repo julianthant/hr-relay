@@ -2,6 +2,10 @@ import type { Locator, Page } from "playwright";
 
 class FixtureLocator {
   constructor(readonly nodes: readonly Element[]) {}
+  async evaluateAll<T, A>(read: (nodes: readonly Element[], arg: A) => T, arg: A) {
+    for (const node of this.nodes) Object.assign(node, { checkVisibility: () => true, innerText: node.textContent });
+    return read(this.nodes, arg);
+  }
   async count() { return this.nodes.length; }
   first() { return this.nth(0); }
   nth(index: number): Locator {
@@ -43,6 +47,9 @@ export function createCrmHireFixturePage(render: (url: URL, visit: number) => { 
   const visits = new Map<string, number>();
   const navigations: string[] = [];
   const page = {
+    async route() {},
+    async unroute() {},
+    async setContent(html: string) { root.body.innerHTML = html; },
     async goto(url: string) {
       navigations.push(url);
       const prior = visits.get(url);

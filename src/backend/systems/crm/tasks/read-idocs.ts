@@ -21,7 +21,7 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
       for (const record of input.records) {
         ctx.signal.throwIfAborted();
         if (!matchesCrmDocumentSubject(record.subject, record.identity)) throw new Error("CRM download input does not name the verified person");
-        const read = CrmIdocsBytesSchema.parse(await ctx.driver.readIdocs({ recordId: record.identity.recordId, subject: record.subject,
+        const read = CrmIdocsBytesSchema.parse(await ctx.driver.readIdocs({ ...record.identity, subject: record.subject,
           ...(input.docIndices === undefined ? {} : { docIndices: input.docIndices }) }));
         const expected = crmDocumentIndices(read.totalDocuments, input.docIndices);
         if (canonicalJsonStringify(read.identity) !== canonicalJsonStringify(record.identity)

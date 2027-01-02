@@ -85,13 +85,19 @@ rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
 Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-Oath Upload, OnBase Document Lookup and I-9 Check are
-`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
-`hidden`. Emergency Contact members start OnBase to file each
+Oath Upload, OnBase Document Lookup, I-9 Check, CRM Document Download and Process EID are
+`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and the Process EID
+row and results workflows are `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
 rows rather than a second browser status authority.
+
+Start explains when a workflow has no dry run and omits the switch. CRM Document Download
+accepts employee IDs and email addresses in one batch and requires a compatible saved roster.
+For a completed download, Logs shows **Archive path in Documents** under **Package worksheet
+archives**. It matches each observed path to the run's acknowledged collection. A missing or
+mismatched publication shows **Destination unavailable**. Cancelled runs show no archive path.
 
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.

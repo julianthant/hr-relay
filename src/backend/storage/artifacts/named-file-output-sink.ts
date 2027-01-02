@@ -1,14 +1,14 @@
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
+import { constants, linkSync } from "node:fs";
 import { link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ArtifactCollectionManifestSchema, NamedArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { ArtifactSinkConflictError, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
+import { ArtifactSinkConflictError, crmArchiveManifest, isCrmArchive, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 export type NamedFilePublicationPoint = "staged" | "prepared" | "published" | "directory-synced";
 
@@ -55,6 +55,7 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if (request.lockPath !== target.lockPath) throw new Error("named-file-output-directory-changed");
       const conflict = () => new ArtifactSinkConflictError({ sinkId: request.row.sinkId, message: "named-file-output-destination-collision" });
       if (request.head !== undefined) throw conflict();
+      const publish = crmPublication(request);
       const custody = parentCustody(target, request);
       const { assertParents, orderedParents } = custody;
       await assertParents(false);
@@ -63,17 +64,26 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if ("files" in target.output && !manifest.equals(Buffer.from(canonicalJsonStringify(ArtifactCollectionManifestSchema.parse({ files: target.output.files }))))) {
         throw new Error("named-file-output-collection-manifest-mismatch");
       }
+      const artifact = target.scoped === undefined ? target.output.artifact
+        : await options.artifacts.put(Buffer.from(canonicalJsonStringify(target.scoped)), { mediaType: target.output.artifact.mediaType });
       const staged = await stageFiles({ options, target, request, custody }, manifest);
-      request.prepare(target.output.artifact); await options.fault?.("prepared"); await assertParents(true); request.assertPrepared(target.output.artifact);
+      request.prepare(artifact);
+      await options.fault?.("prepared");
+      await assertParents(true);
+      request.assertPrepared(artifact);
       for (const file of staged) {
-        await assertParents(false); await assertStage(file); request.assertPrepared(target.output.artifact);
-        await linkStage(file, conflict);
-        await options.fault?.("published"); await assertParents(false);
+        await assertParents(false);
+        await assertStage(file);
+        request.assertPrepared(artifact);
+        await linkStage(file, conflict, publish, artifact);
+        await options.fault?.("published");
+        await assertParents(false);
       }
       await syncParents(orderedParents);
-      await options.fault?.("directory-synced"); await assertParents(false);
+      await options.fault?.("directory-synced");
+      await assertParents(false);
       await verifyPublished(staged, conflict);
-      return { contentSha256: target.output.artifact.sha256, artifact: target.output.artifact };
+      return { contentSha256: artifact.sha256, artifact };
     },
   });
 }
@@ -82,12 +92,30 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   if (row.sinkId !== `documents-file-${row.sourceRunId}`) throw new Error("named-file-output-run-mismatch");
   const output = NamedArtifactOutputSchema.parse(row.payload.value), directory = options.documentsDirectory(row);
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("named-file-output-directory-invalid");
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const canonical = await realpath(directory);
+  const canonical = await documentsRoot(directory);
   const name = "fileName" in output ? output.fileName : "collection";
-  const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
-  return { output, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
+  const scoped = isCrmArchive(row) && "files" in output ? crmArchiveManifest(row.sourceRunId, output) : undefined;
+  const files = scoped?.files ?? ("files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }]);
+  return { output, scoped, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
     files: files.map(file => ({ ...file, path: join(canonical, file.relativePath) })) };
+}
+
+async function documentsRoot(directory: string) {
+  const configured = await optionalStat(directory);
+  if (configured !== undefined && !configured.isDirectory()) throw new Error("named-file-output-directory-custody-changed");
+  if (configured === undefined) await mkdir(dirname(directory), { recursive: true, mode: 0o700 });
+  const parent = await realpath(dirname(directory));
+  const candidate = join(parent, basename(directory));
+  const current = await optionalStat(candidate);
+  if (current === undefined) await mkdir(candidate, { mode: 0o700, recursive: true });
+  const canonical = await realpath(candidate);
+  const status = await asyncFileStatus(candidate), selected = await asyncFileStatus(directory);
+  if (!status.isDirectory() || !selected.isDirectory() || await realpath(directory) !== canonical
+    || status.dev !== selected.dev || status.ino !== selected.ino
+    || configured !== undefined && (status.dev !== configured.dev || status.ino !== configured.ino)) {
+    throw new Error("named-file-output-directory-custody-changed");
+  }
+  return canonical;
 }
 
 type Destination = Awaited<ReturnType<typeof destination>>;
@@ -119,10 +147,10 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
   return { orderedParents, assertParents, assertParent };
 }
 
-const assertStageIdentity = async (file: StagedFile) => {
+const assertStageIdentity = async (file: StagedFile, links = 1) => {
   const current = await asyncFileStatus(file.stage);
   if (!current.isFile() || current.isSymbolicLink() || current.dev !== file.identity.dev || current.ino !== file.identity.ino
-    || privateFileNumber(current.nlink) !== 1) throw new Error("named-file-output-staged-bytes-changed");
+    || privateFileNumber(current.nlink) !== links) throw new Error("named-file-output-staged-bytes-changed");
 };
 const assertStage = async (file: StagedFile) => {
   await assertStageIdentity(file);
@@ -186,12 +214,25 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
     const published = await asyncFileStatus(file.path);
     if (!published.isFile() || published.isSymbolicLink() || published.dev !== file.identity.dev || published.ino !== file.identity.ino
       || !(await matchesArtifact(file.path, file.artifact))) throw conflict();
+    await assertStageIdentity(file, 2);
     await unlink(file.stage);
   }
 }
 
-async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError) {
-  try { await link(file.stage, file.path); }
+function crmPublication(request: ArtifactSinkProjectionRequest) {
+  if (!isCrmArchive(request.row)) return undefined;
+  const publish = request.publishPreparedFile;
+  if (publish === undefined) throw new Error("named-file-output-publication-guard-unavailable");
+  return publish;
+}
+
+async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError, publish: ReturnType<typeof crmPublication>, artifact: ArtifactRef) {
+  try {
+    if (publish === undefined) await link(file.stage, file.path);
+    else publish(artifact, () => {
+      linkSync(file.stage, file.path);
+    });
+  }
   catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") throw conflict();
     throw error;

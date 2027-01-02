@@ -1,3 +1,5 @@
+import { createDeterministicCrmOnboardingDriver } from "../../../src/backend/systems/crm/driver/fake.js";
+import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { RunWorkbookReferenceSchema, EditableWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
 import { CrmDocumentRecordsSchema } from "../../../src/models/systems/crm/documents.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS } from "../../../src/models/workflows/crm-doc-download/documents.js";
@@ -34,4 +36,17 @@ export function crmDocumentWorkbookFixture(duplicate = false, splitWorksheets = 
       columnBindings: CRM_DOCUMENT_ROSTER_FIELDS.map((fieldId, index) => ({ id: `column-${index}`, sourceColumn: index, sourceHeader: fieldId, fieldId, basis: "manual" })),
       rows: [{ id: "header", cells: CRM_DOCUMENT_ROSTER_FIELDS.map(value => ({ value })) }, ...rows] };
   }) });
+}
+
+export function crmJourneyDriver() {
+  const eid = EidSchema.parse("10000001");
+  return createDeterministicCrmOnboardingDriver({
+    record: { state: "absent", queriedEid: eid, reason: "unused" },
+    dates: { state: "no-confident-record", emplId: eid, employmentDate: null, oathDate: null, reason: "unused" },
+    documents: CRM_DOCUMENT_RECORDS_FIXTURE.records.map(({ identity }, index) => ({
+      identity: { ...identity, eid: EidSchema.parse(index === 0 ? "10000001" : "10000002") },
+      totalDocuments: 1,
+      documents: [{ index: 0, fileName: "Signed Offer Letter.pdf", bytes: Buffer.from(`%PDF-1.7 synthetic ${identity.recordId}`) }],
+    })),
+  });
 }
