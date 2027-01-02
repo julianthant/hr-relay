@@ -8,18 +8,17 @@ registered architecture guards.
 
 ## The gates a change passes
 
-![A coder pushes. Task CI runs lint, static checks, the privacy scan, tests, the architecture guards and the docs check on every push. A reviewer on a different model then judges that exact commit. The pull request merges itself on its required checks, and the full-suite runner runs every test file after each merge into development.](../images/quality-gates.svg)
+![Task CI checks the pushed commit. An independent reviewer approves that commit before auto-merge. The full suite runs on the pull request into main.](../images/quality-gates.svg)
 
 | Gate | What it checks |
 | --- | --- |
 | Lint | Oxlint with type-aware rules and zero warnings allowed. |
 | Static | Typecheck and build. |
 | Privacy | No personal data, local paths, account names or secrets in anything published. |
-| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects; the full-suite runner runs all of them. |
+| Unit and integration tests | Behavior. Task CI runs the integration shards the change affects. |
 | Architecture guards | The structure rules below. |
 | Docs | Markdown lint and a link check over `README.md` and `docs/`. |
-| Review | A reviewer on a different model judges the exact commit. See [the agent loop](agent-loop.md). |
-| Full suite | Every test file after each merge into `development`, on the full-suite runner. |
+| Review | An independent reviewer judges the exact commit. See [the agent loop](agent-loop.md). |
 | Release check | Every suite on the pull request into `main`, plus perf, smoke, native macOS proofs, coverage floors, CodeQL and `npm audit`. |
 
 ## Ceilings that only go down
@@ -38,7 +37,62 @@ may lower an entry or remove it. It may never raise one.
 | [Module interfaces](../../tests/architecture/tooling/module-interface-lock.test.ts) | No import of a module's private files from outside it, and no file that only re-exports. |
 
 Each file has one job. A file gets smaller by splitting on responsibility, never by cutting at a
-line count. The budgets are in [`AGENTS.md`](../../AGENTS.md#code-shape).
+line count. The budgets are in [code shape limits](#code-shape-limits).
+
+## Code shape limits
+
+Apply the first matching file budget to each TypeScript file in `src/`, `scripts/`, `tests/` and `electron/`. Count physical lines. Limit each
+class in those trees to 15 methods, including constructors, accessors, private methods and callable fields. Keep physical function spans in
+`src/` and `scripts/` within the [size guard](../../tests/architecture/tooling/source-size-ceilings.test.ts)'s separate ceiling.
+
+| Role | Scope | Max lines |
+| --- | --- | ---: |
+| Flat catalogs | `src/models/failures/error-catalog.ts`, `src/backend/storage/sqlite/migrations.ts` | 1,500 |
+| Integration tests | `*.integration.test.ts`, `*.integration.test.tsx` | 600 |
+| Unit and architecture tests | Other `*.test.ts`, `*.test.tsx` | 400 |
+| Test fixtures | `tests/**/fixtures/` | 300 |
+| Test helpers and other test files | Rest of `tests/` | 300 |
+| Transports | `src/backend/transports/` | 250 |
+| Composition and CLI entry | `src/backend/app/composition/`, `src/cli.ts` | 250 |
+| Storage and queries | `src/backend/storage/`, `src/backend/runs/queries/` | 300 |
+| Backend services and drivers | Rest of `src/backend/` | 400 |
+| Workflow kit | `src/workflow-kit/` | 400 |
+| Workflows | `src/workflows/` | 300 |
+| Models | `src/models/` | 200 |
+| Rules | `src/rules/` | 200 |
+| Dashboard pages | `.tsx` under `src/dashboard/app/` and `src/dashboard/surfaces/` | 250 |
+| Dashboard components | Other `.tsx` under `src/dashboard/` | 200 |
+| Dashboard models, state and client | `.ts` under `src/dashboard/` | 200 |
+| Scripts and Electron | `scripts/`, `electron/` | 300 |
+
+Follow [shape lint](../../.oxlintrc.shape.json) in `src/`, `scripts/`, `tests/` and `electron/`. Use at most 50 lines per function or 100 in `.tsx`.
+Skip blank and comment lines and count nested functions inside the enclosing span. Limit callback nesting to 3. Both limits exempt `*.test.ts`
+and `*.test.tsx`. Limit block nesting to 3, cyclomatic complexity to 15 and positional parameters to 4. Use an options object when more inputs
+are needed. Limit imports in `src/` to 20 distinct modules per file, excluding type-only imports and exempting `src/backend/app/composition/`.
+Use named exports except in the configured `tests/perf/frontend/vite.config.ts` and `tests/support/helpers/dashboard/smoke/gallery-teardown.ts`.
+Use kebab-case filenames. In tests, remove focused cases (`.only`) and give cases unique titles.
+
+Follow the [shape arms](../../tests/architecture/tooling/helpers/shape-arms.ts). Limit each JS or TS module in `src/` to
+15 value exports. Exempt declaration files, `src/models/`, `src/rules/` and `src/dashboard/ds/ui.tsx`. In repository-visible
+files, choose a basename before the first dot other than `utils`, `helpers`, `common`, `misc`, `shared`, `types` or `constants`.
+Follow the [dashboard component limits](../../src/dashboard/AGENTS.md#component-shape).
+
+## Edits allowed without asking
+
+- Deepening and move tickets may make these edits without asking. List each implied path used in the PR body.
+  - Register new files in guard enumerations, including `docs/guard-inventory.json`, the redaction audit and scan, sealing census and presentation inventory.
+  - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
+  - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
+  - Add a folder guide if a guard requires it. Restate existing rules only.
+  - Size ceilings are absolute. If a move puts its destination or an importer over budget, split it as in [Code shape](../../AGENTS.md#code-shape).
+  - Fix move cycles by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
+  - After needed splits and cycle fixes, close as not planned only if a weaker guard or higher ceiling is still needed.
+- Every ticket may also do the following without asking, inside or outside its owned paths. List each use in the PR body.
+  - Make registration-only edits for a new authority table: `AuthorityTableNameSchema`, the storage record registry, the change-log coverage, `migrationTableNames`, the docs table lists and the table-count tests.
+  - Add one test-only case that pins behaviour a deleted comment stated.
+  - Make import-only or argument-only edits in files outside the owned paths when an owned change forces them.
+  - Export an existing bench helper instead of duplicating it.
+  - Carry a gate result (copy proof, live dry run) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
 
 ## Architecture guards
 
@@ -76,12 +130,10 @@ cannot grow unnoticed.
 
 ## Review rules
 
-- The reviewer is never the coder's model, and its verdict names one commit.
+- Use a different model for review where possible. The verdict names one commit.
 - Stale documentation is a finding. A change updates the pages that describe it in the same pull
   request.
-- After a merge from `development`, Fleet carries the verdict forward only as the
-  range-diff rule in [`AGENTS.md`](../../AGENTS.md) allows: the ticket's own diff is unchanged, apart
-  from conflict resolution in the three files that rule names.
+- Review every new head, including a merge from `development`.
 
 The [guards and tests reference](../reference/guards-and-tests.md) has the full rules, and
 [`AGENTS.md`](../../AGENTS.md) is what the agents read.

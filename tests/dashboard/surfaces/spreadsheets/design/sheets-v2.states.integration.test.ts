@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -35,7 +35,8 @@ let host: HTMLElement;
 beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
+  wiring.adapter = { readAuthority: vi.fn().mockReturnValue({}), changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })),
+    refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});
@@ -93,7 +94,6 @@ const pick = async (name: string) => {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
-
 it('offers column setup only with installed access and keeps the selected preview cell', async () => {
   const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
     { id: 'people', name: 'People', width: 1, hidden: [], rows: [
@@ -198,10 +198,11 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   let panel = host.querySelector('aside[aria-label="Columns"]');
   assert.ok(panel);
   await click(panel.querySelector('h3 button'));
-  for (const access of ['sample', 'unavailable', 'loading'] as const) {
+  for (const [access, reason] of [['sample', 'Sample dashboard is read-only.'], ['unavailable', 'Dashboard environment is unavailable.'], ['loading', 'Dashboard is still loading.']] as const) {
     await render(undefined, access);
     const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
     assert.match(names, /NotesNotes/u);
+    assert.ok(names.includes(`${reason}Employee IDEmployee IDOther mapped fieldsNotesNotes`), `${access}: ${names}`);
     assert.match(names, /roster\.projectCodeProject code/u);
     assert.ok(document.body.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
@@ -465,14 +466,15 @@ it('bounds a large preview while reaching, finding, mapping and copying rows out
   try {
     const [contact, note] = table.querySelectorAll('tbody td:not(:first-child)');
     assert.ok(contact && note);
-    await act(async () => {
-      contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    });
+    await act(async () => contact.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     await act(async () => {
       note.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
-    await click(button('Copy'));
+    assert.equal(button('Copy') === undefined, true);
+    await act(async () => {
+      note.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
     assert.equal(write.mock.calls.length, 1);
     assert.equal(await write.mock.calls[0][0][0].formats['text/plain'].text(), 'Contact 3000\tLast result');
   } finally {
@@ -594,5 +596,5 @@ it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an inst
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(button('Use for all 2 worksheets'));
-  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
+  await vi.waitFor(() => expect(wiring.adapter.copyMapping.mock.calls).toStrictEqual([['roster', 'a', expect.any(Function)]]));
 });

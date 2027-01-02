@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { CommandExecutor, type CommandExecutionScope } from "../../../../src/dashboard/app/commands/command-executor.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { CommandResultSchema, SettingsCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -7,7 +8,6 @@ import { fixtureSettingsDocument } from "../../../support/fixtures/dashboard/fix
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
-// @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -82,7 +82,7 @@ it("sends no Settings command for the current workflow and canonically saves a d
   const initial = await client.editableSettings();
   assert.equal(initial.revision, revision);
   const preferences = createPersonPreferences("person");
-  const close = preferences.connect(client, binding, () => binding);
+  const close = preferences.connect(client, binding, () => binding, () => {});
   const ready = () => preferences.snapshot().state === "ready" ? Promise.resolve() : new Promise<void>((resolve, reject) => {
     const unsubscribe = preferences.subscribe(() => {
       const snapshot = preferences.snapshot();

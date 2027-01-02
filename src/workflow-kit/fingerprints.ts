@@ -40,7 +40,7 @@ export function workflowContractFingerprint(input: Readonly<{
   contracts: readonly ContractShape[];
   executionOrder?: readonly string[];
   requiredWorkbookFields?: readonly string[];
-  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[] }>;
+  workbookReference?: Readonly<{ id: string; keyFieldId: string; mode: "keys" | "all"; writableFields: readonly string[]; optionalFields?: readonly string[] }>;
   workbookCheck?: Readonly<{ id: string; keyFieldId: string }>;
   referenceFields?: Readonly<{ key: string; input?: Readonly<Record<string, string | readonly string[]>>;
     outputs: Readonly<Record<string, Readonly<Record<string, string | readonly string[]>>>> }>;

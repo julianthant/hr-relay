@@ -1,5 +1,5 @@
 import { Radio as HeroRadio, RadioGroup as HeroRadioGroup, Switch as HeroSwitch } from "@heroui/react";
-import { useId, type ReactNode } from "react";
+import { useId, type AriaAttributes, type ReactNode } from "react";
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
 import { Check, Lock, Minus } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
@@ -122,7 +122,8 @@ export function Switch({
   hideLabel = false,
   locked = false,
   busy,
-}: {
+  "aria-describedby": describedBy,
+}: Pick<AriaAttributes, "aria-describedby"> & {
   name?: string;
   hideLabel?: boolean;
   locked?: boolean;
@@ -135,7 +136,7 @@ export function Switch({
   className?: string;
 }) {
   return (
-    <HeroSwitch inputRef={busy === undefined ? undefined : input => { if (input) input.ariaBusy = String(busy); }}
+    <HeroSwitch aria-describedby={describedBy} inputRef={busy === undefined ? undefined : input => { if (input) input.ariaBusy = String(busy); }}
       name={name} isSelected={checked} onChange={onCheckedChange} isDisabled={disabled} className={cn(
         "ds-switch-row relative flex items-start gap-[var(--ds-space-base)] [&_span:has(>input)]:!absolute [&_span:has(>input)]:!z-10 [&_span:has(>input)]:!inset-0",
         "[&_span:has(>input)]:!m-0 [&_span:has(>input)]:!h-full [&_span:has(>input)]:!w-full [&_span:has(>input)]:![clip:auto] [&_span:has(>input)]:![clip-path:none]",

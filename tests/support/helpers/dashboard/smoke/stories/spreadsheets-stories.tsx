@@ -91,7 +91,7 @@ const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> =>
 };
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "keyboard" | "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu"
+type Detail = "keyboard" | "grid" | "sample" | "formulas" | "formulas-columns" | "columns" | "opening" | "open-failed" | "mapping-menu"
   | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
@@ -106,8 +106,11 @@ const DETAIL = {
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   formulas: scene("A spreadsheet with formulas, open for reading", { server: { seed: "formulas" }, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
+  "formulas-columns": scene("The columns of a spreadsheet with formulas, with the reason it is read-only", { server: { seed: "formulas" },
+    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text=/import this worksheet as a CSV file/' } }),
   columns: scene("The columns of a read-only spreadsheet open over the sheet", { sample: true,
-    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))), story: { ready: '[role="dialog"][aria-label="Columns"] >> text="Employee ID"' } }),
+    ...OPEN(then(loaded, openRow(SHEET), click(/^Columns/))),
+    story: { ready: '[role="dialog"][aria-label="Columns"]:has-text("Sample dashboard is read-only."):has-text("Employee ID") >> text="Other mapped fields"' } }),
   opening: scene("A spreadsheet being opened", { server: { open: "never" }, ...OPEN(), story: { ready: '[aria-label="Opening Onboarding list.xlsx"]', slowFetch: { region: '[aria-label="Opening Onboarding list.xlsx"]' } } }),
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="Could not open this spreadsheet"` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
@@ -162,13 +165,15 @@ const showRecords = async (page: Page): Promise<void> => {
 
 const chooseFailed = async (page: Page): Promise<void> => {
   await click("All results Result")(page);
-  await page.getByRole("menuitemradio", { name: "Failed" }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Failed" }).press("Enter");
+  await page.keyboard.press("Escape");
 };
 
 const chooseWorkbook = async (page: Page): Promise<void> => {
   await page.getByText(/\d+ records? ·|Could not load records/).first().waitFor();
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
-  await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
+  await page.getByRole("menuitemcheckbox", { name: "Person Lookup" }).press("Enter");
+  await page.keyboard.press("Escape");
 };
 
 function recordsResult(state: RecordsState, query: Parameters<typeof dailyRecordsFixture>[0]) {

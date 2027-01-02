@@ -1,5 +1,5 @@
 import {
-  DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsWireSchema, DAILY_RECORDS_PAGE_SIZE,
+  DailyRecordsExportRequestSchema, DailyRecordsQuerySchema, DailyRecordsWireSchema, DAILY_RECORDS_PAGE_SIZE, matchesDailyRecordFilters,
   type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire,
 } from "../../../models/dashboard/daily-records.js";
 import { OPERATOR_XLSX_MEDIA_TYPE } from "../../../models/dashboard/xlsx-documents.js";
@@ -15,8 +15,13 @@ export interface DailyRecordsQueries {
   exportDailyRecords(request: DailyRecordsExportRequest, signal?: AbortSignal): Promise<SelectionDownload>;
 }
 
-export function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], second: DailyRecordsWire["selection"]): boolean {
-  return first.from === second.from && first.to === second.to && first.workflow === second.workflow && first.outcome === second.outcome;
+function sameFilterValues(first: readonly string[] | undefined, second: readonly string[] | undefined): boolean {
+  return first?.length === second?.length && (first === undefined || first.every((value, index) => value === second?.[index]));
+}
+
+function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], second: DailyRecordsWire["selection"]): boolean {
+  return first.from === second.from && first.to === second.to && first.workflow === second.workflow && first.outcome === second.outcome
+    && first.sort === second.sort && sameFilterValues(first.workflowIds, second.workflowIds) && sameFilterValues(first.outcomes, second.outcomes);
 }
 
 function matches(query: DailyRecordsQuery, result: DailyRecordsWire): boolean {
@@ -34,8 +39,7 @@ function matches(query: DailyRecordsQuery, result: DailyRecordsWire): boolean {
     && new Set(result.rows.map(row => row.id)).size === result.rows.length
     && result.rows.every(row => row.day >= selection.from && row.day <= selection.to
       && row.link.runId === row.runId
-      && (selection.workflow === undefined || row.workflowId === selection.workflow)
-      && (selection.outcome === undefined || row.outcome === selection.outcome));
+      && matchesDailyRecordFilters(row, selection));
 }
 
 export function createDailyRecordsQueries(transport: DashboardTransport): DailyRecordsQueries {
@@ -47,7 +51,7 @@ export function createDailyRecordsQueries(transport: DashboardTransport): DailyR
         if (!matches(query, result)) throw protocolError("daily-records-selection-mismatch");
         return result;
       };
-      if (query.search !== undefined) {
+      if (query.search !== undefined || query.workflowIds !== undefined || query.outcomes !== undefined) {
         return answered(await transport.requestJson(SEARCH_PATH, { method: "POST", body: JSON.stringify(query), signal }, { retry: true }));
       }
       const parameters = new URLSearchParams();

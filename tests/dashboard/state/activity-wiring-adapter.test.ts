@@ -51,9 +51,7 @@ it("combines failure codes across workflows for the global most common failure",
   const reportDigest = sha256Hex(canonicalJsonStringify(report));
   const selected = ActivityPopulationSelectionSchema.parse({ ...base, report: { ...report, snapshot: { ...reportSnapshot, reportDigest } }, successfulTiming,
     snapshot: { ...base.snapshot, reportDigest, populationDigest: sha256Hex(canonicalJsonStringify({ population: base.population, successfulTiming })) } });
-
   const projected = projectActivityPopulation(selected);
-
   assert.deepEqual(projected.failures, [{ label: "A", runs: 5 }, { label: "B", runs: 4 }]);
   assert.deepEqual(selected.report.failures.map(row => [row.workflowId, row.code, row.runs]), [["one", "A", 3], ["two", "A", 2], ["three", "B", 4]]);
   const host = document.createElement("div"); const root = createRoot(host);
@@ -99,18 +97,19 @@ it("retains search focus and stale rows while superseding browse requests, guard
     const change = async (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value); input.dispatchEvent(new Event("input", { bubbles: true })); });
     await change("Person 1");
     assert.equal(document.activeElement === input, true); assert.equal(host.querySelector('input[aria-label="Search runs"]') === input, true);
-    assert.match(host.textContent ?? "", /Refreshing Analytics selection/); assert.equal(host.querySelectorAll('a[aria-label^="Open logs for"][aria-disabled="true"]').length, 2);
+    assert.match(host.textContent ?? "", /Refreshing Analytics selection/);
+    assert.equal(host.querySelectorAll('a[aria-label^="Open run for"][aria-disabled="true"]').length, 2);
     await assert.rejects(state!.exportCsv(), (error: unknown) => error instanceof DashboardClientError && error.code === "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH");
     await change("Person 2");
     assert.equal(pending.length, 2);
     await act(async () => pending[1].resolve({ selection: selected, browse: browseResult(selected, pending[1].browse) }));
-    assert.equal(document.activeElement === input, true); assert.equal(host.querySelectorAll('a[aria-label^="Open logs for"]').length, 1); assert.match(host.textContent ?? "", /Person 2/);
+    assert.equal(document.activeElement === input, true);
+    assert.deepEqual([...host.querySelectorAll('a[aria-label^="Open run for"]')].map(run => [run.getAttribute("aria-label"), run.textContent]), [[`Open run for Person 2, ${selected.population[1].runId}`, `Person 2${selected.population[1].runId}`]]);
     await act(async () => pending[0].resolve({ selection: selected, browse: browseResult(selected, pending[0].browse) }));
-    assert.equal(host.querySelectorAll('a[aria-label^="Open logs for"]').length, 1); assert.match(host.textContent ?? "", /Person 2/);
+    assert.deepEqual([...host.querySelectorAll('a[aria-label^="Open run for"]')].map(run => [run.getAttribute("aria-label"), run.textContent]), [[`Open run for Person 2, ${selected.population[1].runId}`, `Person 2${selected.population[1].runId}`]]);
     await state!.exportCsv(); assert.equal(vi.mocked(client.exportActivityPopulationCsv).mock.calls[0]?.[0], selected);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
-
 it("starts one cold population request under the dashboard's Strict Mode", async () => {
   const selected = selection();
   const client = clientOf(selected);
@@ -226,7 +225,8 @@ it("uses the served calendar for the product producer and never substitutes work
     await act(async () => details.click());
     const openRuns = [...host.querySelectorAll<HTMLButtonElement>("button")].find(link => link.textContent?.trim() === "Open runs"); assert.ok(openRuns);
     await act(async () => openRuns.click());
-    const run = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for"]'); assert.ok(run);
+    const run = host.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for"]');
+    assert.ok(run);
     await act(async () => run.click());
     assert.match(host.textContent ?? "", /Logs unavailable/);
     assert.equal(host.querySelector('section[aria-label="Selected run logs"]') === null, true);
@@ -331,9 +331,10 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     await act(async () => root.render(createElement(Probe, { attempt: 0 })));
     assert.deepEqual(state!.browse, refusal);
     assert.equal(browseRead.mock.calls.length, 1);
+    assert.equal(populationRead.mock.calls.length, 2);
     populationRead.mockReturnValueOnce(refresh.promise);
     await act(async () => changeRunData(client, selected.report.from));
-    assert.equal(populationRead.mock.calls.length, 2);
+    assert.equal(populationRead.mock.calls.length, 3);
     assert.equal(state!.pending, true);
     assert.deepEqual(state!.browse, refusal);
     await act(async () => refresh.reject(new Error("synthetic population refusal")));
@@ -346,7 +347,6 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     assert.equal(state!.exportReady, false);
     await assert.rejects(state!.exportCsv(), { code });
     assert.equal(exportRead.mock.calls.length, 0);
-
     await act(async () => root.render(createElement(Probe, { attempt: 0, query: "other" })));
     assert.equal(state!.browse, undefined);
     assert.equal(browseRead.mock.calls.length, 1);
@@ -354,7 +354,7 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     assert.deepEqual(state!.browse, refusal);
     populationRead.mockReturnValueOnce(retryPopulation.promise);
     await act(async () => root.render(createElement(Probe, { attempt: 1 })));
-    assert.equal(populationRead.mock.calls.length, 3);
+    assert.equal(populationRead.mock.calls.length, 4);
     assert.equal(browseRead.mock.calls.length, 1);
     assert.equal(state!.pending, true);
     await act(async () => retryPopulation.reject(new Error("synthetic population retry refusal")));
@@ -369,7 +369,7 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     populationRead.mockResolvedValueOnce(intermediate);
     browseRead.mockReturnValueOnce(oldBrowse.promise).mockReturnValueOnce(freshBrowse.promise);
     await act(async () => changeRunData(client, selected.report.from));
-    assert.equal(populationRead.mock.calls.length, 4);
+    assert.equal(populationRead.mock.calls.length, 5);
     assert.deepEqual(browseRead.mock.calls[1]?.slice(0, 2), [intermediate, browse]);
     assert.equal(state!.pending, true);
     assert.deepEqual(state!.browse, refusal);

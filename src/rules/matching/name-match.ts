@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 import { levenshteinDistance } from "./levenshtein.js";
 
@@ -14,7 +13,6 @@ export function matchesExactPersonName(displayed: string, requested: string): bo
   return key(displayed) === key(requested);
 }
 
-/** 0..1 confidence plus which tier produced it. */
 export const NameMatchResultSchema = z.strictObject({
   score: z.number().min(0).max(1),
   reason: z.enum(["exact", "token-set", "fuzzy", "none"]),
@@ -25,7 +23,6 @@ function tokenizeName(value: string): string[] {
   return normalizeName(value).match(/\p{L}[\p{L}\p{M}]*/gu) ?? [];
 }
 
-// Two distinct tokens per name prevent spurious token-set matches.
 export function scoreNameMatch(a: string, b: string): NameMatchResult {
   const at = tokenizeName(a);
   const bt = tokenizeName(b);
@@ -48,17 +45,40 @@ export function scoreNameMatch(a: string, b: string): NameMatchResult {
   return { score: 0, reason: "none" };
 }
 
-/** Max per-token Levenshtein distance still counted as a spelling variant. */
 const TOKEN_VARIANT_MAX = 2;
 
-/** Three-way name comparison with one-to-one token matches, independent of name order. */
 export const NameSimilarityTierSchema = z.enum(["same", "similar", "different"]);
-export type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
+type NameSimilarityTier = z.infer<typeof NameSimilarityTierSchema>;
 
-export function classifyNameSimilarity(a: string, b: string): NameSimilarityTier {
-  const at = tokenizeName(a);
-  const bt = tokenizeName(b);
-  if (at.length === 0 || bt.length === 0) return "different";
+function rosterTokens(value: string): string[] {
+  const folded = normalizeName(value)
+    .replace(/[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu, "")
+    .replace(/[‘’`´′＇ʹ]/gu, "'")
+    .replace(/[\p{Pd}−]/gu, "-");
+  const tokens: string[] = [];
+  for (const word of folded.split(/[\p{Zs}\t\n\v\f\r\u0085\u2028\u2029,]+/u)) {
+    if (!/\p{L}/u.test(word)) continue;
+    const token = word.replace(/^[^\p{L}\p{M}]+|[^\p{L}\p{M}]+$/gu, "");
+    if (!/^\p{L}[\p{L}\p{M}]*(?:['-]\p{L}[\p{L}\p{M}]*)*$/u.test(token)) return [];
+    tokens.push(token);
+  }
+  return tokens.length >= 2 ? tokens : [];
+}
+
+function sameSplitSpelling(left: string[], right: string[]): boolean {
+  const compound = left.length < right.length ? left : right;
+  const separate = compound === left ? right : left;
+  if (compound.length === separate.length || separate.some(token => token.includes("-"))) return false;
+  return compound.join(" ").replaceAll("-", " ") === separate.join(" ");
+}
+
+export function classifyNameSimilarity(a: string, b: string, minimumTokens: 1 | 2 = 1): NameSimilarityTier {
+  const tokens = minimumTokens === 1 ? tokenizeName : rosterTokens;
+  const at = tokens(a);
+  const bt = tokens(b);
+  if (at.length < minimumTokens || bt.length < minimumTokens) return "different";
+
+  if (minimumTokens === 2 && sameSplitSpelling(at, bt)) return "same";
 
   const [small, large] = at.length <= bt.length ? [at, bt] : [bt, at];
   const exactTokens = [...large];
@@ -75,7 +95,6 @@ export function classifyNameSimilarity(a: string, b: string): NameSimilarityTier
     for (const [index, candidate] of large.entries()) {
       if (visited.has(index) || levenshteinDistance(token, candidate) > TOKEN_VARIANT_MAX) continue;
       visited.add(index);
-      // Move the previous match if it can use another occurrence.
       const previous = matchedTokens.get(index);
       if (previous !== undefined && !matchToken(previous, visited)) continue;
       matchedTokens.set(index, token);

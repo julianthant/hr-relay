@@ -1,35 +1,5 @@
 {
-  "storage": {
-    "backend/storage/admission/admission/acquisition.ts": {
-      "backend/storage/admission/admission/predecessor-repair.ts": 1
-    },
-    "backend/storage/admission/admission/derived-admissions.ts": {
-      "backend/storage/sqlite/authority-database.ts": 1
-    },
-    "backend/storage/admission/admission/flat-store.ts": {
-      "backend/storage/sqlite/authority-database.ts": 1
-    },
-    "backend/storage/admission/admission/incomplete-profile.ts": {
-      "backend/storage/maintenance/browser-root-upgrade.ts": 1,
-      "backend/storage/sqlite/authority-database.ts": 1
-    },
-    "backend/storage/admission/admission/predecessor-repair.ts": {
-      "backend/storage/admission/installation-runtime.ts": 1
-    },
-    "backend/storage/admission/admission/ready-upgrade.ts": {
-      "backend/storage/sqlite/authority-database.ts": 1
-    },
-    "backend/storage/admission/installation/control-upgrade-browser-plan.ts": {
-      "backend/storage/admission/admission.ts": 1,
-      "backend/storage/browser-roots.ts": 1
-    },
-    "backend/storage/configuration/canonical-credential-store.ts": {
-      "backend/storage/configuration/protected-settings-upgrade.ts": 1
-    },
-    "backend/storage/sqlite/authority-database/flat-queued-run-cancellation.ts": {
-      "backend/storage/admission/installation.ts": 1
-    }
-  },
+  "storage": {},
   "dashboard": {},
   "other": {}
 }

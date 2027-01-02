@@ -45,17 +45,35 @@ const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order";
 const orderedDailyRecordsRange = ({ from, to }: { from: string; to: string }) =>
   from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000;
 
+const distinctDailyRecordsFilters = (selection: {
+  workflow?: string; workflowIds?: string[]; outcome?: string; outcomes?: string[];
+}) => (selection.workflow === undefined || selection.workflowIds === undefined)
+  && (selection.outcome === undefined || selection.outcomes === undefined);
+function canonicalDailyRecordsSort<T extends { sort?: string }>(selection: T): T {
+  if (selection.sort === "time-desc") delete selection.sort;
+  return selection;
+}
+
 export const DailyRecordsSelectionSchema = z.strictObject({
   from: z.iso.date(),
   to: z.iso.date(),
   workflow: WorkflowIdSchema.optional(),
+  workflowIds: z.array(WorkflowIdSchema).min(2).refine(values => new Set(values).size === values.length,
+    { message: "Select distinct workflows." }).overwrite(values => values.sort()).optional(),
   outcome: DailyRecordOutcomeSchema.optional(),
-}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage });
+  outcomes: z.array(DailyRecordOutcomeSchema).min(2).max(DailyRecordOutcomeSchema.options.length)
+    .refine(values => new Set(values).size === values.length, { message: "Select distinct results." }).overwrite(values => values.sort()).optional(),
+  sort: z.enum(["person-asc", "person-desc", "workflow-asc", "workflow-desc", "result-asc", "result-desc", "time-asc", "time-desc"]).optional(),
+}).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
+  .refine(distinctDailyRecordsFilters, { message: "Use either one value or multiple values for each filter." })
+  .overwrite(canonicalDailyRecordsSort);
 
 export const DailyRecordsViewSchema = z.strictObject({
   month: CalendarMonthSchema,
   ...DailyRecordsSelectionSchema.shape,
 }).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
+  .refine(distinctDailyRecordsFilters, { message: "Use either one value or multiple values for each filter." })
+  .overwrite(canonicalDailyRecordsSort)
   .refine(({ month, from }) => month === from.slice(0, 7), { path: ["month"], message: "Use the month of the first date." });
 
 export const DailyRecordsQuerySchema = z.strictObject({
@@ -65,6 +83,8 @@ export const DailyRecordsQuerySchema = z.strictObject({
   offset: z.number().int().nonnegative().optional(),
   selectionDigest: FingerprintSchema.optional(),
 }).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
+  .refine(distinctDailyRecordsFilters, { message: "Use either one value or multiple values for each filter." })
+  .overwrite(canonicalDailyRecordsSort)
   .refine(({ offset, selectionDigest }) => !offset || selectionDigest !== undefined, {
     path: ["selectionDigest"], message: "Use the selection digest when reading another page.",
   });
@@ -74,9 +94,10 @@ export const DailyRecordsExportRequestSchema = z.strictObject({
     month: CalendarMonthSchema,
     ...DailyRecordsSelectionSchema.shape,
     workflow: WorkflowIdSchema,
+    workflowIds: z.never().optional(),
     search: DailyRecordsSearchSchema.optional(),
     selectionDigest: FingerprintSchema,
-  }),
+  }).refine(distinctDailyRecordsFilters, { message: "Use either one result or multiple results." }).overwrite(canonicalDailyRecordsSort),
   scope: z.enum(["day", "range", "workbook"]),
   format: z.enum(["xlsx", "csv"]),
 }).refine(({ selection }) => orderedDailyRecordsRange(selection), { path: ["selection"], message: dailyRecordsRangeMessage })
@@ -155,3 +176,18 @@ export const DailyRecordsWireSchema = z.strictObject({
 export type DailyRecordsQuery = z.infer<typeof DailyRecordsQuerySchema>;
 export type DailyRecord = z.infer<typeof DailyRecordSchema>;
 export type DailyRecordsWire = z.infer<typeof DailyRecordsWireSchema>;
+
+export function matchesDailyRecordFilters({ workflowId, outcome }: Pick<DailyRecord, "workflowId" | "outcome">,
+  filters: Pick<DailyRecordsQuery, "workflow" | "workflowIds" | "outcome" | "outcomes">): boolean {
+  return (filters.workflow === undefined || workflowId === filters.workflow)
+    && (filters.workflowIds === undefined || filters.workflowIds.includes(workflowId))
+    && (filters.outcome === undefined || outcome === filters.outcome)
+    && (filters.outcomes === undefined || filters.outcomes.includes(outcome));
+}
+
+export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: Pick<DailyRecord, "person" | "identityRestricted" | "unavailableReason">): string {
+  if (identityRestricted) return "Identity restricted";
+  if (unavailableReason === "older-evidence-format") return "Not identified, older evidence";
+  if (unavailableReason === "identity-not-verified") return "Identity not verified";
+  return person === null ? "Unidentified" : person.label ?? "Identified, name unavailable";
+}

@@ -28,6 +28,7 @@ const served = buildWorkspaceSearchData({ today: SEARCH_TODAY, day: QUEUE_STORY_
 export const SEARCH_STORY_DATA = Object.freeze({
   results: Object.freeze<NavbarData>({ ...served, sheets: SHEETS }),
   "more-runs": Object.freeze<NavbarData>({ ...served, totalMatches: 23, sheets: SHEETS }),
+  "more-failed": Object.freeze<NavbarData>({ ...served, totalMatches: 23, sheets: SHEETS, retryMore: () => undefined }),
   loading: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], loading: true }),
   unavailable: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], unavailable: "Search is unavailable. Try again shortly." }),
   "sheets-unavailable": Object.freeze<NavbarData>({ ...served, sheetsUnavailable: "Spreadsheets are unavailable." }),

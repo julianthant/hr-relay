@@ -6,10 +6,10 @@ Relay runs HR workflows for internal staff from one local dashboard. Follow the 
 the [codebase map](docs/reference/codebase-structure.md) and every rule in this file and the nearest folder `AGENTS.md`.
 Read the [README](README.md) and the [terminology reference](docs/reference/terminology.md) for the product and its words.
 
-- Work only on the "HR Relay Roadmap" issue named in your spec. Own that ticket from the first read to merge. Decide each open question yourself, record the decision and its reason in `progress.md` and the PR body, and continue. Ask only for sign-in or Duo, a live run on real data or a production release. When fixes keep failing on the same problem, run `fleet escalate <n> --reason "<one line>"`; Fleet assigns a stronger model to diagnose or take over. Report progress, commits, check results and unrun obligations to the coordinator for the project item.
+- Work only on the "HR Relay Roadmap" issue named in your spec. Own that ticket from the first read to merge. Decide each open question yourself, record the decision and its reason in `progress.md` and the PR body, and continue. Ask only for sign-in or Duo, a live run on real data or a production release. Escalate repeated failures and blockers to the coordinator. Report progress, commits, check results and unrun obligations to the coordinator for the project item.
 - Keep task material in the main checkout's ignored `.work/`. Use absolute paths from worktrees. Never commit scratch files. Read `.work/operations.md` for machine roles, slots and ports.
   - `.work/` holds only `operations.md` (kept current), `specs/<feature>.md` (removed when the feature's last ticket merges), `evidence/<feature>/<lane>/` (removed when the ticket merges or closes), `benchmark-seeds/<feature>/<lane>/` (private reusable benchmark seeds), `handoffs/` (orchestrator; keep the latest), `research/<topic>.md` (removed when its decision lands in docs or a ticket) and `verify/` (removed when its run's ticket closes). Nothing sits loose at the top of `.work/`.
-  - Keep progress and coder handoffs in `roadmap/tickets/<n>/`. Keep PR drafts, review scratch and transient copies in the session temp folder.
+  - Keep `progress.md`, worker handoffs, PR drafts, review scratch and transient copies in the session temp folder.
   - Keep reusable benchmark seeds under `.work/benchmark-seeds/<feature>/<lane>/`. Delete a temporary copy or seed only when its ticket is closed or its owner confirms release.
   - Evidence holds masked captures only. Delete an evidence folder on sight when its issue is closed.
 - Write agent instructions and briefs as present-tense directives. Keep history and dates out. Put instructions in `AGENTS.md` and keep `CLAUDE.md` as its import.
@@ -19,7 +19,7 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 - Install with `npm ci`. Let the checkout branch select the dashboard profile. For a live dry run, reuse the ticket branch's copy or create it with `npm run profile -- <branch>` while the development dashboard is stopped. Start the matching dashboard with `npm run dashboard` or start services separately with `npm run backend` and `npm run web`. Bare `npm run cli` defaults to production. [Select the copy](docs/guides/running-locally.md#cli-profile) before running CLI commands.
 - Use `npm run dashboard -- --seeded` for read-only sample data on any non-production branch. Start production with `npm run dashboard:prod` only in the dedicated production checkout at a release tag on `main`.
 - Before every push, run `node --import tsx scripts/test/red-on-base.ts --trailers "$(git merge-base origin/development HEAD)" HEAD`. Add a [Red-On-Base-Exception trailer](docs/reference/guards-and-tests.md#ci-scheduling) for each listed case you did not write to fail first, including moves, splits, renames and harness-only changes. Rerun the planner after committing trailers.
-- Run `npm run names:check` before the first push and before opening a PR. Before every `fleet done --pushed` or `fleet done --prepare-metadata`, check the exact head you hand off. Set `draft` to the ticket's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. Confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check. Run `npm run privacy:check` before publication.
+- Run `npm run names:check` before the first push and before opening a PR. Check the exact head before handoff. Set `draft` to the session temp folder's `pr-body.md` path and run `npm run names:check -- --draft "$draft" --branch "$(git branch --show-current)" --base development --title "$(sed -n '1s/^Title: //p' "$draft")"`. Resolve every flagged passage and rerun the check until it passes on that head. For a closing PR, confirm that `Closes #<n>` appears on its own line in the body. Draft mode skips that check. Run `npm run privacy:check` before publication.
 
 ## Code style
 
@@ -40,46 +40,12 @@ Read the [README](README.md) and the [terminology reference](docs/reference/term
 ### Code shape
 
 Give each file one job. For size, split an owned file by responsibility into a new private file in the same directory without asking.
-Keep validation, error handling, all ceilings and the module boundary. [Register](#pr-instructions) and list the new file in the PR body.
+Keep validation, error handling, all ceilings and the module boundary. [Register](docs/engineering/code-quality.md#edits-allowed-without-asking) and list the new file in the PR body.
 Split into another directory or add a public interface only when acceptance needs it, and name it with the reason in the PR body.
 Keep new factories thin. Define their inner functions at module level and pass dependencies as a parameter.
 Use `it.each` for repeated cases. Keep test payloads in `tests/support/fixtures/`. Keep one route group per transport file.
 
-Apply the first matching file budget to each TypeScript file in `src/`, `scripts/`, `tests/` and `electron/`. Count physical lines. Limit each
-class in those trees to 15 methods, including constructors, accessors, private methods and callable fields. Keep physical function spans in
-`src/` and `scripts/` within the [size guard](tests/architecture/tooling/source-size-ceilings.test.ts)'s separate ceiling.
-
-| Role | Scope | Max lines |
-| --- | --- | ---: |
-| Flat catalogs | `src/models/failures/error-catalog.ts`, `src/backend/storage/sqlite/migrations.ts` | 1,500 |
-| Integration tests | `*.integration.test.ts`, `*.integration.test.tsx` | 600 |
-| Unit and architecture tests | Other `*.test.ts`, `*.test.tsx` | 400 |
-| Test fixtures | `tests/**/fixtures/` | 300 |
-| Test helpers and other test files | Rest of `tests/` | 300 |
-| Transports | `src/backend/transports/` | 250 |
-| Composition and CLI entry | `src/backend/app/composition/`, `src/cli.ts` | 250 |
-| Storage and queries | `src/backend/storage/`, `src/backend/runs/queries/` | 300 |
-| Backend services and drivers | Rest of `src/backend/` | 400 |
-| Workflow kit | `src/workflow-kit/` | 400 |
-| Workflows | `src/workflows/` | 300 |
-| Models | `src/models/` | 200 |
-| Rules | `src/rules/` | 200 |
-| Dashboard pages | `.tsx` under `src/dashboard/app/` and `src/dashboard/surfaces/` | 250 |
-| Dashboard components | Other `.tsx` under `src/dashboard/` | 200 |
-| Dashboard models, state and client | `.ts` under `src/dashboard/` | 200 |
-| Scripts and Electron | `scripts/`, `electron/` | 300 |
-
-Follow [shape lint](.oxlintrc.shape.json) in `src/`, `scripts/`, `tests/` and `electron/`. Use at most 50 lines per function or 100 in `.tsx`.
-Skip blank and comment lines and count nested functions inside the enclosing span. Limit callback nesting to 3. Both limits exempt `*.test.ts`
-and `*.test.tsx`. Limit block nesting to 3, cyclomatic complexity to 15 and positional parameters to 4. Use an options object when more inputs
-are needed. Limit imports in `src/` to 20 distinct modules per file, excluding type-only imports and exempting `src/backend/app/composition/`.
-Use named exports except in the configured `tests/perf/frontend/vite.config.ts` and `tests/support/helpers/dashboard/smoke/gallery-teardown.ts`.
-Use kebab-case filenames. In tests, remove focused cases (`.only`) and give cases unique titles.
-
-Follow the [shape arms](tests/architecture/tooling/helpers/shape-arms.ts). Limit each JS or TS module in `src/` to
-15 value exports. Exempt declaration files, `src/models/`, `src/rules/` and `src/dashboard/ds/ui.tsx`. In repository-visible
-files, choose a basename before the first dot other than `utils`, `helpers`, `common`, `misc`, `shared`, `types` or `constants`.
-Follow the [dashboard component limits](src/dashboard/AGENTS.md#component-shape).
+Before writing or splitting code, read the [file, function and export limits](docs/engineering/code-quality.md#code-shape-limits). CI enforces them.
 
 Delete unused files, exports, types and dependencies checked by Knip, and remove duplication checked by jscpd.
 Keep entries in the size, shape, dead-code and duplication baselines at the exact measured count.
@@ -91,17 +57,17 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 
 ## Testing instructions
 
-- Run tests, typecheck and lint in GitHub Actions only. Never run timing measurements. The operator runs the [speed profile](scripts/bench/README.md#operator-speed-profile) when they choose, and `timing-window` custody is for those runs. Accept a speed ticket on a test that pins the cause of the cost, such as an import graph, a call count or a flush count, never on a measured time.
+- Run tests, typecheck and lint in GitHub Actions only. Never run timing measurements. The operator runs the [speed profile](scripts/bench/README.md#operator-speed-profile) when they choose. Accept a speed ticket on a test that pins the cause of the cost, such as an import graph, a call count or a flush count, never on a measured time.
 - Prove dashboard behaviour with an integration test that starts at the operator's screen. Use the real dashboard client, the real backend and a real temporary SQLite store, and fake only outside systems such as UCPath, Kuali and their browsers. Assert what the screen shows, what was stored and which writes were attempted. Build it on [`run-journey-world.ts`](tests/support/helpers/dashboard/run-journey-world.ts).
 - Write a unit test only for a dense input table or a safety rule that is hard to trigger from the screen. When an integration test proves what a unit case proves, delete the unit case in the same PR. Delete a unit case only after the integration test asserts the same behaviour.
 - Diagnose timeouts and regressions with profiles, timings or call counts from the authorized runner before changing the measured hot path.
 - Fix the cost of timed-out tests. Preserve deadlines, time scales and total budgets across test splits unless the operator grants a named exception.
-- Push the task branch and end the round with `fleet done --pushed <sha>`. Fleet watches task CI on the pushed `task/**` SHA and starts the reviewer on green.
+- The worker pushes the task branch and reports its full SHA to the coordinator.
 - Resolve change-caused failures before committing and report unrun tests. Never rerun or widen a red test proven to fail on the branch base. Post the proof, wait for its fix ticket to merge, then merge `origin/development` once.
 - Mirror each source path once under `tests/`, dropping `src/` and retaining `scripts/`, `fast-duo/` and root paths.
   Put `<module>.test.ts` beside `<module>.integration.test.ts`. Keep architecture, mocks, perf and types in their own trees and shared fixtures and helpers in `tests/support/`. Follow the [test-layout guard](tests/architecture/test-layout.test.ts). Give each `src/` file over 400 lines a mirrored test or a coverage exception recorded by that guard.
-- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md). Only the operator starts manual release CI. Never dispatch or rerun CI, except one optional retry per SHA: when a required task job fails before running any check (a runner or checkout failure, such as a git fetch exit in paths-filter), the coder may run `fleet ci rerun <full-sha> --reason <failed-job-url>`. Report a second identical failure; do not rerun it.
-- Land on green task CI and any required PUSH verdict valid for the head. Every suite, the macOS native proofs and the coverage floors run on the `staging` to `main` PR. File and link a fix-forward ticket for each failure there.
+- Follow the [CI plans](docs/reference/guards-and-tests.md#ci-scheduling) and [required gates](docs/engineering/branches-and-checks.md). Only the operator starts manual release CI. Never dispatch CI. If a required task job fails before running any check due to a runner or checkout failure, allow one retry per SHA with `gh run rerun <run-id> --failed`. Report a second failure to the coordinator. Never rerun other failures.
+- Require green task CI and a PUSH verdict for the head. Every suite, the macOS native proofs and the coverage floors run on the `staging` to `main` PR. File and link a fix-forward ticket for each failure there.
 - Keep `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` out of Ubuntu shards. Retain release coverage and add native proofs to `scripts/test/ci-files.ts`.
 - Refresh `scripts/test/ci-durations.json` when job end times spread more than a minute.
 - Docs changes follow the [docs style guide](docs/style-guide.md) and pass `npm run docs:check`. They also need affected generated-output checks and any tests that parse the edited documents; prose alone needs no runtime suite.
@@ -113,46 +79,29 @@ Use the [architecture baseline instructions](tests/architecture/AGENTS.md#baseli
 | Thing | Name |
 | --- | --- |
 | Ticket branch | `task/<feature>/<lane>`: push runs Development CI, one PR from `origin/development` straight into `development`; unfinished work merges unwired (no nav entry or route until the feature's last task) |
-| Standalone feature or fix | `feat/<area>-<deliverable>` or `fix/<area>-<symptom>`: from `origin/development`, push runs Development CI, one issue, one PR into `development` |
-| Typed change | `chore/`, `ci/`, `docs/`, `refactor/`, `perf/`, `test/`, `deps/` or `revert/` with `<area>-<change>`: from `origin/development`, push runs Development CI as for `dependabot/**`, one PR into `development`; `chore/` is maintenance no other prefix covers and `PR metadata` enforces each prefix's [scope](docs/reference/guards-and-tests.md#branch-prefix-scope). A `spike/<area>-<question>` branch is a throwaway proof that never opens a PR |
-| Hotfix | `hotfix/<area>-<symptom>`: from `main`, one PR into `main` titled `Hotfix: <what it fixes>`; the same commits reach `development` through a `fix/*` PR |
-| Design | `design/<area>`: mock with real components for operator approval, never merged |
 | Worktree | `~/orca/workspaces/hr-relay/<area>.<slug>` (Orca) |
 | PR title | `<Area>: <what the operator gets>` |
 | Spec | `.work/specs/<feature>.md` |
 | Evidence | `.work/evidence/<feature>/<lane>/`, masked captures only, deleted when the ticket merges or closes |
 
-- Use only the branch prefixes above. Reserve [`landing/<kebab>`](docs/engineering/branches-and-checks.md#branch-protection) for Fleet batches into `development`. Only Fleet may create them once routing is enabled. Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
+For any branch that is not a ticket branch, read [branch names](docs/engineering/branches-and-checks.md#branch-names).
+
+- Use only the ticket branch or a prefix listed in [branch names](docs/engineering/branches-and-checks.md#branch-names). Keep the main checkout clean for verified release tags. Work in task worktrees. Keep a ticket on one machine and transfer it only by pushing its branch. Commit before handoff.
 - Push your own `task/**` branches without asking. Verify their history contains only the published base and authorized topic commits.
-- Fleet merges `origin/development`, carries a PUSH forward under the range-diff rule, opens the Task PR with `Closes #<n>` from `roadmap/tickets/<n>/pr-body.md` and removes the worktree and branch after merge. A coder resolves conflicts in a landing round.
-- After Fleet merges `development`, Fleet runs `git range-diff` on the reviewed and new ranges against their development bases and checks the merge resolution.
-  Fleet carries the PUSH verdict forward only if the diff is identical except for conflict resolution in
-  `source-size-ceilings.json`, `module-interfaces.json` or `codebase-structure.md`. Fleet posts the summary on the issue and lands on green CI at the new head. A coder never evaluates or carries a verdict; it resolves conflicts only in a landing round.
+- The [coordinator](docs/engineering/agent-loop.md) starts one Orca worker per worktree and one independent reviewer, on a different model where possible. For UI changes, start the reviewer after CI passes and have them judge the rendered interface. The reviewer answers `REVIEW VERDICT: PUSH <sha>` or `REVIEW VERDICT: FIX <sha>`. Check and review each new commit, including merges from development.
+- The coordinator opens a draft PR, reads CI once with `gh pr checks <number>` and reads failed logs with `gh run view <run-id> --log-failed`. Do not poll. The coordinator marks the PR ready and enables auto-merge only after a PUSH for the current head. Require green checks on that same head before merging. Remove the branch and worktree after merge.
 - Update affected `docs/reference/` pages, folder `AGENTS.md`, `README.md` and `DESIGN.md` in the same PR.
   Treat those paths as implicitly owned. Use Read by task for references and flag stale documentation as FIX.
 - Separate backend and UI lanes for one area; merge the backend first.
 - Keep `main` for released production, `staging` for operator preview and `development` for Task integration. Use PRs for all changes, including docs and roadmap changes. Target `development` for tasks, fixes and chores.
-  Put `Closes #<issue>` in the body and auto-merge on required checks. Never push directly to `development`, `staging` or `main`.
+  Put `Closes #<n>` on its own line in a closing PR. Never push directly to `development`, `staging` or `main`.
   Never rebase, force-push or merge a PR by hand. Start each PR body from its target's template: [the default](.github/pull_request_template.md) for `development`, [`staging.md`](.github/PULL_REQUEST_TEMPLATE/staging.md) for `staging` and [`production.md`](.github/PULL_REQUEST_TEMPLATE/production.md) for `main`; in the browser, add `?template=staging.md` or `?template=production.md` to the compare URL.
 - Wait for a live dry run and operator sign-off on workflow behavior PRs. Before requesting live or mock sign-off, verify each ticket acceptance item on the exact surface the operator will judge and report the evidence. Find check names in [branches and checks](docs/engineering/branches-and-checks.md).
 - Decide scope yourself and name each path outside the ticket, with its reason, in the PR body. Refer only workflow or CI configuration edits, HR write-path changes and weakened guards to the operator.
 - File an out-of-scope audit addition separately with the original as its blocker. Land the original as reviewed.
-- Deepening and move tickets may make these edits without asking. List each implied path used in the PR body.
-  - Register new files in guard enumerations, including `docs/guard-inventory.json`, the redaction audit and scan, sealing census and presentation inventory.
-  - Update paths in guard entries for moved files or symbols, preserving their fingerprints.
-  - Remove exception entries made stale by the change, such as entries in `untwinned-sources.json`.
-  - Add a folder guide if a guard requires it. Restate existing rules only.
-  - Size ceilings are absolute. If a move puts its destination or an importer over budget, split it as in [Code shape](#code-shape).
-  - Fix move cycles by moving an unchanged dependency with its callers or extracting one shared function. Both count as move-only.
-  - After needed splits and cycle fixes, close as not planned only if a weaker guard or higher ceiling is still needed.
-- Every ticket may also do the following without asking, inside or outside its owned paths. List each use in the PR body.
-  - Make registration-only edits for a new authority table: `AuthorityTableNameSchema`, the storage record registry, the change-log coverage, `migrationTableNames`, the docs table lists and the table-count tests.
-  - Add one test-only case that pins behaviour a deleted comment stated.
-  - Make import-only or argument-only edits in files outside the owned paths when an owned change forces them.
-  - Export an existing bench helper instead of duplicating it.
-  - Carry a gate result (copy proof, live dry run) to a later head that changes no migration, upgrade path or stored bytes. Name the head the gate ran on in the PR body.
+- Before working a deepening or move ticket, editing outside the ticket's paths or carrying a gate result to a later head, read [edits allowed without asking](docs/engineering/code-quality.md#edits-allowed-without-asking). List each use in the PR body.
 - When changing a catch you may re-pin its fingerprint and explanation in `reviewed-catch-defaults.ts`. Preserve its guard, reason and count.
-- Open the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Release only on the operator's go. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
+- The coordinator opens the milestone's `development` to `staging` PR once its Features merge. The `staging` to `main` PR runs every suite, the native proofs and the coverage floors. Only the operator releases. Use the [release command](scripts/release/README.md) to merge `staging` into `main`, publish the release tag and open the `main` to `staging` sync PR.
 - At the operator's request, run `npm run profile -- staging` or `npm run profile -- development` from another checkout to update the detached copy and record its branch.
 
 ## Security considerations

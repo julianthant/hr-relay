@@ -144,7 +144,7 @@ const HEADER = {
   decisions: { title: "A filter hides a mixed batch and one blocked run", render: () => <DecisionQueue />, ready: ".queue-decisions" },
   "sort-open": header("Sort choices", false, submenu("Sort by"), { ready: '[aria-label="Sort by"]' }),
   "group-open": header("Grouping choices", false, submenu("Group by"), { ready: '[aria-label="Group by"]' }),
-  "date-open": header("Date choices", false, submenu("Date"), { ready: ".queue-date-today" }),
+  "date-open": header("Date choices", false, submenu("Date"), { ready: '[aria-label="Pick a date"]' }),
   "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
@@ -222,6 +222,7 @@ type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
   results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
   "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
+  "more-failed": searchScene("Search whose next page of runs failed", "more-failed", opening, 'text="Could not load more runs"'),
   loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
   unavailable: searchScene("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
   "sheets-unavailable": searchScene("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),

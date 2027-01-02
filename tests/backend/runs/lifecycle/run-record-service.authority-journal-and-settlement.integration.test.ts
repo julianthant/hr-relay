@@ -520,6 +520,7 @@ describe("canonical run-record service", () => {
     service.delete({ commandId: "f0000000-0000-4000-8000-000000000001",
       runId: run.envelope.runId, expectedVersion: 2 });
     const collision = new RunRecordService({ database, clock, ids: { uuid: () => run.envelope.runId },
+      resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
       publishQueued: () => assert.fail("tombstoned id must never publish a new queue root") });
     const before = database.getMeta().authorityGeneration;
     assert.deepEqual(collision.create({ ...request, commandId: "f0000000-0000-4000-8000-000000000002" }),

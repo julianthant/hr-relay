@@ -4,10 +4,26 @@ import { act } from "react";
 import { afterAll, afterEach, describe, it, vi } from "vitest";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { READBACK_WAITS_MS } from "../../../../src/dashboard/app/commands/command-readback.js";
+import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
+import { projectStartRows, startRowWire } from "../../../../src/backend/runs/start/step-selection.js";
+import { registerWorkbookReadRoutes } from "../../../../src/backend/transports/http/routes/workbook-reads.js";
+import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
+import { deriveItemId } from "../../../../src/rules/identity/logical-item.js";
+import { StartPlanRequestSchema, type StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
+import { OnboardingCanonicalValueSchema } from "../../../../src/models/workflows/onboarding/input.js";
 import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
+import { launchApp, launchClient } from "../../../support/fixtures/run-launch-fixtures.js";
+import { syntheticOnboarding } from "../../../support/fixtures/onboarding-module.js";
+import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { createBoundProfileFixture, createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
+import { createWorld, onboardingPlanner, openOnboarding } from "../../../support/helpers/backend/onboarding-roster.js";
+import { unexpectedWorkbookSync } from "../../../support/helpers/backend/workbook-sync.js";
 import { createMountedRerunWorld } from "../../../support/helpers/dashboard/mounted-rerun-world.js";
+import { chooseReference } from "../../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { heldStartReadiness } from "../../../support/helpers/held-start-readiness.js";
+import { JOURNEY_HIRE_EMAIL } from "../../../support/helpers/onboarding-journey-data.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -81,7 +97,158 @@ async function edit() {
   await act(async () => checkbox("Dry run").click());
 }
 
+const { descriptor } = syntheticOnboarding;
+const steps = projectWorkflowStartSteps(descriptor);
+type Roster = Awaited<ReturnType<typeof openOnboarding>>;
+function rehireTransport({ database, clock, kernel, planner, library, profilePath }: Pick<Roster, "database" | "clock" | "kernel" | "planner" | "library" | "profilePath">) {
+  const lifecycle = testRunService(database, clock, descriptor);
+  const app = launchApp({ descriptor, database, clock, kernel, planner, lifecycle, authorityPath: profilePath });
+  registerWorkbookReadRoutes(app, { workbooks: { library, workflows: [descriptor] } });
+  return launchClient(app);
+}
+
+async function choosePeople() {
+  await chooseReference("Synthetic.xlsx");
+  await press("Synthetic.xlsx worksheets, archive");
+  const [archive, people] = document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]');
+  assert.deepEqual([archive.textContent, people.textContent], ["archive", "people"]);
+  await act(async () => people.click());
+  await act(async () => archive.click());
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  assert.ok(search);
+  await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+  await vi.waitFor(() => {
+    const rows = document.querySelectorAll('table[aria-label="Saved spreadsheet rows"] tbody tr');
+    assert.deepEqual([...rows].map(row => row.textContent), [`people · Row 2${JOURNEY_HIRE_EMAIL}`]);
+    assert.equal(button("Next").disabled, false);
+  }, WAIT);
+}
+
+async function reviewRehire(clock: Roster["clock"], client: DashboardClient) {
+  const surface = descriptor.surfaces.inputRun;
+  assert.ok(surface);
+  assert.equal(launchModes(descriptor).state, "live");
+  const workflow = { workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
+    icon: descriptor.icon, categoryId: descriptor.category, role: syntheticOnboarding.role, enqueue: descriptor.enqueue,
+    requiredWorkbookFields: [...descriptor.requiredWorkbookFields], workbookReference: descriptor.workbookReference,
+    steps, rows: projectStartRows(descriptor).map(startRowWire), inputRun: { state: "present" as const, surface } };
+  await mount({ workflow, descriptor, clock, client }, undefined);
+  await vi.waitFor(() => assert.equal(button("Add spreadsheet").disabled, false), WAIT);
+  const mode = document.querySelector<HTMLInputElement>('[role="dialog"] input[type="radio"][name^="Hire mode-"][value="rehire"]');
+  assert.ok(mode, text());
+  await act(async () => mode.click());
+  await choosePeople();
+  assert.ok(mode.isConnected && mode.checked);
+  await press("Next");
+  await vi.waitFor(() => assert.equal(button(EDITED_START).disabled, false), WAIT);
+  assert.doesNotMatch(text(), MESSAGE);
+  assert.equal(says(), false);
+}
+
+function queuedRehire(database: Roster["database"]) {
+  const { runs, writeIntents, writeAttempts } = database.authority;
+  const stored = runs.listByWorkflow(descriptor.id);
+  assert.equal(stored.length, 1);
+  const [run] = stored;
+  assert.ok(run);
+  assert.equal(run.lifecycle.state, "queued");
+  assert.equal(run.envelope.dryRun, false);
+  assert.equal(run.envelope.itemId, deriveItemId(descriptor.id, JOURNEY_HIRE_EMAIL));
+  const input = OnboardingCanonicalValueSchema.parse(run.input.parsed.value);
+  assert.equal(input.mode, "rehire");
+  assert.equal(input.email, JOURNEY_HIRE_EMAIL);
+  const intents = writeIntents.listByRun(run.envelope.runId);
+  assert.deepEqual(intents.flatMap(intent => writeAttempts.listByIntent(intent.writeIntentId)), []);
+  assert.deepEqual(intents, []);
+  return run.envelope.runId;
+}
+
 describe("a Start whose answer is lost", () => {
+  it("replans Rehire after reload in a fresh session without reading the lost Start or queuing a duplicate", async () => {
+    const profile = await createBoundProfileFixture();
+    const state = createWorld(async () => profile);
+    const { world: backend } = state;
+    const reads: string[] = [];
+    const release = Promise.withResolvers<void>();
+    try {
+      const f = await openOnboarding(state, "unique", { mode: "rehire", rosterEmail: JOURNEY_HIRE_EMAIL });
+      const before = profile.machine.readProfileRegistry();
+      assert.ok(before.activeProfileId);
+      const first = rehireTransport(f);
+      let recorded = false;
+      await reviewRehire(f.clock, { ...first.client, async startCommandResult(id, signal) {
+        reads.push(id);
+        const receipt = await first.client.startCommandResult(id, signal);
+        recorded = receipt.state === "recorded" && receipt.result.state === "applied";
+        await release.promise;
+        return receipt;
+      } });
+      first.loseResponse();
+      await press(EDITED_START);
+      await vi.waitFor(() => assert.equal(recorded, true), WAIT);
+      assert.equal(says(), true);
+      assert.equal(button(EDITED_START).disabled, true);
+      assert.deepEqual([first.submissions.length, first.finalCommands.length], [1, 1]);
+      const command = StartCommandRequestSchema.parse(first.finalCommands[0]);
+      const request = StartPlanRequestSchema.parse(first.submissions[0]);
+      assert.deepEqual(request.submissions, [{ email: JOURNEY_HIRE_EMAIL, mode: "rehire" }]);
+      assert.deepEqual(request.workbookReferences, [{ ...f.selection, selectedRow: { sheetId: "people", rowId: "people-person" } }]);
+      assert.deepEqual(request.selectedStepKeys, steps.filter(step => step.includedByDefault).map(step => step.key));
+      assert.deepEqual([...reads], [command.commandId]);
+      const audit = f.database.authority.commandAudits.findByCommand(command.commandId);
+      assert.ok(audit);
+      assert.equal(audit.result.state, "applied");
+      const runId = queuedRehire(f.database);
+      assert.equal(singleAppliedRunId(audit.result), runId);
+      assert.deepEqual(f.writeCalls, []);
+      assert.equal(window.sessionStorage.length, 0);
+      await unmount();
+      document.body.replaceChildren();
+      release.resolve();
+
+      assert.equal(backend.openDatabases[0], f.database);
+      backend.openDatabases[0] = profile.renewAfterSessionChange(f.database, f.clock);
+      backend.openDatabases[0].close();
+      backend.openDatabases.pop();
+      const after = profile.machine.readProfileRegistry();
+      assert.equal(after.activeProfileId, before.activeProfileId);
+      assert.ok(after.sessionGeneration > before.sessionGeneration);
+      const h = await backend.createHarness(undefined, { profile, descriptors: [descriptor] });
+      const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: h.clock, sync: unexpectedWorkbookSync });
+      const { planner } = onboardingPlanner({ h: { ...h, plannerIds: f.plannerIds }, library }, descriptor);
+      const fresh = rehireTransport({ ...h, planner, library, profilePath: profile.path });
+      const plans: StartPlanWire[] = [];
+      await reviewRehire(h.clock, { ...fresh.client, startCommandResult(id, signal) {
+        reads.push(id);
+        return fresh.client.startCommandResult(id, signal);
+      }, async submitStartPlan(input) {
+        const plan = await fresh.client.submitStartPlan(input);
+        plans.push(plan);
+        return plan;
+      } });
+      await press(EDITED_START);
+      await vi.waitFor(() => assert.ok(text().includes(`people · Row 2: ${JOURNEY_HIRE_EMAIL} already has a run in progress`)), WAIT);
+      assert.equal(button("Go to queue").disabled, false);
+      assert.equal(button(EDITED_START).disabled, true);
+      assert.equal(says(), false);
+      assert.deepEqual(reads, [command.commandId]);
+      assert.deepEqual(fresh.submissions, first.submissions);
+      assert.equal(plans.length, 1);
+      assert.notEqual(plans[0].startPlanId, command.target.startPlanId);
+      assert.deepEqual(plans[0].planned, []);
+      assert.deepEqual(plans[0].refused, [{ entry: 1, code: "active-run-exists", message: "This item already has an active run" }]);
+      assert.equal(fresh.finalCommands.length, 0);
+      assert.equal(queuedRehire(h.database), runId);
+      assert.deepEqual(h.database.authority.commandAudits.findByCommand(command.commandId), audit);
+      assert.deepEqual(h.writeCalls, []);
+    } finally {
+      await unmount();
+      release.resolve();
+      for (const database of backend.openDatabases) database.close();
+      await profile.close();
+    }
+  });
+
   it("closes as after a normal start when the start was recorded", async () => {
     const h = await setup();
     await openWith(h);

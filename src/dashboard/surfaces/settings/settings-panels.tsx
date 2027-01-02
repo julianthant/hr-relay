@@ -1,9 +1,9 @@
-import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, ClipboardList, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChartNoAxesColumn, Check, CircleAlert, ClipboardList, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User } from "lucide-react";
 import { useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -126,14 +126,18 @@ export function SettingsNav({ header, groups, index, activeId, searchTarget, edi
     {navQuery.trim() ? <div id="settings-search-results" ref={searchResults} className="settings-search-results" onKeyDown={event => moveResultFocus(event, searchResults.current, navSearch.current)}>
       {results.length > 0 && <span className="sr-only" role="status">{plural(results.length, "setting")} found</span>}
       {results.map(result => <SearchResultLink key={result.id} result={result} active={result.entry.id === activeId && result.target === searchTarget} onSelect={() => select(result)} />)}
-      {results.length === 0 && <p role="status" className="text-caption text-ui-muted px-3">{emptySearchText(editorState)}</p>}
+      {results.length === 0 && <p role="status" className="text-caption text-ui-muted px-2">{emptySearchText(editorState)}</p>}
     </div> : groups.map(group => <div key={group.id} className="settings-nav-group"><span>{group.heading}</span>
       {group.entries.map(entry => <SectionButton key={entry.id} entry={entry} active={entry.id === activeId} onClick={() => openSection(entry.id)} />)}</div>)}
   </nav>;
 }
 
 export function SettingsNavHeader({ refreshMark, onClose }: { refreshMark: ReactNode; onClose: () => void }) {
-  return <header className="settings-nav-header"><h2>Settings</h2>{refreshMark}<IconButton label="Close settings" title="" size="sm" icon={<X className={dsIcon.md} />} onClick={onClose} /></header>;
+  return <header className="settings-nav-header">
+    <h2 className="sr-only">Settings</h2>
+    <NavRow className="settings-nav-back" icon={<ArrowLeft />} label="Back to app" aria-label="Back to app, Close settings" onClick={onClose} />
+    {refreshMark}
+  </header>;
 }
 
 function credentialsReady(editor: Editor): boolean | "unknown" {
@@ -212,16 +216,15 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
   </>;
 }
 
-type DiscardDialogProps = { open: boolean; totalDirty: number; focusTarget: ReturnType<typeof useExitGuard>["exitFocusTarget"]; onKeep: () => void; onDiscard: () => void };
+type DiscardDialogProps = { open: boolean; totalDirty: number; takeExitFocus: ReturnType<typeof useExitGuard>["takeExitFocus"]; onKeep: () => void; onDiscard: () => void };
 
-export function DiscardDialog({ open, totalDirty, focusTarget, onKeep, onDiscard }: DiscardDialogProps) {
+export function DiscardDialog({ open, totalDirty, takeExitFocus, onKeep, onDiscard }: DiscardDialogProps) {
   return <Dialog open={open} onOpenChange={(next) => { if (!next) onKeep(); }}>
     <DialogContent
       size="sm"
       className="ds-body-overlay"
       onCloseAutoFocus={(event) => {
-        const origin = focusTarget.current;
-        focusTarget.current = null;
+        const origin = takeExitFocus();
         const target = origin?.element.isConnected && !origin.element.matches(":disabled,[hidden], [hidden] *") ? origin.element : origin?.fallback;
         if (!target?.isConnected) return;
         event.preventDefault();

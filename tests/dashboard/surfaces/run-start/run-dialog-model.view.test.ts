@@ -16,7 +16,7 @@ const display = {
     workflow: undefined, workflowId: "person-lookup", inputRun: { state: "absent", reason: "No input." },
     pdfSurface: undefined,
     pdfInput: { draft: null, picks: {}, loading: false, error: null, retryable: false, restore: noop, pick: noop,
-      reset: noop, choose: async () => {}, retry: noop, clear: noop, remove: noop },
+      reset: noop, choose: async () => {}, retry: noop, clear: noop, remove: noop, readOnlyReason: undefined },
     draft: freshLaunchDraft(undefined), typedValues: {}, typedInputRef: { current: null },
     preview: { entries: [], submissions: [], problem: null }, busy: false, sending: false,
     spreadsheets: {
@@ -37,7 +37,7 @@ const display = {
   },
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),
     handOffByStep: new Map(), openRows: [], multiSubject: false, inputDriven: () => false, stepsFailure: null, copiedOmissions: {} },
-  isRerun: false, steps: [], customizeSteps: false, defaultStepKeys: [],
+  installed: true, isRerun: false, steps: [], customizeSteps: false, defaultStepKeys: [],
   priority: "bulk", typedOcr: false, browserMode: "headless", supportsDryRun: true, dryRun: true,
   launchFields: [], checks: { state: "ready", rows: [] }, typedDeclaration: undefined,
   sourceError: null, error: null, sentOmittedSteps: [], planOmittedSteps: [],

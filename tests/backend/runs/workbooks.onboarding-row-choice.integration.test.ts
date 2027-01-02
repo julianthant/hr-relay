@@ -18,12 +18,11 @@ import { canonicalJsonStringify } from "../../../src/rules/validation/canonical-
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { OnboardingReadHirePlan } from "../../../src/models/workflows/onboarding/read-hire-plan.js";
 import { CrmReadHireData } from "../../../src/models/systems/crm/read-hire-data.js";
-import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
-import { onboardingWorkflow } from "../../../src/workflows/onboarding/workflow.js";
+import { syntheticOnboarding } from "../../support/fixtures/onboarding-module.js";
 import { testRunService, testWorkerPorts } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../src/models/dashboard/projection.js";
 
-const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
+const { descriptor } = syntheticOnboarding;
 const runWorld = createOnboardingRunWorld();
 const { fixture } = runWorld;
 afterAll(runWorld.close);
@@ -31,7 +30,7 @@ afterEach(runWorld.cleanup);
 
 it("withholds pending choices and retained row values from both workbook section reads", async () => {
   const f = await fixture(), parked = f.park(f.start());
-  const reader = testRunService(f.database, f.clock);
+  const reader = testRunService(f.database, f.clock, descriptor);
   let registered = true, current = descriptor;
   const descriptors = { resolve: (id: string) => registered && id === descriptor.id ? current : undefined };
   const projection = createOperatorProjection({ database: f.database, stateRoot: f.stateRoot, clock: f.clock,
@@ -90,7 +89,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     const worker = f.database.authority.workerSlots.list(descriptor.id).find(slot => slot.poolIndex === 1); assert.ok(worker);
     const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: worker.workerId });
     assert.equal(claimed.state, "applied"); if (claimed.state !== "applied") throw new Error("claim refused");
-    const lifecycle = testRunService(f.database, f.clock), claim = { workerId: worker.workerId,
+    const lifecycle = testRunService(f.database, f.clock, descriptor), claim = { workerId: worker.workerId,
       claimGeneration: claimed.run.claimGeneration }, now = f.clock.now().toISOString();
     for (const state of ["validating", "running"] as const) {
       assert.equal(lifecycle.workerTransition({ commandId: randomUUID(), runId: queued.envelope.runId, claim,
@@ -139,7 +138,7 @@ describe("Onboarding captured roster admission and row choice", () => {
     const worker = f.database.authority.workerSlots.list(descriptor.id).find(slot => slot.poolIndex === 1); assert.ok(worker);
     const claimed = ports.claimNext({ commandId: randomUUID(), workflow: descriptor.id, workerId: worker.workerId });
     assert.equal(claimed.state, "applied"); if (claimed.state !== "applied") throw new Error("claim refused");
-    const lifecycle = testRunService(f.database, f.clock), claim = { workerId: worker.workerId,
+    const lifecycle = testRunService(f.database, f.clock, descriptor), claim = { workerId: worker.workerId,
       claimGeneration: claimed.run.claimGeneration }, now = f.clock.now().toISOString();
     for (const state of ["validating", "running"] as const) {
       assert.equal(lifecycle.workerTransition({ commandId: randomUUID(), runId: queued.envelope.runId, claim,

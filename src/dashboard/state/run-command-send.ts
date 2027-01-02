@@ -95,6 +95,9 @@ export async function sendRunCommand(session: RunCommandSession, envelope: Dashb
     const settled = settledAttempt(owner, envelope, outcome);
     setCommand(current => current?.owner === owner ? settled : current);
     if (!ownsLiveRun(session)) return;
+    if (settled.state === "uncertain" && (envelope.type === "answer-parked-write" || envelope.type === "resolve-write-absent")) {
+      binding.refreshRecovery?.();
+    }
     live.current?.session.binding?.feedback(outcome);
     refreshAfter(session, binding, envelope, outcome);
   };

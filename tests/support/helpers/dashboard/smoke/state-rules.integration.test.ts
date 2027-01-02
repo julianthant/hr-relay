@@ -36,7 +36,7 @@ it("releases the held file read only after the whole window", async () => {
 });
 
 it("primes only the warm Settings opening and closes it before measurement", async () => {
-  await page.setContent('<button id="open">Settings</button><section hidden><button>Close settings</button></section>');
+  await page.setContent('<button id="open">Settings</button><section hidden><button aria-label="Back to app, Close settings">Back to app</button></section>');
   await page.evaluate(() => {
     const section = document.querySelector("section");
     if (!section) throw new Error("missing Settings");

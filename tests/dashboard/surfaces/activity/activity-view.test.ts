@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { analyticsStoryReport } from "../../../support/fixtures/dashboard/analytics-story-fixtures.js";
 import { dsStatusAccessibleName } from '../../../../src/dashboard/ds/primitives/status-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
@@ -49,6 +50,29 @@ it('supports the existing synchronous export callback', async () => {
   const onExport = vi.fn(); await render(data, onExport); await act(async () => button().click()); assert.deepEqual(onExport.mock.calls, [['csv']]);
   assert.equal(button().hasAttribute('aria-disabled'), false);
 });
+it.each([["sample", useActivitySampleReport], ["gallery", analyticsStoryReport()]] as const)(
+  "settles independent Workflows and Assistant dates in the %s report", async (_, useReport) => {
+    await render();
+    await act(async () => root?.render(createElement(ActivityReport, {
+      useReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {},
+    })));
+    for (const name of ["Workflows", "Assistant"]) {
+      const radio = document.querySelector<HTMLInputElement>(`section[aria-label="${name}"] input[value="Last 30 days"]`);
+      assert(radio);
+      await act(async () => radio.click());
+      assert(radio.checked);
+      const results = document.querySelector(`[aria-label="${name} results"]`);
+      assert(results);
+      assert.equal(results.getAttribute("aria-busy"), null);
+    }
+    const details = document.querySelector<HTMLButtonElement>('button[aria-label="Show Separations details"]');
+    assert(details);
+    await act(async () => details.click());
+    const open = [...document.querySelectorAll("button")].find(button => button.textContent === "Open runs");
+    assert(open && !open.disabled && open.getAttribute("aria-disabled") !== "true");
+  },
+);
+
 it('the mock report refuses export visibly without starting a download', async () => {
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: activityRangeValue(ACTIVITY_SAMPLE_RANGE), onRange() {} })));
@@ -62,13 +86,15 @@ it('resets the workflow filter to All when the selected workflow leaves the peri
   const [first, second] = data.report.analytics.workflows;
   assert(first && second);
   await render(data);
-  const trigger = [...document.querySelectorAll('button')].find(item => item.textContent === 'All workflows'); assert(trigger);
+  const trigger = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Runs history"] button')].find(item => item.textContent === 'All workflows');
+  assert(trigger);
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' })); });
   const option = [...document.querySelectorAll('[role="menuitemradio"]')].find(item => item.textContent === first.label) as HTMLElement | undefined; assert(option);
   await act(async () => option.click());
-  assert(![...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
+  assert(![...document.querySelectorAll('[aria-label="Runs history"] button')].some(item => item.textContent === 'All workflows'));
+  assert([...document.querySelectorAll('[aria-label="Workflows"] button')].some(item => item.textContent === 'All workflows'));
   await render(loaded({ ...data, report: { ...data.report, analytics: { ...data.report.analytics, workflows: [second] } } }));
-  assert([...document.querySelectorAll('button')].some(item => item.textContent === 'All workflows'));
+  assert([...document.querySelectorAll('[aria-label="Runs history"] button')].some(item => item.textContent === 'All workflows'));
   assert.doesNotMatch(document.body.textContent, /No finished runs in this period/);
 });
 const figure = (label: string) => Number([...document.querySelectorAll('section[aria-label="Runs"] dl dt')].find(item => item.textContent?.endsWith(label))?.nextElementSibling?.querySelector('span')?.textContent);
@@ -88,7 +114,7 @@ const withAssistant = (messages: readonly number[], proposed: readonly number[])
 const headings = () => [...document.querySelectorAll('h2, h3')].map(item => item.textContent);
 it('draws Messages and Proposed actions under Assistant, with the served counts', async () => {
   await render(withAssistant([1, 2, 3, 0, 0, 4, 5], [0, 1, 0, 0, 2, 0, 0]));
-  assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Workflows', 'Assistant']);
+  assert.deepEqual(headings().filter(text => text !== 'Analytics'), ['Run history', 'Workflows', 'Assistant']);
   const messages = document.querySelector('figure[aria-label="Messages per day"]'); assert(messages);
   assert.match(messages.textContent ?? '', /Messages\s*15/);
   assert.deepEqual([...messages.querySelectorAll('table tbody tr')].map(row => row.lastElementChild?.textContent), ['1', '2', '3', '0', '0', '4', '5']);
@@ -134,7 +160,7 @@ it('says one plain sentence for an empty period and keeps the period control', a
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
-  assert(document.querySelector('button[aria-label="Last 7 days Dates"]'));
+  assert(document.querySelector('[aria-label="Runs history"] input[value="Last 7 days"]:checked'));
   assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
@@ -157,7 +183,7 @@ it.each(['not-a-range', '2026-09-20..2026-09-21..not-a-range'])('a bad range %s 
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
   assert.equal(document.querySelector('[role="status"]')?.textContent, 'Choose both dates');
   assert.doesNotMatch(document.body.textContent, /Choose a valid date range/u);
-  assert(document.querySelector('button[aria-label="Custom date Dates"]'));
+  assert(document.querySelector('[aria-label="Runs history"] button[aria-label="Custom date Dates"]'));
 });
 
 it('lists only workflows with a finished run in the period', async () => {
@@ -203,7 +229,7 @@ it('while another range loads, keeps the last report under its own period with E
   assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
   const slot = spinner.parentElement;
-  const dates = document.querySelector('button[aria-label$=" Dates"]');
+  const dates = document.querySelector('[aria-label="Runs history"] button[aria-label$=" Dates"]');
   assert(slot && dates);
   assert(dates.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
   assert.equal(dates.parentElement?.contains(slot), false);
@@ -297,7 +323,7 @@ it("keeps typed search out of navigation and restores it on Back from Logs", asy
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
   assert.equal(search()?.value, "Jordan");
-  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open logs for Jordan"]');
+  const link = document.querySelector<HTMLAnchorElement>('a[aria-label^="Open run for Jordan"]');
   assert.ok(link);
   await act(async () => link.click());
   const logs = update.mock.lastCall?.[0].activityBrowse;

@@ -1,7 +1,6 @@
 import type { ComponentType } from "react";
 import type { BulkBatchOutcome } from "./commands/bulk-dispatch.js";
 import type { CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
-import type { DashboardClient } from "../client/index.js";
 import type { InboxWiring } from "../state/inbox-wiring-adapter.js";
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
 import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
@@ -37,7 +36,12 @@ export function storedRunWorkflowSource(row: QueueSurfaceWire, policy: WorkflowS
   return row.parent === null ? readWorkflowSource(row.workflowId, policy) : "served";
 }
 
-export type RunNavigationContext = Readonly<{ client: DashboardClient; day: string; rows: readonly QueueSurfaceWire[]; canSelectWorkflowId: (id: string) => boolean; canOpenRegisteredWorkflow: (id: string, row: QueueSurfaceWire) => boolean }>;
+export type RunNavigationContext = Readonly<{
+  day: string;
+  rows: readonly QueueSurfaceWire[];
+  canSelectWorkflowId: (id: string) => boolean;
+  resolveServed: () => Promise<RunNavigation>;
+}>;
 export interface InboxHarnessInput {
   readonly day: string; readonly nowIso: string; readonly anchorIso: string; readonly rows?: readonly QueueSurfaceWire[];
   readonly workflowLabel: (id: string) => string; readonly unavailable?: string;
@@ -46,22 +50,16 @@ export interface SearchHarnessInput {
   readonly today: string; readonly day: string; readonly unavailable?: string; readonly rows: readonly QueueSurfaceWire[]; readonly workflowLabel: (id: string) => string;
 }
 
-/** Extra frames a design harness mounts beside the app and the first command feedback it seeds; the product leaves it unset. */
 export interface DashboardHarness {
   readonly Host?: ComponentType;
-  /** Sample logs in place of the served Logs panel, for top-level rows and, with `logsChildRows`, child rows. */
   readonly LogPreview?: ComponentType<{ selection: LogSelection; onAction?: DashboardActionHandler }>;
   readonly logsChildRows?: true;
   readonly commandResults?: readonly CommandResultFeedEntry[];
   readonly bulkOutcome?: BulkBatchOutcome;
   readonly unknownCommand?: CommandRecoveryEntry;
-  /** Sample notifications in place of the served inbox, with their local read marks. */
   readonly useInbox?: (input: InboxHarnessInput) => InboxWiring;
-  /** Sample search results in place of the served search. */
   readonly useSearch?: (input: SearchHarnessInput) => NavbarData;
-  /** Opens a run from a notification or search result against the harness's own rows; other targets take the served route. */
   readonly resolveRun?: (target: NotificationTarget, route: AppRouteState, context: RunNavigationContext) => Promise<RunNavigation>;
-  /** Spreadsheets the search palette lists when the served read gives none. */
   readonly paletteSheets?: readonly PaletteSheet[];
 }
 
@@ -70,9 +68,7 @@ export interface WorkflowComposition {
   readonly sources: WorkflowSourcePolicy;
   readonly dataSources?: WorkflowSourcePolicy;
   readonly servedDay?: boolean;
-  /** The design-mock harness supplies sample workers and a command port; the product leaves it unset and reads the served day. */
   readonly sessionsHarness?: SessionsHarness;
-  /** The design-mock harness supplies its own report hook; the product leaves it unset and reads the served population. */
   readonly useActivityReport?: ActivityReportHook;
 }
 

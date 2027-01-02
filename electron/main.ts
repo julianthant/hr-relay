@@ -256,8 +256,7 @@ else if (updateStartup !== "failed") {
   const opening = app.whenReady().then(async () => {
     if (trialBoot) process.on("SIGTERM", stopTrial);
     const shell = windowsBackend && await import("./windows-tray.ts");
-    const frame = shell?.windowsFrame();
-    window = openDashboardWindow({ frame, show: !trialBoot, origin: () => origin, onCredential: credential => {
+    window = openDashboardWindow({ frame: shell?.windowsFrame(), show: !trialBoot, origin: () => origin, onCredential: credential => {
       if (credential === sessionCredential) return;
       sessionCredential = credential;
       updater?.offer();

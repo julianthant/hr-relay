@@ -3,12 +3,32 @@ import assert from "node:assert/strict";
 import { describe,it } from "vitest";
 import { FrontendBootstrapWireSchema } from "../../../src/models/dashboard/bootstrap.js";
 import { DashboardDayWireSchema,QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection.js";
-import { NativeRunEventWireSchema, GateDecisionWireSchema,CaptureListSchema,RunCaptureArtifactWireSchema,RunDetailSectionResponseSchema,RunDetailWireSchema,FailureDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
+import {
+  NativeRunEventWireSchema, GateDecisionWireSchema, CaptureListSchema, RunCaptureArtifactWireSchema,
+  RunDetailSectionResponseSchema, RunDetailWireSchema, FailureDetailWireSchema, TimelineNotRunReasonSchema,
+} from "../../../src/models/dashboard/run-detail.js";
+import { TerminalNotRunReasonSchema } from "../../../src/models/run/lifecycle-vocabulary.js";
 import { failureDetailWireFixture,receiptWireFixture } from "../../support/helpers/trust/trust-wire-fixtures.js";
 
 const { BOOTSTRAP, RUN_1, RUN_2, NOTE_1, RECORD_1, HASH_A, HASH_B, NOW, QUEUE, DAY, DETAIL, NOTE_PAGE, REVIEW_PAGE, PEOPLE_PAGE, ARTIFACT } = createDashboardModelFixtures();
 
 const FAILURE_1 = "99999999-9999-4999-8999-999999999999";
+
+it("requires an exact local operator settlement on the cancelled run", () => {
+  const cancelled = { ...DETAIL, header: { ...DETAIL.header, status: "cancelled" },
+    outcome: { state: "terminal", result: "cancelled", completedAt: NOW },
+    cancellation: { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." } };
+  const settlement = { runId: cancelled.runId, commandId: NOTE_1, requestedBy: "local-operator",
+    writeAttemptId: RECORD_1, optionId: "saved" };
+  assert.deepEqual(RunDetailWireSchema.parse({ ...cancelled, cancelledSaveSettlement: settlement }).cancelledSaveSettlement, settlement);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, cancelledSaveSettlement: settlement }).success, false);
+  for (const change of [
+    { runId: RUN_2 }, { requestedBy: "other-operator" }, { commandId: undefined }, { writeAttemptId: undefined },
+    { optionId: "pending" }, { extra: true },
+  ]) {
+    assert.equal(RunDetailWireSchema.safeParse({ ...cancelled, cancelledSaveSettlement: { ...settlement, ...change } }).success, false);
+  }
+});
 
 it("binds a cancellation ending to the cancelled run, recorded time and requester", () => {
   const cancellation = { title: "Run cancelled", at: NOW, requestedBy: "operator", outcome: "You cancelled this run." };
@@ -183,13 +203,14 @@ describe("dashboard wire primitives", () => {
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "replayed", replayedFrom: { attempt: 8 } }),
     ).success, true);
-    // Replayed with no source is a claim with no citation.
+    for (const replayedFrom of [{ attempt: 8, claimGeneration: 2 }, { attempt: 8 }]) {
+      const member = { label: "Timecard", state: "replayed", replayedFrom };
+      assert.deepEqual(RunDetailWireSchema.parse(stepped(member)).timeline.steps?.[0]?.members[0], member);
+    }
     assert.equal(RunDetailWireSchema.safeParse(stepped({ label: "Timecard", state: "replayed" })).success, false);
-    // A source on anything else says a step both ran and did not.
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "done", replayedFrom: { attempt: 8 } }),
     ).success, false);
-    // `took 0s` is exactly the sentence this arm exists to delete.
     assert.equal(RunDetailWireSchema.safeParse(
       stepped({ label: "Timecard", state: "replayed", durationSec: 0, replayedFrom: { attempt: 8 } }),
     ).success, false);
@@ -290,4 +311,47 @@ it("serves Retry on a stopped OnBase filing only while it is the current attempt
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [attempts[1], attempts[1]] } },
     { ...stopped, filingAttempts: { ...stopped.filingAttempts, attempts: [] } },
   ]) assert.equal(RunDetailWireSchema.safeParse(changed).success, false);
+});
+
+it("accepts only one true child wait on a matching live timeline step", () => {
+  const step = { key: "members", label: "Members", state: "active", childWait: true, members: [{ label: "Child", state: "pending" }] };
+  const candidate = { ...DETAIL, timeline: { ...DETAIL.timeline, steps: [step] } };
+  const blocked = { ...candidate, header: { ...DETAIL.header, status: "blocked" },
+    timeline: { ...candidate.timeline, steps: [{ ...step, state: "blocked" }] } };
+  assert.ok(RunDetailWireSchema.safeParse(candidate).success);
+  assert.ok(RunDetailWireSchema.safeParse(blocked).success);
+  assert.deepEqual(TimelineNotRunReasonSchema.options, TerminalNotRunReasonSchema.options);
+  const recorded = {
+    ...DETAIL.timeline.events[0], noteId: RUN_2, sequence: 1, label: "Optional lookup", state: "skipped",
+    notRun: { state: "present", reason: "operator-asserted" }, durationMs: { state: "present", ms: 14 },
+  };
+  const member = { label: recorded.label, state: "skipped", notRunReason: "operator-asserted" };
+  const events = [...DETAIL.timeline.events, recorded];
+  const members = [...step.members, member];
+  for (const childWait of [true, undefined]) {
+    const timeline = RunDetailWireSchema.parse({ ...candidate, timeline: { events, steps: [{ ...step, childWait, members }] } }).timeline;
+    assert.deepEqual(timeline.events[1], recorded);
+    assert.deepEqual(timeline.steps?.[0]?.members[1], member);
+    assert.equal(timeline.steps?.[0]?.childWait, childWait);
+  }
+  for (const invalid of [
+    { events: [recorded], steps: [{ ...step, members: [{ ...member, notRunReason: "unrecorded-reason" }] }] },
+    { events: [{ ...recorded, notRun: { ...recorded.notRun, reason: "unrecorded-reason" } }], steps: [{ ...step, members }] },
+    { events: [{ ...recorded, state: "cancelled" }], steps: [{ ...step, members }] },
+  ]) assert.equal(RunDetailWireSchema.safeParse({ ...candidate, timeline: invalid }).success, false);
+  const header = { ...DETAIL.header, claimed: true };
+  assert.ok(RunDetailWireSchema.safeParse({ ...DETAIL, header }).success);
+  assert.ok(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, status: "cancelling" } }).success);
+  assert.equal(RunDetailWireSchema.safeParse({ ...candidate, header }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, claimed: false } }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header: { ...header, status: "queued" } }).success, false);
+  assert.equal(RunDetailWireSchema.safeParse({ ...DETAIL, header, outcome: { state: "terminal", result: "verified-done", completedAt: NOW } }).success, false);
+  for (const steps of [
+    [step, { ...step, key: "another" }], [{ ...step, childWait: false }], [{ ...step, state: "done" }],
+    [{ ...step, state: "blocked" }], [{ ...step, childRunId: RUN_2 }],
+  ]) assert.equal(RunDetailWireSchema.safeParse({ ...candidate, timeline: { ...candidate.timeline, steps } }).success, false);
+  for (const status of ["blocked", "interrupted", "done", "cancelled", "failed", "queued", "awaiting-approval"]) {
+    assert.equal(RunDetailWireSchema.safeParse({ ...candidate, header: { ...DETAIL.header, status } }).success, false);
+  }
+  assert.equal(RunDetailWireSchema.safeParse({ ...candidate, outcome: { state: "terminal", result: "verified-done", completedAt: NOW } }).success, false);
 });

@@ -11,7 +11,6 @@ import { ComposerInput } from '../../../../src/dashboard/surfaces/shell/composer
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../src/models/config/person-preferences.js';
 import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from '../../../../src/dashboard/app/commands/command-executor.js';
 import { createAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { publishAssistantModelChoice } from '../../../../src/dashboard/surfaces/shell/assistant-approval-model.js';
 import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantApprovalMode, type AssistantM1RespondEnvelope } from '../../../../src/models/dashboard/assistant.js';
 import { AssistantModelPreferenceCommandRequestSchema, CommandResultSchema, type CommandResult } from '../../../../src/rules/commands/commands.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../../src/rules/identity/ids.js';
@@ -71,7 +70,10 @@ describe('assistant composer send shortcut', () => {
 });
 
 let mounted: Root | undefined;
-afterEach(async () => { await act(async () => { mounted?.unmount(); publishAssistantModelChoice(undefined); }); document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => mounted?.unmount());
+  document.body.replaceChildren();
+});
 
 const servedPreference = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 async function mount(props: { connected?: boolean; accountNoticeShown?: boolean; initialText?: string;
@@ -263,12 +265,12 @@ function preferenceServer() {
     const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
     const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
     const commands = { executor: new CommandExecutor(() => scope), scope, feedback: (value: CommandOutcome) => { feedback.push(value); } };
-    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { onSend: async () => 'settled' as const, model: { preference } }));
+    const render = (preference: typeof view.preference): void => {
+      mounted!.render(createElement(ComposerInput, { onSend: async () => 'settled' as const, model: { preference,
+        choice: { models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.1-terra' }], choose: next => controller.choose(next) } } }));
+    };
     const controller = createAssistantController(client, { authority: 'selected', commands, preferenceChanged: next => render(next.preference) });
-    await act(async () => {
-      publishAssistantModelChoice({ preference: view.preference, models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.1-terra' }], choose: next => controller.choose(next) });
-      render(view.preference);
-    });
+    await act(async () => render(view.preference));
     return host;
   }
   return { load, feedback, held, get preference() { return view.preference; } };

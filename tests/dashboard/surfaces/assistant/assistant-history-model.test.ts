@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { afterEach, it } from 'vitest';
+import { afterEach, it, vi } from 'vitest';
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, type AssistantHistoryOperation } from '../../../../src/models/dashboard/assistant.js';
+import { historyChats } from '../../../../src/dashboard/surfaces/assistant/assistant-history-chats.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
+import { createHistoryStore, observe, reload } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
+import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { importBatches } from '../../../../src/dashboard/surfaces/assistant/assistant-history-convert.js';
 import { ASSISTANT_PROPOSAL_CAPTION } from '../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js';
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
@@ -22,6 +25,35 @@ const transcript = (messages: OldMessage[], extra: { draft?: string; composer?: 
 const oldChat = (id: string, title: string) => ({ id, title, minutes: 3, group: 'Today' as const });
 const imports = (writes: readonly unknown[]) => writes.filter((write): write is Extract<AssistantHistoryOperation, { operation: 'import' }> =>
   typeof write === 'object' && write !== null && 'operation' in write && write.operation === 'import');
+
+it('refuses manual edits without a displayed revision even when the chat is cached', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  const before = w.server.writes.length, edit = { expectedRevision: undefined };
+  const unavailable = { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE };
+  await assert.rejects(history.chats.rename(chat.id, 'By hand', edit), unavailable);
+  await assert.rejects(history.chats.remove(chat.id, edit), unavailable);
+  assert.equal(w.server.writes.length, before);
+});
+
+it('uses the displayed revision on the first manual rename after a saved local answer', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  await history.local(chat.id, 'Synthetic reply');
+  const [shown] = history.chats.read();
+  assert.ok(shown);
+  const { revision } = await w.server.client.assistantConversation(chat.id);
+  assert.equal(shown.revision, revision);
+  await history.chats.rename(chat.id, 'Reviewed chat', { expectedRevision: shown.revision });
+  assert.deepEqual(w.server.writes.at(-1), { operation: 'rename', conversationId: chat.id, expectedRevision: revision, title: 'Reviewed chat' });
+  const stored = await w.server.client.assistantConversation(chat.id);
+  assert.equal(stored.title, 'Reviewed chat');
+  assert.deepEqual(stored.messages.map(message => message.payload.parts), [
+    [{ kind: 'text', runs: [{ kind: 'plain', text: 'Synthetic reply' }] }],
+  ]);
+});
 
 it('creates one chat for an empty profile and keeps rename, select, drafts and clear on the served rows', async () => {
   const w = world(), store = await w.open();
@@ -214,6 +246,91 @@ it('reads only the new chat after New chat, and a known chat again only when it 
   await store.chats.create();
   assert.ok(read.includes(known[0]));
   assert.equal(read.includes(known[1]), false);
+});
+
+it.each(['New chat', 'a refused selection'])('publishes nothing from the reload after %s when it is replaced while a conversation is held', async earlier => {
+  const { server, storage } = world(), { client } = server;
+  const assistantHistory = vi.fn(client.assistantHistory.bind(client));
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client));
+  const store = await createAssistantHistory({ ...client, assistantHistory, assistantConversation }, storage, server.profileId, new AbortController().signal);
+  const own = store.chats.selectedId?.() ?? assert.fail();
+  const view = store.chats.version?.(), revision = store.revision(own), needs = assistantNeeds.get(), choice = new AbortController();
+  await client.assistantHistoryWrite({ operation: 'rename', conversationId: own, expectedRevision: revision, title: 'Renamed elsewhere' });
+  assistantHistory.mockImplementationOnce(async () => ({ ...await client.assistantHistory(), needsYou: 3 }));
+  assistantConversation.mockClear();
+  assistantConversation.mockReturnValueOnce(Promise.withResolvers<never>().promise);
+  const replaced = Promise.allSettled([earlier === 'New chat' ? store.chats.create(choice.signal) : store.chats.select?.(own, choice.signal)]);
+  await vi.waitFor(() => assert.ok(assistantConversation.mock.calls.length > 0));
+  choice.abort();
+  assert.deepEqual((await replaced).map(({ status }) => status), ['rejected']);
+  assert.equal(store.chats.version?.(), view);
+  assert.equal(store.revision(own), revision);
+  assert.equal(assistantNeeds.get(), needs);
+});
+
+it('keeps the current chat when a newer transcript carries an older queue and accepts a fresh choice', async () => {
+  const { server } = world(), { client } = server;
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client));
+  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  const chats = historyChats(store), { id } = await chats.create(), open = await chats.create();
+  const cached = { ...await client.assistantConversation(id), turnQueue: { revision: 3, activeId: null, items: [] } };
+  assert.ok(observe(store, cached));
+  const view = store.view;
+  let revision = 2;
+  assistantConversation.mockImplementation(async key => ({
+    ...await client.assistantConversation(key), turnQueue: { ...cached.turnQueue, revision },
+  }));
+  await assert.rejects(chats.select?.(id) ?? assert.fail(), { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE });
+  assert.equal(store.view, view);
+  assert.equal(chats.selectedId?.(), open.id);
+  assert.equal(store.conversations.get(id), cached);
+  revision = cached.turnQueue.revision;
+  await chats.select?.(id);
+  assert.equal(chats.selectedId?.(), id);
+  assert.ok((store.conversations.get(id)?.revision ?? 0) > cached.revision);
+});
+
+it('rejects a transcript behind the served list before publishing a reload', async () => {
+  const { server } = world(), { client } = server, conversationId = randomUUID();
+  await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });
+  const previous = await client.assistantConversation(conversationId);
+  await client.assistantHistoryWrite({ operation: 'rename', conversationId, expectedRevision: previous.revision, title: 'Updated chat' });
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client)).mockResolvedValueOnce(previous);
+  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  const view = store.view, needs = assistantNeeds.get();
+  await assert.rejects(reload(store), { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE });
+  assert.equal(store.view, view);
+  assert.equal(store.conversations.size, 0);
+  assert.equal(assistantNeeds.get(), needs);
+  await reload(store);
+  assert.equal(store.view.selectedId, conversationId);
+  assert.equal(store.view.chats[0].title, 'Updated chat');
+  assert.equal(store.conversations.get(conversationId)?.title, 'Updated chat');
+});
+
+it('keeps a newer title and choice that arrive while a reload waits for a conversation', async () => {
+  const { server } = world(), { client } = server, other = randomUUID(), open = randomUUID();
+  for (const conversationId of [other, open]) await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });
+  const assistantConversation = vi.fn(client.assistantConversation.bind(client));
+  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  await reload(store);
+  const rename = async (title: string) => {
+    const { revision } = await client.assistantConversation(open);
+    await client.assistantHistoryWrite({ operation: 'rename', conversationId: open, expectedRevision: revision, title });
+    return client.assistantConversation(open);
+  };
+  const older = await rename('Older title'), arrival = Promise.withResolvers<typeof older>();
+  assistantConversation.mockClear();
+  assistantConversation.mockReturnValueOnce(arrival.promise);
+  const reloading = reload(store);
+  await vi.waitFor(() => assert.equal(assistantConversation.mock.calls.length, 1));
+  observe(store, await rename('Newest title'));
+  store.view = { ...store.view, selectedId: other };
+  arrival.resolve(older);
+  await reloading;
+  assert.equal(store.conversations.get(open)?.title, 'Newest title');
+  assert.equal(store.view.chats.find(chat => chat.id === open)?.title, 'Newest title');
+  assert.equal(store.view.selectedId, other);
 });
 
 it('saves the new composer and controller text together on the first edit', async () => {

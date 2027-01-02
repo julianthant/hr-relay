@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useLayoutEffect, type ReactNode } from "react";
+import { act, createElement, Profiler, useLayoutEffect, type ReactNode } from "react";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
 import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
+import type { DashboardAccess } from "../../../../src/dashboard/state/dashboard-access-model.js";
 import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { createRoot } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { PositiveIntSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
-import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
+import { RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_RERUN_SOURCE, runDialogUpload } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fixture-settings.js";
 import { FIXTURE_BOOTSTRAP } from "../../../support/fixtures/dashboard/fixture-bootstrap.js";
+import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboard/bootstrap.js";
 import { typed, servedIn, settleAll, settleLong, snapshot, planFor } from "./run-start.dialog-plan.js";
 
@@ -35,6 +37,11 @@ it("refuses a Rerun of a sample run with a toast and closes, never planning", as
 
 const SAMPLE_REASON = "Synthetic sample reason.";
 const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
+const SAMPLE_NOTICE = ["Sample dashboard is read-only."];
+const EXPIRED_PLAN = CommandResultSchema.parse({
+  state: "rejected", commandId: "3a000000-0000-4000-8000-000000000003", code: "RUN_START_PLAN_EXPIRED", message: "The plan expired.",
+});
+const dialogNotices = () => [...document.querySelectorAll('.launch-dialog [role="alert"]')].map(notice => notice.textContent);
 
 it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s", async rerun => {
   const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
@@ -54,6 +61,7 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
   };
   const dialog = await open();
   assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
   assert.equal(dialog.text().includes(SAMPLE_REASON), false);
   assert.equal(dialog.disabled("Start live run"), true);
   await dialog.press("Start live run");
@@ -70,8 +78,167 @@ it.each([false, true])("keeps both launch modes blocked in a sample, rerun = %s"
   assert.equal(dry.disabled("Start dry run"), true);
   await dry.press("Start dry run");
   assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dry.text().includes(SAMPLE_REASON), false);
   assert.deepEqual([planned.mock.calls, executed.mock.calls, prepare.mock.calls], [[], [], []]);
   assert.equal(h.buttons().some(button => ["Check again", "Retry"].includes(h.buttonName(button))), false);
+});
+
+function unsentCommands() {
+  const planned = vi.fn(async (input: unknown) => planFor(input));
+  const executed = vi.fn(async () => h.APPLIED);
+  const prepare = vi.fn(async () => { throw new Error("unexpected readiness command"); });
+  return {
+    served: { submitStartPlan: planned, executeCommand: executed, rerunPreflight: prepare },
+    assertNone: () => assert.deepEqual([planned.mock.calls, executed.mock.calls, prepare.mock.calls], [[], [], []]),
+  };
+}
+
+it.each([false, true])("explains sample access only on the blocked final stage and clears it with access, rerun = %s", async rerun => {
+  let access: DashboardAccess = "sample";
+  const commands = unsentCommands();
+  const stages: (string | null)[] = [];
+  const recordStage = () => {
+    const rail = document.querySelector('[aria-label="Run configuration path"]');
+    if (rail) stages.push(rail.querySelector('[aria-current="step"] button')?.getAttribute("aria-label") ?? null);
+  };
+  const dialog = await h.openDialog(h.stubClient({ ...commands.served, rerunValues: async () => ({ state: "available", snapshot }) }),
+    { workflows: [typed], panelWorkflowId: typed.workflowId, ...(rerun ? { rerunSource: RUN_DIALOG_RERUN_SOURCE } : {}) },
+    undefined, child => createElement(Profiler, { id: "Start", onRender: recordStage },
+      createElement(DashboardAccessContext.Provider, { value: access }, child)));
+  await settleAll();
+  assert.equal(stages[0], rerun ? "1 Steps" : "1 Input");
+  if (!rerun) await dialog.type(h.TYPED);
+  assert.deepEqual(dialogNotices(), []);
+  await dialog.press("Next");
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dialog.disabled("Start live run"), true);
+  await dialog.press("Start live run");
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  await dialog.press(rerun ? "1 Steps" : "1 Input");
+  assert.deepEqual(dialogNotices(), []);
+  await dialog.press("Next");
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  const transitions = [
+    ["unavailable", ["Dashboard environment is unavailable."]],
+    ["loading", []],
+    ["sample", SAMPLE_NOTICE],
+    ["installed", []],
+  ] as const;
+  for (const [next, notices] of transitions) {
+    access = next;
+    await dialog.rerender({});
+    assert.deepEqual(dialogNotices(), notices, next);
+    assert.equal(dialog.disabled("Start live run"), next !== "installed", next);
+  }
+  assert.equal(stages.includes(null), false);
+  commands.assertNone();
+});
+
+it("drops the sample explanation when another workflow is picked and restores it on that workflow's final stage", async () => {
+  const other = { ...typed, workflowId: "work-study", label: "Work-Study" };
+  const commands = unsentCommands();
+  const dialog = await h.openDialog(h.stubClient(commands.served), { workflows: [typed, other], panelWorkflowId: typed.workflowId },
+    undefined, child => createElement(DashboardAccessContext.Provider, { value: "sample" }, child));
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await settleAll();
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  await dialog.press(other.label);
+  await settleAll();
+  assert.equal(dialog.stage(), "Input");
+  assert.deepEqual(dialogNotices(), []);
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await settleAll();
+  assert.equal(dialog.stage(), "Start");
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  commands.assertNone();
+});
+
+it.each([
+  { proof: "access", access: "sample", startNotices: [] },
+  { proof: "readiness", access: "installed", startNotices: SAMPLE_NOTICE },
+] as const)("explains the customized step where sample $proof blocks progress", async ({ proof, access: opened, startNotices }) => {
+  let access: DashboardAccess = opened;
+  const commands = unsentCommands();
+  const dialog = await h.openDialog(h.stubClient({ ...commands.served,
+    readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON }),
+  }), { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined,
+  child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await dialog.press("Customize steps");
+  await settleAll();
+  assert.deepEqual(sampleRows(), ["Not checked"]);
+  assert.deepEqual(dialogNotices(), startNotices);
+  assert.equal(dialog.disabled("Next"), proof === "readiness");
+  if (proof === "readiness") {
+    access = "loading";
+    await dialog.rerender({});
+    assert.deepEqual(sampleRows(), ["Not checked"]);
+    assert.deepEqual(dialogNotices(), []);
+  }
+  await dialog.press("Next");
+  assert.equal(dialog.stage(), "Steps");
+  assert.deepEqual(dialogNotices(), proof === "readiness" ? [] : SAMPLE_NOTICE);
+  assert.equal(dialog.disabled("Start live run"), true);
+  access = opened;
+  await dialog.rerender({});
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.equal(await dialog.enter({ on: document.body }), false);
+  commands.assertNone();
+});
+
+it("keeps a failed check ahead of the sample explanation", async () => {
+  let report = h.readiness([{ check: "config.valid", status: "fail" }]);
+  const commands = unsentCommands();
+  const dialog = await h.openDialog(h.stubClient({ ...commands.served, readPreflight: async () => report }),
+    { workflows: [typed], panelWorkflowId: typed.workflowId }, undefined,
+    child => createElement(DashboardAccessContext.Provider, { value: "sample" }, child));
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await settleAll();
+  assert.match(document.querySelector(".launch-dialog footer")?.textContent ?? "", /1 check failed/u);
+  assert.deepEqual(dialogNotices(), []);
+  await dialog.rerender({ hidden: true });
+  report = h.READY;
+  await dialog.rerender({});
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  commands.assertNone();
+});
+
+it("keeps the rebuilt plan message on the final stage and explains sample readiness on the stage before it", async () => {
+  let report: Awaited<ReturnType<DashboardClient["readPreflight"]>> = h.READY;
+  const planned = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
+  const executed = vi.fn(async () => EXPIRED_PLAN);
+  const dialog = await h.openDialog(h.stubClient({ readPreflight: async () => report, submitStartPlan: planned, executeCommand: executed }));
+  const footer = () => document.querySelector(".launch-dialog footer")?.textContent ?? "";
+  await dialog.type(h.TYPED);
+  await dialog.press("Next");
+  await dialog.press("Customize steps");
+  await dialog.press("Next");
+  await dialog.press("Start run");
+  await vi.waitFor(async () => {
+    await h.settle();
+    assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+  });
+  const sent = [planned.mock.calls.length, executed.mock.calls.length];
+  await dialog.rerender({ hidden: true });
+  report = { state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON };
+  await dialog.rerender({});
+  assert.equal(dialog.stage(), "Steps");
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.match(footer(), /The plan expired and was rebuilt\. Review it again\./u);
+  await dialog.press("2 Start");
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Next"), true);
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(dialog.text().includes(SAMPLE_REASON), false);
+  assert.deepEqual([planned.mock.calls.length, executed.mock.calls.length], sent);
 });
 
 it.each([false, true])("blocks launch with installed readiness until environment recovery, rerun = %s", async rerun => {
@@ -124,6 +291,29 @@ function AccessCommits({ access, onCommit, children }: { access: "installed" | "
 }
 
 const launchEnabled = () => h.buttons().some(button => /^Start .*run$/u.test(h.buttonName(button)) && !button.disabled && button.getAttribute("data-disabled") === null);
+
+it("asks for the missing form before giving the sample explanation", async () => {
+  let access: DashboardAccess = "installed";
+  const commands = unsentCommands();
+  const dialog = await h.openDialog(h.stubClient({ ...commands.served, uploadOcrSource: runDialogUpload }),
+    { workflows: [pdfWorkflow], panelWorkflowId: pdfWorkflow.workflowId }, undefined,
+    child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+  await settleAll();
+  await attachPdf();
+  await dialog.press("Next");
+  access = "sample";
+  await dialog.rerender({});
+  assert.equal(dialog.stage(), "Start");
+  assert.match(document.querySelector(".launch-dialog footer")?.textContent ?? "", /Pick Form\./u);
+  assert.deepEqual(dialogNotices(), []);
+  const form = document.querySelector<HTMLInputElement>('input[type="radio"][value="w4"]');
+  assert.ok(form);
+  await act(async () => form.click());
+  await settleAll();
+  assert.deepEqual(dialogNotices(), SAMPLE_NOTICE);
+  assert.equal(launchEnabled(), false);
+  commands.assertNone();
+});
 
 async function openOcrDialog(rerun: boolean) {
   let access: "unavailable" | "installed" = "installed";

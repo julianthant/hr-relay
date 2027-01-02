@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { afterEach,describe,it,vi } from "vitest";
-import { SettingsCommandRequestSchema, DashboardCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
+import { SettingsCommandRequestSchema, DashboardCommandRequestSchema, ProtectedSettingsCommandRequestSchema } from "../../../../../src/rules/commands/commands.js";
 import { mountSettingsHarness,settingsAction,syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
 
 import { CommandExecutor, type CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
@@ -88,36 +88,85 @@ describe("Settings autosave wait", () => {
   });
 });
 
-for (const family of ["protected"] as const) {
-  it(`recovers ${family} after same-day scope refresh while its reply is pending`, async () => {
-    const h = await setup();
-    let settle: ((value: unknown) => void) | undefined;
-    h.ports.execute = () => new Promise<unknown>(resolve => { settle = resolve; });
-    const control = () => h.controller().protectedEditor;
-    const value = "https://example.test/retained-roster";
-    await settingsAction(() => control().update("sharepointOnboardingRosterUrl", value));
-    await settingsAction(() => control().submit());
-    assert.equal(control().save.state, "saving"); const original = structuredClone(h.commands[0]);
-    await h.render("general", true, 1);
-    assert.equal(control().save.state, "unconfirmed");
-    await settingsAction(() => control().submit());
-    assert.equal(h.commands.length, 1, "the pending original attempt holds the write lock");
-    const draft = structuredClone(control().draft);
-    assert.ok(settle);
-    await settingsAction(() => settle?.({ state: "pending", commandId: (original as { commandId: string }).commandId }));
-    assert.equal(control().save.state, "unconfirmed"); assert.equal(control().locked, true);
-    assert.deepEqual(control().draft, draft);
-    assert.equal(h.notices.length, 0); assert.equal(h.problems.length, 0);
-    assert.equal(h.authority.execute(original).state, "applied");
-    await vi.waitFor(async () => { await settingsAction(() => undefined); assert.equal(control().locked, false); });
-    assert.equal(control().save.state, "idle"); assert.equal(control().dirtyCount, 0);
-    assert.equal(h.notices.length, 0); assert.equal(h.problems.length, 0);
-    const editor = h.controller().editor; assert.ok(editor.state === "loaded");
-    assert.ok(editor.document.protectedSettings.state === "available");
-    assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
-    assert.deepEqual(h.commands, [original]);
-  });
+async function refreshedSave() {
+  const h = await setup();
+  const reply = Promise.withResolvers<unknown>();
+  h.ports.execute = () => reply.promise;
+  const control = () => h.controller().protectedEditor;
+  const value = "https://example.test/retained-roster";
+  await settingsAction(() => control().update("sharepointOnboardingRosterUrl", value));
+  await settingsAction(() => control().submit());
+  assert.equal(control().save.state, "saving");
+  const original = ProtectedSettingsCommandRequestSchema.parse(structuredClone(h.commands[0]));
+  const draft = structuredClone(control().draft);
+  await h.render("general", true, 1);
+  assert.equal(control().save.state, "unconfirmed");
+  await settingsAction(() => control().submit());
+  assert.equal(h.commands.length, 1, "the pending original attempt holds the write lock");
+  assert.equal(control().save.state, "unconfirmed");
+  assert.equal(control().locked, true);
+  assert.deepEqual(control().draft, draft);
+  assert.equal(h.notices.length, 0);
+  assert.equal(h.problems.length, 0);
+  return { h, control, original, reply, value, draft };
 }
+
+it("recovers protected after same-day scope refresh while its reply is pending", async () => {
+  const { h, control, original, reply, value } = await refreshedSave();
+  assert.equal(control().verification?.title, "Could not confirm the save");
+  assert.equal(control().verification?.retry, undefined);
+  const result = h.authority.execute(original);
+  assert.equal(result.state, "applied");
+  let reads = 0;
+  h.ports.read = () => {
+    reads++;
+    return h.authority.read();
+  };
+  await settingsAction(() => reply.resolve(result));
+  await vi.waitFor(async () => {
+    await settingsAction(() => undefined);
+    assert.equal(control().locked, false);
+  });
+  assert.equal(reads, 2);
+  assert.equal(control().save.state, "idle");
+  assert.equal(control().dirtyCount, 0);
+  assert.equal(h.notices.length, 0);
+  assert.equal(h.problems.length, 0);
+  const editor = h.controller().editor;
+  assert.ok(editor.state === "loaded");
+  assert.ok(editor.document.protectedSettings.state === "available");
+  assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
+  assert.deepEqual(h.commands, [original]);
+});
+
+it("holds a pending protocol reply after same-day refresh even when the exact write appears", async () => {
+  const { h, control, original, reply, draft, value } = await refreshedSave();
+  let beforeRead: typeof draft | undefined;
+  h.ports.read = () => {
+    beforeRead = structuredClone(control().draft);
+    return h.authority.read();
+  };
+  await settingsAction(() => reply.resolve({ state: "pending", commandId: original.commandId }));
+  assert.equal(control().save.state, "unconfirmed");
+  assert.equal(control().locked, true);
+  assert.equal(h.authority.execute(original).state, "applied");
+  await vi.waitFor(async () => {
+    await settingsAction(() => undefined);
+    assert.equal(control().dirtyCount, 0);
+  });
+  assert.deepEqual(beforeRead, draft);
+  await settingsAction(() => h.controller().reload());
+  const editor = h.controller().editor;
+  assert.ok(editor.state === "loaded" && editor.document.protectedSettings.state === "available");
+  assert.equal(editor.document.protectedSettings.entries.sharepointOnboardingRosterUrl?.value, value);
+  await settingsAction(() => control().submit());
+  assert.equal(control().save.state, "unconfirmed");
+  assert.equal(control().locked, true);
+  assert.equal(control().verification?.retry, undefined);
+  assert.deepEqual(h.commands, [original]);
+  assert.deepEqual(h.notices, []);
+  assert.deepEqual(h.problems, []);
+});
 
 const retentionCases: readonly { name: string; retained: boolean; outcome: (commandId: string) => CommandOutcome }[] = [
   { name: "uncertain", retained: true, outcome: commandId => ({ commandId, kind: "uncertain", feedback: formatErrorCatalogFailure(createErrorCatalogFailure("COMMAND_OUTCOME_UNCERTAIN", {})) }) },

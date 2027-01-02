@@ -8,7 +8,6 @@ import type { QueueBatch } from "./queue-batches-model.js";
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardRollup, type CardText } from "./queue-row-text.js";
 
 const FACTS_SHOWN = 3;
-
 export type RowFact = Extract<QueueSurfaceWire["facts"], { state: "present" }>["value"][number];
 
 export function rowFacts(...surfaces: readonly (QueueSurfaceWire | undefined)[]): readonly RowFact[] {
@@ -67,7 +66,6 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
 }
 
 export type RowView = ReturnType<typeof rowPresentation>;
-
 function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batch: QueueBatch | undefined) {
   const needsDuo = isNeedsDuo(surface);
   return {
@@ -78,7 +76,6 @@ function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batc
 }
 
 const ENDED_TIMING: Partial<Record<ProposedStatus, string>> = { verifiedDone: "in", doneWarnings: "in", failed: "after", interrupted: "after", cancelled: "after" };
-
 export function markTiming({ status, paused }: ReturnType<typeof markPresentation>, ended: boolean, duration: string | undefined): string | undefined {
   const word = ENDED_TIMING[status];
   if (duration === undefined || ended !== (word !== undefined)) return undefined;
@@ -86,13 +83,13 @@ export function markTiming({ status, paused }: ReturnType<typeof markPresentatio
   return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
 }
 
-function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+function stepsPresentation({ pipeline, childrenReady }: QueueSurfaceWire) {
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
   return {
     count: `${String(Math.min(pipeline.length, done + 1))} of ${String(pipeline.length)}`,
     share: Math.min(1, (done + 0.5) / pipeline.length),
-    current: pipeline.find(step => step.state === "active")?.label,
+    current: childrenReady === true ? undefined : pipeline.find(step => step.state === "active")?.label,
   };
 }
 
@@ -124,14 +121,22 @@ function pausedLine(surface: QueueSurfaceWire, message: string | undefined): rea
   return [...stated(label), waits ? { card: RETRIES_TEXT, full: message } : said(message, "")];
 }
 
+function saveLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined, people: readonly CardText[]): readonly CardText[] {
+  const label = people[0]?.card;
+  if (surface.cardLine !== undefined && surface.cardLine !== label) return [...plainLine(surface, status, message), ...people];
+  if (message === undefined || message === label) return people;
+  return surface.cardLine === undefined ? [said(message, ""), ...people] : [...people, { card: "", full: message }];
+}
+
 function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, outcome }: LineInput): readonly CardText[] {
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [{ card: DUO_TEXT, full: NEEDS_DUO_MEANING }];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
   if (need !== undefined) {
     const people = needLine(surface, status, need, outcome);
-    if (surface.cardLine === undefined || need.person?.runId === surface.runId) return people;
-    return [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
+    if (need.person?.runId === surface.runId) return people;
+    if (need.needsSaveAnswer) return saveLine(surface, status, message, people);
+    return surface.cardLine === undefined ? people : [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
   }
   if (status === "verifiedDone" || status === "doneWarnings") {
     return [...stated(surface.cardLine ?? outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
@@ -140,7 +145,6 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
 }
 
 const WORKING: ReadonlySet<ProposedStatus> = new Set(["queued", "running", "cancelling"]);
-
 function plainLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined): readonly CardText[] {
   const word = stateText(surface, status);
   if (surface.cardLine === undefined && message !== undefined && WORKING.has(status)) return [said(message, word ?? "")];
@@ -154,13 +158,16 @@ function stateText({ cancelledBy = "operator" }: QueueSurfaceWire, status: Propo
 }
 
 function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly CardText[] {
+  if (need.needsSaveAnswer) {
+    const count = `${plural(need.count, "person", "people")} to check`;
+    return [{ card: "Save unclear", full: `Save unclear · ${count}` }, ...warningLine(warningChip(surface, status, undefined))];
+  }
   if (need.count > 0) return stated(`${plural(need.count, "person", "people")} to check`);
   const person = need.person === undefined ? [] : statusLine(need.person, status, {});
   return [...person, ...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
 }
 
 type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number; partial?: boolean; skipped?: number; unavailable?: number }>;
-
 export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled, partial, skipped = 0, unavailable = 0 }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"], [skipped, "skipped"], [unavailable, "unavailable"]] as const;
   const done = cancelled === 0 && !failed && !interrupted && !partial;
@@ -169,11 +176,7 @@ export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
-  batch,
-  bandStatus,
-  need,
-  outcome = surface.outcome,
-  facts = rowFacts(surface),
+  batch, bandStatus, need, outcome = surface.outcome, facts = rowFacts(surface),
 }: {
   batch?: QueueBatch;
   bandStatus?: QueueStatus;

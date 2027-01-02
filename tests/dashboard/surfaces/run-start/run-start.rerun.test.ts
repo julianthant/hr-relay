@@ -45,6 +45,15 @@ async function openOneClick(served: Partial<DashboardClient>, extra: Readonly<{ 
   return { dialog, plans, commands, drawnAtCommand, applied, previews };
 }
 
+it("starts Rerun directly under its stage tabs and keeps the Options group named", async () => {
+  const { dialog } = await openOneClick({}, { rerunInOneClick: false });
+  const next = () => document.querySelector('[aria-label="Run configuration path"]')?.nextElementSibling;
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  await dialog.press("Next");
+  assert.equal(next()?.getAttribute("data-slot"), "dialog-body");
+  assert.ok(document.querySelector('[role="region"][aria-label="Options"]'));
+});
+
 it.each([true, false])("returns from missing Duo to explicit rerun review with one-click eligibility %s", async rerunInOneClick => {
   const pending = Promise.withResolvers<typeof h.READY>();
   const refreshed = Promise.withResolvers<typeof h.READY>();
@@ -111,22 +120,26 @@ async function clickMounted(name: string) {
   await act(async () => button.click());
 }
 
-it("returns from mounted SSO Account to the same Rerun and waits for a fresh explicit Start", async () => {
+function accountReturn(original: typeof snapshot) {
   const story = settingsStoryServer({ credentials: "username-only" });
   const refreshed = Promise.withResolvers<typeof h.READY>();
   const failed = h.readiness([{ check: "secrets.ucpath-sso", status: "fail" }]);
   const readPreflight = vi.fn<() => Promise<typeof h.READY>>().mockResolvedValueOnce(failed).mockImplementation(() => refreshed.promise);
   const plan = vi.fn(async (request: StartPlanRequest) => planFor(request));
   const execute = vi.fn(async () => h.APPLIED);
+  const rerunValues = vi.fn<DashboardClient["rerunValues"]>(async () => ({ state: "available", snapshot: original }));
   const launcher = h.stubClient({
-    readPreflight, launchSettings: options => story.client.launchSettings(options),
-    rerunValues: async () => ({ state: "available", snapshot: finished }),
+    readPreflight, launchSettings: options => story.client.launchSettings(options), rerunValues,
     previewRerunWarnings: async request => {
       const { source } = RerunWarningRequestSchema.parse(request);
       return RerunWarningWireSchema.parse({ workflowId: typed.workflowId, rerun: { source, warnings: [], warningDigest: h.HASH } });
     },
     submitStartPlan: plan, executeCommand: execute,
   });
+  return { story, launcher, refreshed, readPreflight, rerunValues, plan, execute };
+}
+
+async function reviewAfterAccount({ story, launcher, readPreflight, plan, execute }: ReturnType<typeof accountReturn>, review: () => Promise<void>) {
   const root = createRoot(document.body.appendChild(document.createElement("div")));
   try {
     await act(async () => root.render(createElement(AccountRoundTrip, { launcher, account: story.client })));
@@ -149,9 +162,19 @@ it("returns from mounted SSO Account to the same Rerun and waits for a fresh exp
       assert.equal(status.protectedSettings.entries.find(entry => entry.name === "ucpathPassword")?.present, true);
     });
     await settleLong();
-    await clickMounted("Close settings");
+    await clickMounted("Back to app, Close settings");
     assert.equal(readPreflight.mock.calls.length, 2);
     assert.equal(mountedButton("Start live run").disabled, true);
+    await review();
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
+it("returns from mounted SSO Account to the same Rerun and waits for a fresh explicit Start", async () => {
+  const trip = accountReturn(finished);
+  const { refreshed, plan, execute } = trip;
+  await reviewAfterAccount(trip, async () => {
     await act(async () => refreshed.resolve(h.READY));
     await settleLong();
     assert.equal(mountedButton("Start live run").disabled, false);
@@ -162,9 +185,27 @@ it("returns from mounted SSO Account to the same Rerun and waits for a fresh exp
     const [request] = plan.mock.calls[0];
     const { runId, expectedVersion } = RUN_DIALOG_RERUN_SOURCE;
     assert.deepEqual(request.rerunSource, { runId, expectedVersion, intent: "rerun", copiedFrom: [], selectedStepKeys: typed.steps.map(step => step.key) });
-  } finally {
-    await act(async () => root.unmount());
-  }
+  });
+});
+
+it("keeps the same Rerun and its selected steps in review when readiness still fails after the Account save", async () => {
+  const trip = accountReturn(RerunValuesSnapshotSchema.parse({ ...finished, sourceInput: { state: "available",
+    value: { mode: "search", emplId: "10873698", crmCheck: false, keepNonHdh: false, includeCrmDates: false } } }));
+  const { refreshed, readPreflight, rerunValues, plan, execute } = trip;
+  await reviewAfterAccount(trip, async () => {
+    await act(async () => refreshed.resolve(h.readiness([{ check: "secrets.ucpath-sso", status: "fail" }])));
+    await settleLong();
+    assert.equal(mountedButton("Check again: UCSD sign-in").disabled, false);
+    assert.ok(document.querySelector(".settings-account-page") === null);
+    await clickMounted("1 Steps");
+    const included = [...document.querySelectorAll<HTMLInputElement>('.launch-dialog [role="switch"]')].filter(step => step.checked);
+    assert.deepEqual(included.map(step => step.closest("label")?.textContent), ["Include Search for person", "Include Read employment status"]);
+    await clickMounted("Next");
+    assert.equal(mountedButton("Start live run").disabled, true);
+    const { runId, expectedVersion } = RUN_DIALOG_RERUN_SOURCE;
+    assert.deepEqual(rerunValues.mock.calls, [[{ runId, expectedVersion }]]);
+    assert.deepEqual([readPreflight.mock.calls.length, plan.mock.calls.length, execute.mock.calls.length], [2, 0, 0]);
+  });
 });
 
 describe("a one-click rerun", () => {

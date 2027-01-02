@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
 import { SpanAuthorityReconciliationSchema } from "../../../src/models/storage/storage-status.js";
-import { auditD331ServedLeafDispositions, auditSurfaceOrigins, decidableLeaves, D331_SERVED_LEAF_DISPOSITIONS, REDACTION_SURFACES, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS } from "./helpers/redaction-surface-audit.js";
+import {
+  auditD331ServedLeafDispositions, auditSurfaceOrigins, prepareSurfaceOriginAudit, decidableLeaves,
+  D331_SERVED_LEAF_DISPOSITIONS, REDACTION_SURFACES, SURFACE_LEAF_ORIGINS, SURFACE_MODULE_DISPOSITIONS,
+} from "./helpers/redaction-surface-audit.js";
 
 export function checkSettingsLeaves(): void {
   const violations = auditD331ServedLeafDispositions(D331_SERVED_LEAF_DISPOSITIONS);
@@ -136,10 +139,11 @@ export function checkWorkbookBoundaries(): void {
     ['request/workbook-reference', 'keys[]'],
     ['wire/workbook-type', 'fields[]'],
   ] as const) assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, 'captured-hr-value');
+  const audit = prepareSurfaceOriginAudit(REDACTION_SURFACES);
   for (const omitted of origins) {
     const remaining = SURFACE_LEAF_ORIGINS.filter(entry => entry !== omitted);
     assert.equal(remaining.length, SURFACE_LEAF_ORIGINS.length - 1);
-    const violations = auditSurfaceOrigins(REDACTION_SURFACES, remaining);
+    const violations = audit(remaining);
     assert.equal(violations.length, 1, `${omitted.surface}|${omitted.path}`);
     assert.match(violations[0] ?? "", /carries no declared origin/u);
   }

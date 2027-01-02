@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { vi } from "vitest";
+import { it, vi } from "vitest";
 import { default as assert_m0,default as assert_m1 } from "node:assert/strict";
 import { createElement as createElement_m0,createElement as createElement_m1 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m0,renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
@@ -120,5 +120,46 @@ _beforeEachFixture0();
 } finally {
 _afterEachFixture1();
 }
+});
+
+it('shows the full name of a cut breadcrumb, on keyboard focus for a parent and on hover for the current page', async () => {
+  _beforeEachFixture0();
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot_m3(host);
+  const shown = () => document.querySelector('[role="tooltip"]')?.textContent;
+  const cut = (element: HTMLElement) => {
+    element.style.overflowX = 'hidden';
+    Object.defineProperty(element, 'clientWidth', { value: 100 });
+    Object.defineProperty(element, 'scrollWidth', { value: 200 });
+  };
+  try {
+    await act_m3(async () => root.render(createElement_m3(PageBreadcrumbs_m3, { items: [
+      { label: 'Analytics', onClick: vi.fn() }, { label: 'Synthetic workflow · done runs', onClick: vi.fn() }, { label: 'Synthetic Person' },
+    ] })));
+    const [overview, list] = host.querySelectorAll('button');
+    const page = host.querySelector<HTMLElement>('[aria-current="page"]');
+    assert_m3(page);
+    await act_m3(async () => list.focus());
+    assert_m3.equal(shown(), undefined, 'a name that fits needs no label');
+    await act_m3(async () => overview.focus());
+    cut(list);
+    cut(page);
+    await act_m3(async () => list.focus());
+    assert_m3.equal(shown(), 'Synthetic workflow · done runs');
+    await act_m3(async () => list.blur());
+    assert_m3.equal(shown(), undefined);
+    const hover = new MouseEvent('pointermove', { bubbles: true });
+    Object.defineProperty(hover, 'pointerType', { value: 'mouse' });
+    await act_m3(async () => { page.dispatchEvent(hover); });
+    await act_m3(async () => { await vi.advanceTimersByTimeAsync(520); });
+    assert_m3.equal(shown(), 'Synthetic Person');
+  } finally {
+    await act_m3(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    _afterEachFixture1();
+  }
 });
 }

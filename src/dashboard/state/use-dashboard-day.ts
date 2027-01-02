@@ -102,7 +102,7 @@ function keepDay({ client, authorityEpoch, actorId }: DayRequest, next: Dashboar
   noteRunData(client, next, previous, monthCounts);
 }
 
-function createDayStream(request: DayRequest, owns: () => boolean, show: (value: DashboardDayState) => void) {
+function createDayStream(request: DayRequest, owns: () => boolean, show: (value: DashboardDayState) => void, onLive: (() => void) | undefined) {
   const { client, day, queueRows } = request;
   let shown = request.kept, opened = false;
   let value: DashboardDayState = { ...openingState(request), stream: {} };
@@ -134,6 +134,7 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
       show(value);
     },
     onState(connection: SubscriptionState): void {
+      if (owns() && connection.state === "live" && value.connection.state !== "live") onLive?.();
       if (connection.state === "connecting" && opened) reopen();
       if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
       else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
@@ -142,7 +143,8 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
   };
 }
 
-export function useDashboardDay(day: string | undefined, authorityEpoch?: object, actorId?: string, run?: string): DashboardDayState {
+export function useDashboardDay(day: string | undefined, authorityEpoch?: object, actorId?: string,
+  { run, onLive }: { run?: string | undefined; onLive?: () => void } = {}): DashboardDayState {
   const client = useDashboardClient();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
@@ -158,7 +160,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
     let active = true, subscription: { close: () => void } | undefined;
     const owns = (): boolean => active && activeRequest.current === request;
     queueRows.hold();
-    const stream = createDayStream(request, owns, value => setResult({ request, value }));
+    const stream = createDayStream(request, owns, value => setResult({ request, value }), onLive);
     stream.open();
     if (day !== undefined) queueMicrotask(() => {
       if (!active) return;
@@ -176,7 +178,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
       queueRows.release();
     };
 
-  }, [client, day, actorId, request]);
+  }, [client, day, actorId, request, onLive]);
   useEffect(() => { subscriptionRef.current?.select(run); }, [run]);
   return result?.request === request ? result.value : openingState(request);
 }

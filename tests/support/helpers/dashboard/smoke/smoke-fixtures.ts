@@ -1,6 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test as base, type Page, type TestInfo } from "@playwright/test";
+import { expect, test as base, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { readDashboardBuildStamp } from "../../../../../src/backend/app/composition/dashboard/build-identity.js";
 import { DASHBOARD_BUILD_STAMP_META } from "../../../../../src/models/dashboard/environment.js";
 import { MOCK_DIST_DIR, MOCK_REPO_ROOT } from "../served-fixtures/bundle.js";
@@ -30,6 +30,14 @@ export function watchPageDiagnostics(page: Page): string[] {
   return seen;
 }
 
+export async function showLogs(runPanel: Locator): Promise<void> {
+  const logs = runPanel.getByRole("region", { name: "Run logs" });
+  const open = runPanel.getByRole("button", { name: "View logs", exact: true });
+  await expect(logs.or(open).first()).toBeVisible();
+  if (await open.isVisible()) await open.press("Enter");
+  await expect(logs).toBeVisible();
+}
+
 type SmokeScenario = "live-lifecycle" | PreviewScenario;
 
 async function saveFailureFrame(page: Page, testInfo: TestInfo): Promise<void> {
@@ -41,6 +49,7 @@ async function saveFailureFrame(page: Page, testInfo: TestInfo): Promise<void> {
 
 interface TestFixtures {
   scenario: SmokeScenario;
+  omitFailureEvent: boolean;
   failures: PageFailures;
   dashboard: DashboardPage;
   seeded: SeededServer;
@@ -61,9 +70,10 @@ export const test = base.extend<TestFixtures>({
     await use(context);
   },
   scenario: ["live-lifecycle", { option: true }],
-  seeded: async ({ scenario, page }, use, testInfo) => {
+  omitFailureEvent: [false, { option: true }],
+  seeded: async ({ scenario, omitFailureEvent, page }, use, testInfo) => {
     const server = scenario === "live-lifecycle"
-      ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true })
+      ? await startSeededServer({ distDir: MOCK_DIST_DIR, bundle: { proof: "working-tree" }, productApp: true, omitFailureEvent })
       : await startScenarioServer(scenario);
     try {
       await use(server);

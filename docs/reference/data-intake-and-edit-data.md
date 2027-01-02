@@ -374,7 +374,15 @@ remain ambiguous. Captures retain typed values, including dates, and keep worksh
 
 Keyed reads return the requested matches. An empty key list captures no rows. Full-roster reads
 use `mode: "all"` and capture every data row in worksheet order, including duplicates. Their separate
-schema makes full-roster captures read-only.
+schema makes full-roster captures read-only. A workflow may also declare `optionalFields`: an
+unmapped optional field is omitted, while a mapped one is captured alongside all required fields.
+Duplicate optional mappings refuse capture. Required coverage remains strict, and Start checks the
+selected library version before binding the immutable snapshot. Process EID uses this for Legal
+Name while requiring Lived Name, Transaction Number and Employee ID. Its source order is the
+captured data-row order. Confirmation recaptures the same required and optional mappings at the
+planned revision. Each row retains the digest of its complete captured worksheet. Process EID
+accepts up to 6,249 data rows across all selected worksheets, including skipped rows. The 16
+result columns and header must fit within 100,000 cells. Split larger rosters before starting.
 
 A browser selection carries the library ID, worksheet ID and current content revision. Workflows
 that support physical-row selection can also bind a row coordinate. Planning captures the worksheet's
@@ -454,7 +462,7 @@ A newer content revision prevents the earlier save from applying at its original
 same revision, Relay releases the draft only when a definitive response ended the save request and
 one read snapshot verifies the revision and an empty workbook operation queue. A lost or unreadable
 reply can leave admission in flight, so an empty queue at the same revision cannot resolve it.
-While proof is unavailable, Relay keeps the draft held. Back and the breadcrumb return to the
+While proof is unavailable, Relay keeps the draft held. The Spreadsheets link returns to the
 library while the current dashboard session retains the draft and blocks conflicting workbook
 changes. Reload reads without settling or canceling queued operations.
 See the [Spreadsheets dashboard contract](dashboard-surfaces.md#spreadsheets).

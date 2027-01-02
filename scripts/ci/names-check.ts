@@ -73,20 +73,20 @@ function currentBranch(): string {
 function branchProblem(branch: string, origin: readonly string[]): string | undefined {
   if (branch === "main" || branch === "staging" || branch === "development") return undefined;
   if (matches("dependabot/.+", branch) && !branch.endsWith("/") && !/[\s]/u.test(branch)) return undefined;
-  if (matches(`(?:design|landing)/${KEBAB}`, branch)) return undefined;
+  if (matches(`design/${KEBAB}`, branch)) return undefined;
   if (matches(`(?:${TYPED_PREFIXES.join("|")})/${KEBAB}-${KEBAB}`, branch)) return undefined;
   if (matches(`task/${KEBAB}/${KEBAB}`, branch)) return undefined;
   const legacy = new RegExp(`^task/(${KEBAB})/([A-Za-z0-9][A-Za-z0-9._-]*)$`, "u").exec(branch);
   if (legacy && origin.includes(branch)) return undefined;
-  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, landing/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
+  return report(branch, `branch name is outside main, staging, development, dependabot/*, task/<kebab>/<kebab>, design/<kebab>, and <prefix>/<kebab>-<kebab> for ${TYPED_PREFIXES.join(", ")}`);
 }
 
 export function developmentHeadProblem(branch: string): string | undefined {
   const prefix = branch.slice(0, Math.max(0, branch.indexOf("/")));
-  if (branchProblem(branch, []) === undefined && ["dependabot", "task", "landing", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
+  if (branchProblem(branch, []) === undefined && ["dependabot", "task", ...DEVELOPMENT_PREFIXES].includes(prefix)) {
     return undefined;
   }
-  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, landing/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
+  return report(branch, `a development pull request head must be task/<kebab>/<kebab>, dependabot/*, or <prefix>/<kebab>-<kebab> for ${DEVELOPMENT_PREFIXES.join(", ")}`);
 }
 
 function titleProblem(title: string): string | undefined {
@@ -246,8 +246,6 @@ function checkBase(branch: string, base: string): void {
   if (base === "development") {
     const problem = developmentHeadProblem(branch);
     if (problem) reject(problem);
-  } else if (branch.startsWith("landing/")) {
-    reject(report(branch, "a landing pull request must target development"));
   } else if (base === "staging" && branch !== "main" && branch !== "development") {
     reject(report(branch, "a staging pull request head must be development or main"));
   }

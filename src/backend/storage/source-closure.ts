@@ -1,5 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+export class IdleLogoutRolledBackError extends Error {
+  constructor(readonly operationId: string, cause: unknown) {
+    super("idle-logout-rolled-back", { cause });
+  }
+}
+
 export class AuthoritySourceClosureUnprovedError extends AggregateError {
   constructor(errors: readonly unknown[]) {
     super(errors, "authority-source-closure-unproved", { cause: errors[0] });

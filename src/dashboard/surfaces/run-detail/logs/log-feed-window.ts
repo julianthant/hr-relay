@@ -4,7 +4,7 @@ import type { KeyboardEvent } from "react";
 export type Near = readonly [from: number, to: number, ...kept: number[]];
 export const EVERY_BLOCK: Near = [0, Infinity];
 export const NO_BLOCK: Near = [0, 0];
-const NEAR_VIEW = 600;
+export const NEAR_VIEW = 600;
 
 export const blockCells = (root: Element): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-log-block]")];
 

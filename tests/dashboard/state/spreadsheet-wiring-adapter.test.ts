@@ -148,7 +148,7 @@ it('clears a typed refusal as a known result while preserving the local draft an
   const { client, adapter } = setup(); await adapter.open('saved'); const draft = book(); adapter.change('saved', draft, true);
   client.workbookSave.mockRejectedValue(new DashboardClientError({ kind: 'http', status: 422, code: 'WORKBOOK_INVALID', message: 'Workbook refused.' }));
   const result = await adapter.save('saved', draft);
-  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text });
+  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG.WORKBOOK_INVALID.text, sent: true });
   assert.equal(adapter.draft('saved')?.intent, undefined);
   assert.equal(adapter.draft('saved')?.document, draft);
   assert.equal(adapter.draft('saved')?.opened?.version, 3);
@@ -165,7 +165,7 @@ it('shows catalog recovery for a protected mapping refusal and retains the unsav
   adapter.change('saved', draft, true);
   const result = await adapter.save('saved', draft);
   assert(result.state === 'refused');
-  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG[code].text });
+  assert.deepEqual(result, { state: 'refused', reason: ERROR_CATALOG[code].text, sent: true });
   assert.match(result.reason, /Reload saved columns.*original columns.*import a verified source/u);
   assert.equal(adapter.draft('saved')?.intent, undefined);
   assert.equal(adapter.draft('saved')?.document, draft);
@@ -218,6 +218,27 @@ it('retains the exact loaded library during a shared pending revisit and ends re
   assert.equal(adapter.snapshot().files, files); assert.equal(adapter.snapshot().error, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
 });
 
+it('resumes the still selected preview after an action-owned read of another workbook', async () => {
+  const { client, adapter } = setup();
+  const first = Promise.withResolvers<SavedWorkbook>();
+  const action = Promise.withResolvers<SavedWorkbook>();
+  client.workbookOpen.mockReturnValueOnce(first.promise).mockReturnValueOnce(action.promise).mockResolvedValueOnce(saved(5));
+  const view = new AbortController();
+  const preview = adapter.open('saved', view);
+  const opened = adapter.open('action');
+  const calls: readonly (readonly unknown[])[] = client.workbookOpen.mock.calls;
+  const signal = calls[0]?.[1];
+  assert.ok(signal instanceof AbortSignal && signal.aborted);
+  assert.equal(view.signal.aborted, false);
+  first.resolve(saved(3));
+  action.resolve(saved(4, { ...book(), libraryId: 'action' }));
+  await Promise.all([preview, opened]);
+  assert.deepEqual(calls.map(([id]) => id), ['saved', 'action', 'saved']);
+  assert.equal(adapter.draft('action')?.opened?.version, 4);
+  assert.equal(adapter.draft('saved')?.opened?.version, 5);
+  assert.equal(client.workbookSave.mock.calls.length, 0);
+});
+
 it('reopens a clean workbook at the current version after read-authority replacement', async () => {
   const { client, adapter } = setup();
   await adapter.open('saved');
@@ -259,12 +280,20 @@ it('blocks a new save after read-authority replacement until current library dat
   const document = { ...book(), name: 'Edited.xlsx' };
   adapter.change('saved', document, true);
   const draft = adapter.draft('saved');
+  const pending = Promise.withResolvers<WorkbookSummary[]>();
+  client.workbookList.mockReturnValueOnce(pending.promise);
+  const listing = adapter.list();
+  const stale = adapter.save('saved', document, () => true);
   adapter.setReadAuthority({}); assert.equal((await adapter.save('saved', document)).state, 'refused'); assert.equal(client.workbookSave.mock.calls.length, 0);
   await adapter.list();
   await adapter.open('saved');
   assert.equal(adapter.draft('saved'), draft);
   assert.equal(adapter.draft('saved')?.document, document);
   assert.equal(client.workbookOpen.mock.calls.length, 1);
+  pending.resolve([summaryOf(saved())]);
+  await listing;
+  assert.deepEqual(await stale, { state: 'refused', reason: 'The library changed, reopen this spreadsheet' });
+  assert.deepEqual(client.workbookSave.mock.calls, []);
   client.workbookOpen.mockResolvedValueOnce(saved(4, document)); assert.equal((await adapter.save('saved', document)).state, 'confirmed'); assert.equal(client.workbookSave.mock.calls.length, 1);
 });
 

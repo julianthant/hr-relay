@@ -10,8 +10,7 @@ import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/
 import { encodeEditableWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_GATE_ID } from "../../../../src/models/workflows/onboarding/roster.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { onboardingWorkflow } from "../../../../src/workflows/onboarding/workflow.js";
+import { syntheticOnboarding } from "../../fixtures/onboarding-module.js";
 import { createProfileFixtureSet } from "../admission-fixture.js";
 import { createCommandKernelTestWorld } from "./command-kernel-harness.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
@@ -22,11 +21,11 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { ProtectedInputBinding } from "../../../../src/models/write-safety/protected-input.js";
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 
-export function createWorld() {
-  const descriptor = compileWorkflow(onboardingWorkflow).descriptor;
+export function createWorld(profileFixture?: Parameters<typeof createCommandKernelTestWorld>[0]) {
+  const { descriptor } = syntheticOnboarding;
   const managers: Awaited<ReturnType<typeof sessionManagerFor>>[] = [];
   const fixtureProfiles = createProfileFixtureSet();
-  const world = createCommandKernelTestWorld(fixtureProfiles.create);
+  const world = createCommandKernelTestWorld(profileFixture ?? fixtureProfiles.create);
   return { descriptor, managers, fixtureProfiles, world };
 }
 
@@ -72,14 +71,19 @@ function createSheets({ library, repository, key }: Roster, match: "unique" | "m
   return { sameWorkbook, saved, second };
 }
 
-function startActions({ h, library, key }: Roster, { sameWorkbook, saved, second }: ReturnType<typeof createSheets>,
-  { descriptor, world }: World, options: RosterOptions) {
+export function onboardingPlanner({ h, library }: Pick<Roster, "h" | "library">, descriptor: World["descriptor"], options: RosterOptions = {}) {
   const config = h.database.authority.runtimeConfig.get(); assert.ok(config);
   let snapshots = 0;
   const planner = createStartPlanService({ authority: h.database, authorityRead: h.database, clock: h.clock, ids: h.plannerIds,
     descriptors: { resolve: id => id === descriptor.id ? descriptor : undefined }, planTtlMs: 600_000,
     workbooks: { createReferenceCapture: () => { const capture = library.createReferenceCapture(); return value => { snapshots++; return capture(value); }; } }, configFingerprint: config.configFingerprint,
     configSnapshotId: config.configSnapshotId, plannedBy: "local-operator", protectedSubmissionBindings: options.protectedSubmissionBindings });
+  return { planner, snapshots: () => snapshots };
+}
+
+function startActions({ h, library, key }: Roster, { sameWorkbook, saved, second }: ReturnType<typeof createSheets>,
+  { descriptor, world }: World, options: RosterOptions) {
+  const { planner, snapshots } = onboardingPlanner({ h, library }, descriptor, options);
   const version = library.read(saved.libraryId).version;
   const selection = { entry: 1, libraryId: saved.libraryId,
     sheetId: "people", expectedVersion: version,
@@ -113,7 +117,7 @@ function startActions({ h, library, key }: Roster, { sameWorkbook, saved, second
   };
 
   const withChecks = (picks: readonly ReturnType<typeof checkSheet>[]) => ({ ...request, workbookReferences: [...request.workbookReferences, ...picks] });
-  return { selection, request, plan, start, edit, checkSheet, withChecks, snapshots: () => snapshots };
+  return { planner, selection, request, plan, start, edit, checkSheet, withChecks, snapshots };
 }
 
 function rosterActions({ h, profilePath }: Roster, { descriptor, world }: World) {

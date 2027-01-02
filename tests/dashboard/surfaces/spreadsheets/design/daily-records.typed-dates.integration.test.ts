@@ -35,6 +35,27 @@ it.each([
     assert.equal(datesStatus(host), line);
   }));
 
+it("hides the rows from the first typed date part until the dates are read or match the loaded days again", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    const rows = () => host.querySelectorAll("tbody button[aria-expanded]").length;
+    const loading = () => host.querySelector('[aria-label="Loading records"]') !== null;
+    await chooseRecordDates(host, "Last 7 days");
+    await chooseRecordDates(host, "Custom date");
+    assert.deepEqual([rows(), loading()], [100, false]);
+    await typeRecordDate(host, 1, ["1", "8"], false);
+    assert.deepEqual([rows(), loading()], [0, true]);
+    assert.deepEqual(reads().slice(2), []);
+    await typeRecordDate(host, 1, []);
+    assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
+    assert.deepEqual([rows(), loading()], [100, false]);
+    await typeRecordDate(host, 4, ["2", "2"]);
+    assert.equal(datesStatus(host), "End is after today");
+    assert.deepEqual([rows(), loading()], [0, false]);
+    await typeRecordDate(host, 4, ["2", "1"]);
+    assert.deepEqual([rows(), loading()], [100, false]);
+    assert.deepEqual(reads().slice(3), []);
+  }));
+
 it.each([
   { way: "after Enter", keys: ["1", "8", "Enter"] },
   { way: "before the date is finished", keys: ["1", "8"] },
@@ -219,4 +240,59 @@ it("returns to the clock day at midnight and follows the server rollover during 
     assert.deepEqual(reads().slice(2), ["2026-12-23..2026-12-23", "2026-12-22..2026-12-22"]);
     assert.ok(host.querySelector('button[aria-label="Today Dates"]'));
     assert.equal(alertText(host), undefined);
+  }));
+
+it.each([
+  { arrow: "Previous month", button: 0, before: [], day: "October 21", after: "October 22" },
+  { arrow: "Next month", button: 1, before: ["Previous month"], day: "November 21", after: "November 22" },
+])("moves the focus to the days when the mouse presses $arrow in a Records calendar", ({ arrow, button, before, day, after }) =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
+    await chooseRecordDates(host, "Custom date");
+    const trigger = host.querySelectorAll<HTMLElement>('[role="group"][aria-label="Custom dates"] button')[button];
+    assert.ok(trigger, "the calendar button is missing");
+    await pressMouse(trigger);
+    const previous = document.querySelector<HTMLElement>('button[aria-label="Previous month"]');
+    assert.ok(previous, "the calendar has no Previous month");
+    await act(async () => previous.focus());
+    await act(async () => previous.click());
+    await settleFocus();
+    assert.ok(document.querySelector('[role="grid"] [tabindex="0"][aria-label*="November 21, 2026"]'), "the calendar did not turn to November");
+    assert.ok(document.activeElement === previous, "a keyboard press moved the focus off the arrow");
+    for (const label of [...before, arrow]) {
+      const pressed = document.querySelector<HTMLElement>(`button[aria-label="${label}"]`);
+      assert.ok(pressed, `the calendar has no ${label}`);
+      await pressMouse(pressed);
+    }
+    assert.ok(document.activeElement?.matches(`[role="grid"] [tabindex="0"][aria-label*="${day}, 2026"]`), `the focus is not on ${day}`);
+    await typeFocusedDate(["ArrowRight"]);
+    assert.ok(document.activeElement?.matches(`[role="grid"] [aria-label*="${after}, 2026"]`), `the arrow key did not reach ${after}`);
+    await typeFocusedDate(["Escape"]);
+    await settleFocus();
+    assert.ok(document.querySelector('[role="grid"]') === null, "Escape left the calendar open");
+    assert.ok(document.activeElement === trigger, "Escape did not return to the calendar button");
+    assert.deepEqual(reads(), ["2026-12-21..2026-12-21"]);
+  }));
+
+it("closes Export on an unfinished date and blocks a single workflow after a failed read", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, server, press }) => {
+    const trigger = () => [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === "Export");
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Person Lookup"]')?.click());
+    await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Workflow"]')?.click());
+    assert.ok(host.querySelector('button[aria-label="Person Lookup Workflow"]'));
+    await chooseRecordDates(host, "Custom date");
+    await act(async () => trigger()?.click());
+    assert.ok(document.querySelector('[role="menu"][aria-label="Export records"]'));
+    await typeRecordDate(host, 1, ["Backspace"], false);
+    assert.equal(trigger()?.disabled, true);
+    assert.ok(document.querySelector('[aria-label="Export records"]') === null);
+    await press();
+    assert.equal(trigger()?.disabled, false);
+    server("2026-12-21", true);
+    await press();
+    assert.match(alertText(host) ?? "", /^Could not load records/u);
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "2", "Enter"], false);
+    assert.equal(datesStatus(host), "End is after today");
+    assert.equal(trigger()?.disabled, true);
   }));

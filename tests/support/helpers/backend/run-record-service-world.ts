@@ -73,7 +73,9 @@ function runService(database: AuthorityDatabase, clock: ReturnType<typeof manual
   let next = 100;
   const published: RunRecord[] = [];
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-  const service = new RunRecordService({ database, clock,
+  const service = new RunRecordService({
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+    database, clock,
     ids: { uuid: () => `10000000-0000-4000-8000-${String(next++).padStart(12, "0")}` },
     publishQueued: (run) => {
       assert.equal(database.authority.runs.get(run.envelope.runId)?.version, 1);
@@ -140,7 +142,7 @@ function fixtureFactory(cleanups: (() => void | Promise<void>)[], serviceDatabas
       configFingerprint: snapshot.fingerprint,
       configSnapshotId: snapshot.configSnapshotId,
       resolvedInstance: RunRecordSchema.parse(QUEUED_RUN).envelope.resolvedInstance,
-      priority: "bulk", shape: "single", dryRun: true,
+      priority: "bulk", shape: "single", dryRun: QUEUED_RUN.envelope.dryRun,
       input: QUEUED_RUN.input, runtimeConfig,
     };
     return { database, service, clock, request, runtimeConfig, published, root, lifetime: profile.lifetime, admission: profile.admission, machine: profile.machine,

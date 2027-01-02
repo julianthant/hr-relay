@@ -735,6 +735,10 @@ launcher. The `host-programs` channel permits only those non-secret keys and the
 in `secrets.ts`. The launcher validates provided roots before locating Edge; neither key is copied
 into worker bootstrap inheritance.
 
+The environment registry limits reads of `INTEGRATION_RUN` and `RUNNER_TEMP` in TypeScript
+outside tests to `scripts/test/affected-tests.ts`. Both keys are test-only inputs to
+[CI scheduling](guards-and-tests.md#2-vitest-selection-and-commands).
+
 `config/test-data.json` owns public subject declarations and safe fixtures.
 Ignored `config/test-data.local.json` owns private canary values and private document paths.
 `src/models/config/test-data.ts`, `src/backend/app/registries/test-data.ts`, and
@@ -771,8 +775,14 @@ and disposable markers, and refuse pending removal. The runtime class stays `dev
 Each branch has its own frontend ownership file and browser session.
 
 Creation holds the development lifetime lock while copying its tracker and rebinding the
-installation and owner records. The disposable clone marker stays in place. The copy retains
-the source keychain references and the restrictions on keychain writes and Duo signing.
+installation and owner records. Before registration, the command takes the branch lifetime
+lock and checks for unfinished profile operations, account deletion and legacy credential
+conversion. Finish recovery in development before copying. The command upgrades the copied
+stores if needed, admits the copied workspace exclusively and rebases its active settings.
+The copy retains the source keychain references. During preparation the command blocks
+keychain writes and deletes, even when running as development. An attempted write prevents
+registration even if startup catches the error. A refusal removes the unpublished copy.
+The disposable clone marker continues to block Duo signing and re-enrolment.
 Preview stores, disposable workspaces and library import targets cannot overlap the branch
 directory. Repeating the command leaves the copy intact. `--remove` requires the registered
 folder's ownership marker and both branch locks. Each marker records the original ID and
@@ -1138,8 +1148,16 @@ it checks enrollment, the authenticated witness, the absence of a pending transi
 the live generation and schema before marking the failure proved. Only a successful health pass
 allows another recovery. A timeout, failed closure, missing proof or second consecutive
 admission exit blocks health writes and leaves shutdown uncertain.
+
+The private lock ends when its callback returns, even if the returned promise is still pending.
+The lock owner checks the file identity and bytes before release. The unlink operation uses
+the path, so it can target a replacement installed after the final check. The observer leaves
+a surviving lock in place even if its bytes match and the worker has closed.
+
 The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
+For a runtime control refusal, the dashboard shutdown report keeps the fixed `runtime-control`
+origin and `RUNTIME_CONTROL` code and omits the refusal detail.
 The worker writes on its own connection. Other dashboard writes can acquire the SQLite write lock first.
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
@@ -1219,9 +1237,10 @@ does not compare later mutable person data with the migration snapshot.
 
 There are no relocation commands, HTTP routes, client methods, assistant actions, or Settings plans.
 
-`stopped-control-upgrade.ts` binds the stopped machine-control conversion to the held lease and
-operation. Its private inventory, browser-plan and run modules issue inventory claims, prepare
-browser custody, verify backups and publish the conversion.
+`admission.ts` opens stopped machine-control upgrades and binds the issuer that checks each
+inventory claim during browser preparation. `stopped-control-upgrade.ts` binds conversion to the held
+lease and operation. Inspection permits planning and refuses direct access to inventory claims.
+Private modules prepare browser custody, verify backups and publish the conversion.
 
 Stopped machine-control conversion verifies retained backup and receipt bytes on capture, checks their
 nanosecond metadata, membership and physical ancestry during the held operation, and fully verifies
@@ -1506,8 +1525,14 @@ logout, withdraws and opens the workspace. Startup records the decision only whe
 operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
 publication is pending. Otherwise it records nothing and the logout runs again.
 
-A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
-that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+At `commit-intent`, the next startup can withdraw the deletion if the stopped database matches
+the logout’s `before` fingerprint and differs from its `after` fingerprint. Relay verifies the
+database owner, source file, registry, session and stopped-store witness before withdrawal.
+An idle logout can have identical fingerprints. In that case Relay records withdrawal only if
+SQLite still has the original transaction open after the failure and Relay rolls it back.
+The next startup checks the notice and the stopped database against the logout before opening.
+A lost commit acknowledgement or a rollback on a later retry cannot prove the original outcome.
+Relay stays closed while settlement fails. A logout marked `done` must finish publication.
 
 Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
 that note and a withdrawn deletion gets its backup.

@@ -27,6 +27,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
 | `helpers/separations-journey-ucpath.ts` | Fake UCPath for Separations journeys. It keeps its transactions and submit clicks in control files, so a restarted dashboard process reads the same state, and it can lose one submit. |
 | `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
+| `helpers/backend/onboarding-journey-preload.mjs` | Loads the synthetic I-9 launch contract in the isolated Hire and roster Dashboard journeys, their read lanes and their fake-system worker. |
 | `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
 | `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
@@ -57,6 +58,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
+| `fixtures/process-eid-page.ts` | Synthetic UCPath transaction page states with exact lookup, pending employee ID and conflicting identity evidence. |
+| `fixtures/process-eid.ts` | Synthetic captured roster, transaction result and task contexts for Process EID. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
@@ -144,6 +147,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/write-sequencer-fixtures.ts` | write sequencer fixtures |
 | `fixtures/write-sequencer-protected-document-fixtures.ts` | write sequencer fixtures keyed by a protected document number |
 | `fixtures/workbook-reference-choice.ts` | captured roster candidates, exact command target and retained native Logs states |
+| `fixtures/dashboard/roster-conflict-choice.ts` | two Onboarding roster rows that disagree about one hire, with the served decision the browser gallery shows |
+| `fixtures/dashboard/roster-conflict-run.ts` | the Onboarding run the browser gallery shows waiting on two roster rows that disagree, with its real stages, the same run when both rows share a row number, the same run when several values differ, and the same run waiting on four rows |
 | `helpers/exact-file-metadata.ts` | deferred Linux filesystem metadata overrides that inject exact high IDs into real file operations; restore before fixture cleanup |
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
 | `helpers/windows-profile-template.ts` | Creates and closes one synthetic Windows profile per suite, then admits a fresh copy of that seed for each test case. |
@@ -319,6 +324,12 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/command-custody-worker.ts` | Isolated command browser launch/close and stale Duo-release custody proofs, launched only by `backend/runtime/browser/command-browser.integration.test.ts` |
 | `processes/owner-image-close-retention.ts` | Owner-image reader close failures (pinned reader and full owner doctor pass) keep the image and refuse admission release, launched only by `architecture/storage/readonly-authority-snapshot.test.ts` |
 | `processes/owner-image-heartbeat-peer.ts` | Separate-process worker heartbeat peer that commits during a claim's doctor pass, launched only by `backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts` |
+| `fixtures/historical-run.ts` | Seeds retained run records for historical command and recovery proofs. |
+| `fixtures/onboarding-module.ts` | Synthetic Onboarding module with the remote I-9 task bound to its live fixture contract. |
+| `fixtures/onbase-filing-parent.ts` | Synthetic parent that files through the unchanged Emergency Contact delegate for OnBase executor tests. |
+| `helpers/backend/onbase-execution-world.ts` | Runs OnBase filings through the synthetic parent with the real executor and write sequencer. |
+| `fixtures/onboarding-remote.ts` | Fixture-only remote I-9 commit contract for synthetic execution; production remote creation remains preview-only. |
+| `helpers/backend/onboarding-write-world.ts` | Runs production profile-only and preview proofs, hire-only proofs, and explicitly synthetic remote write proofs in isolated stores. |
 
 ## File fixtures
 

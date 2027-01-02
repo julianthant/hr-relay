@@ -30,7 +30,7 @@ it("keeps the served assistant closed until requested and preserves its close an
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
       settingsOpen: false, onOpenSettings: () => {},
     })) })));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    await act(async () => vi.dynamicImportSettled());
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
     assert.ok(launcher);
     let panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
@@ -93,14 +93,28 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key, metaKey: true, bubbles: true, cancelable: true }));
   });
   const expanded = () => host.querySelector("[data-assistant-launcher]")?.getAttribute("aria-expanded");
+  const added = vi.spyOn(window, "addEventListener");
+  const removed = vi.spyOn(window, "removeEventListener");
+  const resizeListeners = () => added.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener);
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
       createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
         settingsOpen: false,
       })) }))));
+    assert.deepEqual(resizeListeners(), []);
     await press("j");
     assert.equal(expanded(), "true");
+    const panel = host.querySelector<HTMLElement>("#hub-shell-assistant");
+    assert.ok(panel);
+    assert.equal(panel.hidden, false);
+    const whileOpening = resizeListeners();
+    assert.equal(whileOpening.length, 1);
+    window.dispatchEvent(new Event("resize"));
+    assert.deepEqual([panel.style.left, panel.style.top, panel.style.right, panel.style.bottom], ["", "", "", ""]);
     await press("j");
+    assert.equal(panel.hidden, true);
+    assert.deepEqual(removed.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener), whileOpening);
+    assert.equal(document.documentElement.style.getPropertyValue("--logs-top"), "");
     await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: ["Meta+o"] } }), true));
     await press("j");
     assert.equal(expanded(), "false");
@@ -110,7 +124,12 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
     await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: [] } }), true));
     await press("o");
     assert.equal(expanded(), "false");
-  } finally { await act(async () => root.unmount()); host.remove(); }
+  } finally {
+    added.mockRestore();
+    removed.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 it("returns focus to the button when the shortcut closes the panel, and leaves focus that is outside it", async () => {
@@ -195,7 +214,7 @@ it("reads the chat history and model preference at load, the history once more o
     };
     await choose('[aria-label="History"]');
     await choose('.hub-chat-open');
-    assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer");
+    await vi.waitFor(() => assert.ok(document.activeElement === composer, "selecting the existing chat restores the composer"));
     await choose('[aria-label="New chat"]');
     const next = host.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
     assert.ok(next && next !== composer);
@@ -207,7 +226,10 @@ it("reads the chat history and model preference at load, the history once more o
       previous.focus();
       previous.click();
     });
-    assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
+    await vi.waitFor(() => {
+      assert.equal(host.querySelector(".hub-chat-title")?.textContent, "Earlier chat");
+      assert.ok(document.activeElement === host.querySelector('textarea[name="message"]'), "selecting another chat focuses its composer");
+    });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 

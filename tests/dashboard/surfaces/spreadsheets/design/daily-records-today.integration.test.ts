@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { afterEach, it } from "vitest";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
@@ -20,9 +20,11 @@ it("opens Records two days ahead and reads only the server day again on Today", 
   const capturedAt = "2026-07-06T20:00:00.000Z";
   const relay = await world.open(undefined, capturedAt);
   const reads: (string | null)[] = [];
+  const grouped: string[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: (url, init) => {
     const request = new URL(url);
     if (request.pathname === "/api/v1/records/daily") reads.push(request.searchParams.get("from"));
+    if (request.pathname === "/api/v1/records/daily/search" && typeof init?.body === "string") grouped.push(init.body);
     const headers = new Headers(init?.headers);
     headers.set("origin", relay.origin);
     return fetch(url, { ...init, headers });
@@ -43,6 +45,14 @@ it("opens Records two days ahead and reads only the server day again on Today", 
     await relay.waitFor(() => reads.length === 3 && empty() || undefined, "Today to finish");
     assert.deepEqual(reads, [ahead, today, today]);
     assert.ok(document.querySelector('button[aria-label="Today Dates"]'));
+    await relay.press(() => document.body, /^All results Result$/u);
+    for (const label of ["Pending", "Failed"]) {
+      const item = await relay.waitFor(() => document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${label}"]`), label);
+      await act(async () => item.click());
+    }
+    await relay.waitFor(() => grouped.at(-1)?.includes("failed") && empty() || undefined, "the grouped selection on the corrected server day");
+    assert.deepEqual(JSON.parse(grouped.at(-1) ?? "{}"), { month: today.slice(0, 7), from: today, to: today, outcomes: ["failed", "pending"] });
+    assert.ok(document.querySelector('button[aria-label="2 results Result"]'));
     assert.deepEqual(relay.stored.runs(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   } finally {

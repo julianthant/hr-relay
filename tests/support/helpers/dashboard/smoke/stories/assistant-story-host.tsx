@@ -6,7 +6,6 @@ import { useAssistantController } from "../../../../../../src/dashboard/surfaces
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { DashboardAccessContext } from "../../../../../../src/dashboard/state/client-context-model.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { publishAssistantModelChoice } from "../../../../../../src/dashboard/surfaces/shell/assistant-approval-model.js";
 import { assistantOpen } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import type { HubChat } from "../../../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
@@ -64,18 +63,15 @@ function Panel({ props }: { props: AssistantHostProps }) {
     async stopTurn() { setTurnQueue(current => ({ ...current, activeId: null })); },
   };
   const preference = props.modelPreference;
-  useLayoutEffect(() => {
-    if (!props.modelChoices || preference === undefined) return;
-    publishAssistantModelChoice({ preference, models: [{ slug: preference.slug }, { slug: "gpt-6.1-terra" }], choose: () => Promise.resolve() });
-    return () => publishAssistantModelChoice(undefined);
-  }, [props.modelChoices, preference]);
+  const choices = props.modelChoices && preference !== undefined
+    ? { models: [preference.slug, "gpt-6.1-terra"].map(slug => ({ slug, displayName: slug })), chooseModel: () => Promise.resolve() } : {};
   const proposed = props.client?.reply === "proposal" || props.client?.reply === "proposal-many";
   const state = proposed ? { ...served.state, messages: served.state.messages.map(message =>
     message.parts === undefined ? message : { ...message, proposal: { from: 0, state: "open" as const, plan: PROPOSAL_PLAN } }) } : served.state;
   const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
-  return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
-    history={{ loading: props.loading ?? false, notice: props.historyNotice, onRetry: noop, modelPreference: props.modelPreference }}
+  return <AssistantPanel served={{ ...shown, ...choices }} conversationPort={CONVERSATION} onAttachFile={attached}
+    history={{ loading: props.loading ?? false, notice: props.historyNotice, onRetry: noop, modelPreference: preference }}
     controls={{ title: "New chat", onOpenSettings: noop, onClose: noop, onNewChat: noop }} />;
 }
 

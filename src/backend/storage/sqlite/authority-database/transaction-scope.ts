@@ -3,6 +3,7 @@ import type { AuthorityTableName } from "../../../../models/config/authority.js"
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
 import type { LogMutation } from "../../events/log-mutations.js";
+import { IdleLogoutRolledBackError } from "../../source-closure.js";
 import { commitWithStoreWitness } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
@@ -45,7 +46,7 @@ export type TransactionConnection = Readonly<{
   slowOperation(): SlowOperationHook | undefined;
   authorityGeneration(): number;
   guardLogoutPreimage(): void;
-  publishLogoutPostimage(): void;
+  publishLogoutPostimage(): string | undefined;
   prepareChangeLogCommit(mode: WriteMode, searchValidation: SearchValidation, insideDataVersion: number): (() => void) | undefined;
   hasChangeReader(): boolean;
   closeTransactionReads(): void;
@@ -131,6 +132,7 @@ type WriteAttempt<Result> = {
   work: () => Result;
   searchValidation: SearchValidation;
   witnesses: OperationProof["witnesses"];
+  idleLogout?: string | undefined;
 };
 
 function commitWrite<Result>(connection: TransactionConnection, input: WriteAttempt<Result>): Result {
@@ -151,7 +153,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   revalidateOperationProof(witnesses);
   connection.admitMutation();
   connection.assertOpen();
-  connection.publishLogoutPostimage();
+  input.idleLogout = connection.publishLogoutPostimage();
   const settleChangeLog = connection.prepareChangeLogCommit(mode, searchValidation, insideDataVersion);
   if (state.dirty) {
     const changes = readAuthorityChanges(database, cursor, 256);
@@ -166,6 +168,12 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   return result;
 }
 
+function rollbackWrite(database: DatabaseSync, idleLogout: string | undefined): string | undefined {
+  if (!database.isTransaction) return undefined;
+  database.exec("ROLLBACK");
+  return idleLogout !== undefined && !database.isTransaction ? idleLogout : undefined;
+}
+
 function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperation, input: WriteAttempt<Result>): Result {
   const { state, readState } = connection;
   const database = connection.database();
@@ -173,9 +181,11 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
   try {
     result = commitWrite(connection, input);
   } catch (error) {
-    try { if (database.isTransaction) database.exec("ROLLBACK"); }
+    let rolledBack: string | undefined;
+    try { rolledBack = rollbackWrite(database, input.idleLogout); }
     catch (rollback) { connection.failNativeClosure([error, rollback]); }
     state.commitCallbacks.splice(0);
+    if (rolledBack !== undefined) throw new IdleLogoutRolledBackError(rolledBack, error);
     throw error;
   } finally {
     clearOperationProofSlots();

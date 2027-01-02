@@ -150,7 +150,6 @@ export function bindStoppedFacet(opened: OpenedStoppedAuthority) {
     readStoppedBrowserInventory: inventory.stoppedReadStoppedBrowserInventory,
     readFlatQueuedRunCancellation: stoppedReadFlatQueuedRunCancellation,
     cancelQueuedRunsNative6: stoppedCancelQueuedRunsNative6,
-    readFlatArchiveInventory: inventory.stoppedReadFlatArchiveInventory,
     sourceDatabaseIdentity: stoppedSourceDatabaseIdentity,
     inspectExistingReadOnly: stoppedInspectExistingReadOnly,
     classifyStartupFailure: stoppedClassifyStartupFailure,

@@ -9,7 +9,7 @@ import {
   type ComposerMenu, type ComposerSend, type ComposerDraftPort,
 } from './composer-model.js';
 import { readAssistantAttachment, type AssistantPorts, type UnsentFile } from './assistant-panel-model.js';
-import { useAssistantModelChoice } from './assistant-approval-model.js';
+import type { AssistantModelChoice } from './assistant-approval-model.js';
 import { FILE_MISSING } from './assistant-file-model.js';
 import { FileTile } from './assistant-thread.js';
 import type { QueueEdit } from './assistant-queue-edit-model.js';
@@ -46,7 +46,7 @@ export function CapturedRows() {
 }
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };
-type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; accountNoticeShown?: boolean };
+type ComposerModelControls = { loading?: boolean; preference?: AssistantModelPreferenceView['preference']; choice?: AssistantModelChoice | undefined; accountNoticeShown?: boolean };
 type ComposerSubmitControls = { onStop?: () => void; sending?: boolean; sendDisabled?: boolean; unsentFile?: UnsentFile | undefined };
 const NO_DRAFT: ComposerDraftControls = {};
 const NO_MODEL: ComposerModelControls = {};
@@ -138,13 +138,12 @@ function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, 
 }
 
 export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, children,
-  draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, accountNoticeShown } = NO_MODEL,
+  draft: { port, initialText = '', initialApproval, onEdit } = NO_DRAFT, model: { loading: modelLoading, preference: modelPreference, choice, accountNoticeShown } = NO_MODEL,
   submission = NO_SUBMISSION }: ComposerInputProps) {
   const { onStop, sendDisabled } = submission;
   const fullAccessAllowed = useFullAccessAllowed();
   const composer = useComposer({ onSend, initialText, initialApproval, draft: port, fullAccessAllowed });
   const { text, fileInput, approvalMode } = composer;
-  const choice = useAssistantModelChoice();
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;

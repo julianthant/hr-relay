@@ -54,8 +54,13 @@ describe("searching the logs of a finished run", () => {
     const matches = (feed()?.textContent ?? "").match(/· Done/gu)?.length ?? 0;
     assert.ok(matches > 1, feed()?.textContent ?? "");
 
+    const header = logs()?.querySelector("header");
+    const still = () => [header?.className, header?.querySelector("h2")?.className, header?.textContent, ...headerButtons().filter(label => !/^View /u.test(label ?? ""))];
+    const closed = still();
     await relay.press(logs, /^Search logs$/u);
     assert.equal(document.activeElement === searchField(), true, "the field is ready to type in");
+    assert.deepEqual(still(), closed, "the header does not change");
+    assert.equal(header?.nextElementSibling === search(), true, "the field floats right after the header");
     await relay.type(logs, "Search logs", "· done");
     await relay.waitFor(() => queries.length === 1 && answer() === `1 of ${String(matches)}` ? true : undefined, "every match counted");
     await pressKey("Enter");

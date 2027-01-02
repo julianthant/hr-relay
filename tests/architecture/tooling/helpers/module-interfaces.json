@@ -118,7 +118,37 @@
       ],
       "privateImporters": [
         "src/backend/storage/configuration/credential-document.ts",
+        "src/backend/storage/configuration/current-credential-document.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
         "src/backend/storage/configuration/credential-store.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/current-credential-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/credential-store.ts",
+        "src/backend/storage/configuration/stopped-protected-document.ts",
+        "tests/support/fixtures/storage/historical-incomplete-profile-fixture.ts",
+        "tests/support/helpers/predecessor-profile-credentials.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/configuration",
+      "interfaces": [
+        "src/backend/storage/configuration/protected-settings-upgrade.ts"
+      ],
+      "private": [
+        "src/backend/storage/configuration/stopped-protected-document.ts"
+      ],
+      "privateImporters": [
+        "src/backend/storage/configuration/canonical-credential-store.ts",
+        "src/backend/storage/configuration/protected-settings-upgrade.ts"
       ],
       "frozenImports": []
     },
@@ -244,11 +274,34 @@
     },
     {
       "folder": "src/backend/storage",
+      "interfaces": ["src/backend/storage/browser-roots.ts"],
+      "private": ["src/backend/storage/browser-profile-probe.ts"],
+      "privateImporters": [
+        "src/backend/storage/browser-roots.ts",
+        "src/backend/storage/maintenance/browser-root-upgrade.ts",
+        "src/backend/storage/maintenance/browser-upgrade-files.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage",
+      "interfaces": ["src/backend/storage/browser-profile-probe.ts"],
+      "private": ["src/backend/storage/browser-profile-paths.ts"],
+      "privateImporters": [
+        "src/backend/storage/browser-profile-probe.ts",
+        "src/backend/storage/browser-root-allocation.ts",
+        "src/backend/storage/browser-root-exclusion.ts",
+        "src/backend/storage/browser-root-owners.ts",
+        "src/backend/storage/stopped-browser-roots.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage",
       "interfaces": [
         "src/backend/storage/browser-roots.ts"
       ],
       "private": [
-        "src/backend/storage/browser-profile-paths.ts",
         "src/backend/storage/browser-root-allocation.ts",
         "src/backend/storage/browser-root-exclusion.ts",
         "src/backend/storage/browser-root-owners.ts",
@@ -348,13 +401,13 @@
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
       "private": ["src/backend/storage/admission/flat-worker-custody.ts"],
-      "privateImporters": ["src/backend/storage/admission/installation-runtime.ts"],
+      "privateImporters": ["src/backend/storage/admission/installation-recovery.ts"],
       "frozenImports": []
     },
     {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts"],
-      "private": ["src/backend/storage/admission/installation/{*/**,!(account-deletion-intent.ts|authority-restore-evidence.ts|authority-restore-lease.ts|control-files.ts|control-upgrade-archive.ts|control-upgrade-browser-json.ts|control-upgrade-files.ts|control-upgrade-receipt.ts|control-upgrade-source.ts|lease-custody.ts|locator-records.ts|profile-control-formats.ts|profile-login-journal.ts|profile-registry-evidence.ts|registry-file-witness.ts|root-ownership.ts)}"],
+      "private": ["src/backend/storage/admission/installation/{*/**,!(account-deletion-intent.ts|authority-restore-evidence.ts|authority-restore-lease.ts|control-files.ts|control-upgrade-archive.ts|control-upgrade-browser-json.ts|control-upgrade-files.ts|control-upgrade-receipt.ts|control-upgrade-source.ts|lease-custody.ts|locator-records.ts|profile-control-formats.ts|profile-login-journal.ts|profile-registry-evidence.ts|registry-file-witness.ts|root-ownership.ts|stopped-control-upgrade.ts)}"],
       "privateImporters": [
         "src/backend/storage/admission/flat-worker-custody.ts",
         "src/backend/storage/admission/installation-locator.ts",
@@ -635,7 +688,17 @@
     },
     {
       "folder": "src/backend/storage/admission",
-      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "interfaces": ["src/backend/storage/admission/installation-recovery.ts"],
+      "private": ["src/backend/storage/admission/stopped-lease-checks.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation-recovery.ts",
+        "src/backend/storage/admission/installation/stopped-control-upgrade.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts", "src/backend/storage/admission/stopped-lease-checks.ts"],
       "private": ["src/backend/storage/admission/installation/lease-custody.ts"],
       "privateImporters": [
         "src/backend/storage/admission/installation-runtime.ts",
@@ -645,7 +708,7 @@
         "src/backend/storage/admission/installation/fixed-layout-publication.ts",
         "src/backend/storage/admission/installation/predecessor-restore.ts",
         "src/backend/storage/admission/installation/profile-control-preflight.ts",
-        "src/backend/storage/admission/installation/stopped-control-upgrade.ts",
+        "src/backend/storage/admission/stopped-lease-checks.ts",
         "src/backend/storage/admission/installation/stopped-profile-logout.ts"
       ],
       "frozenImports": []
@@ -856,9 +919,19 @@
     },
     {
       "folder": "src/backend/storage/admission",
-      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "interfaces": ["src/backend/storage/admission/admission.ts"],
       "private": ["src/backend/storage/admission/installation/stopped-control-upgrade.ts"],
-      "privateImporters": ["src/backend/storage/admission/installation-runtime.ts"],
+      "privateImporters": ["src/backend/storage/admission/admission.ts"],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/storage/admission",
+      "interfaces": ["src/backend/storage/admission/installation.ts"],
+      "private": ["src/backend/storage/admission/stopped-upgrade-input.ts"],
+      "privateImporters": [
+        "src/backend/storage/admission/installation-runtime.ts",
+        "src/backend/storage/admission/installation/stopped-control-upgrade.ts"
+      ],
       "frozenImports": []
     },
     {
@@ -1933,8 +2006,6 @@
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts"],
       "privateImporters": [
-        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
-        "src/backend/storage/sqlite/authority-database/native-closure.ts",
         "src/backend/storage/sqlite/authority-database/session-repositories.ts"
       ],
       "frozenImports": []

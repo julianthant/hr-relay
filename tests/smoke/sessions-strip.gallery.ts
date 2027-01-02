@@ -74,3 +74,38 @@ for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/sta
     await expect(button, "Restart stays reachable beneath the stack").toBeInViewport({ ratio: 1 });
   });
 }
+
+for (const width of [1024, 1440]) {
+  test(`worker refusal keeps the panel height at ${width}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount("sessions/bar/ready");
+    const panel = page.locator(".session-console");
+    const bounds = await panel.boundingBox();
+    expect(bounds).not.toBeNull();
+    const card = page.getByRole("article").first();
+    const before = await card.boundingBox();
+    expect(before).not.toBeNull();
+    expect(before?.height).toBe(195);
+    await expect(card.getByRole("status")).toHaveCount(0);
+    await expect(card.getByRole("listitem")).toHaveCount(3);
+    const chip = await card.getByRole("listitem").last().boundingBox();
+    const divider = await card.locator("footer").boundingBox();
+    if (!chip || !divider) throw new Error("Missing browser chip or worker footer");
+    expect(divider.y - chip.y - chip.height).toBe(12);
+    for (const story of ["sessions/bar/loading", "sessions/combination/adding-empty", "sessions/combination/all-states", "sessions/combination/wide",
+      "sessions/operation/pending", "sessions/operation/confirmed", "sessions/operation/refused"]) {
+      await mount(story);
+      expect(await panel.boundingBox()).toEqual(bounds);
+      const footers = await panel.locator("footer").evaluateAll(rows => rows.map(row => row.getBoundingClientRect().top));
+      if (story !== "sessions/bar/loading") expect([...new Set(footers)]).toEqual([divider.y]);
+      if (story === "sessions/combination/wide") await expect(card.getByRole("listitem")).toHaveCount(5);
+      if (story === "sessions/operation/pending") {
+        await expect(card.getByRole("status")).toHaveText("Pausing the worker…");
+        await expect(card.getByRole("button", { name: "Pause" })).toBeDisabled();
+      }
+      if (story === "sessions/operation/confirmed") await expect(card.getByRole("status")).toHaveText("Worker paused.");
+    }
+    await expect(card.getByRole("alert")).toHaveText("Review the current state");
+    expect(await card.boundingBox()).toEqual(before);
+  });
+}

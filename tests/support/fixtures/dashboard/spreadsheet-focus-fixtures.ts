@@ -52,7 +52,21 @@ export async function selectFilteredRows(page: Page) {
   await expect(active).toBeInViewport();
   await expect(grid.locator("td[data-selected]")).toHaveText([source(2), source(12)]);
   await expect(page.locator('section[aria-label="Preview"] [aria-live="polite"]')).toHaveText("A2 to A12 selected");
-  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await search.clear();
   await expect(grid.locator("td[data-selected]")).toHaveCount(0);
 }
+
+export async function holdMappingRequest(page: Page, matches: (url: URL) => boolean) {
+  const arrived = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(matches, async route => {
+    arrived.resolve();
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  return { arrived: arrived.promise, release: release.resolve };
+}
+
+export const compatibility = (url: URL) => url.pathname === "/api/v1/workbooks/compatibility";
+export const mappingSave = (url: URL) => /^\/api\/v1\/workbooks\/[^/]+\/save$/u.test(url.pathname);

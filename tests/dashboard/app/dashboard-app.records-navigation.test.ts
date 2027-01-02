@@ -60,7 +60,10 @@ async function openTab(host: ParentNode, section: string) {
   await act(async () => link.click());
 }
 
-async function mountRecords(coordinates: object, client: ReturnType<typeof createDashboardClient>, host: HTMLElement, settings = "records") {
+async function mountRecords(coordinates: object, client: ReturnType<typeof createDashboardClient>, settings = "records") {
+  const host = document.body.appendChild(document.createElement("div"));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const query = new URLSearchParams({ day: FIXTURE_DAY_WIRE.day, settings, view: JSON.stringify(coordinates) });
   window.history.replaceState(null, "", `/?${query}`);
   const root = createRoot(host);
@@ -68,14 +71,21 @@ async function mountRecords(coordinates: object, client: ReturnType<typeof creat
     children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") }),
   })));
   await loadLazyPages();
-  return root;
+  return { root, host };
 }
 
-async function openFirstRecordLogs(host: ParentNode) {
+async function unmountRecords(root: ReturnType<typeof createRoot>, host: HTMLElement) {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
+}
+
+async function openFirstRecordRun(host: ParentNode) {
   const evidence = host.querySelector<HTMLButtonElement>('button[aria-label^="Show evidence"]');
   if (!evidence) throw new Error("Missing record evidence button");
   await act(async () => evidence.click());
-  await clickButton(host, "Open Logs");
+  await clickButton(host, "Open run");
 }
 
 it.each([
@@ -86,30 +96,21 @@ it.each([
 ])("uses the invalid-link screen for Records state %#", async coordinates => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords(coordinates, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords(coordinates, { ...transport, dailyRecords });
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("Invalid navigation link"));
     await clickButton(host, "Open dashboard");
     expect(params().has("view")).toBe(false);
     expect(dailyRecords).not.toHaveBeenCalled();
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
 it("opens Spreadsheets from a remembered link to its former Records view", async () => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, host, "spreadsheets");
+  const { root, host } = await mountRecords({ spreadsheetsView: "records", dailyRecords: selection }, { ...transport, dailyRecords }, "spreadsheets");
   try {
     await vi.waitFor(() => expect(host.querySelector('section[aria-label="Spreadsheets"]')).toBeTruthy());
     expect(host.textContent).not.toContain("Invalid navigation link");
@@ -118,21 +119,15 @@ it("opens Spreadsheets from a remembered link to its former Records view", async
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalled());
     expect(dailyRecords.mock.calls[0]?.[0]).toEqual({ month: "2026-12", from: "2026-12-21", to: "2026-12-21" });
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
-it("returns from Logs to the same Records filters with a fresh first page", async () => {
+it("returns from an opened run to the same Records filters with a fresh first page", async () => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
-  const host = document.body.appendChild(document.createElement("div"));
   Element.prototype.scrollIntoView = () => undefined;
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords });
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledWith(selection, expect.any(AbortSignal)));
     await clickButton(host, "Next");
@@ -141,46 +136,72 @@ it("returns from Logs to the same Records filters with a fresh first page", asyn
     const picker = host.querySelector<HTMLButtonElement>('[aria-label="All results Result"]');
     if (!picker) throw new Error("Missing Result picker");
     await act(async () => picker.click());
-    const outcome = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Failed"]');
+    const outcome = document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="Failed"]');
     if (!outcome) throw new Error("Missing Failed result");
     await act(async () => outcome.click());
+    await act(async () => picker.click());
     const saved = { ...selection, outcome: "failed" };
     expect(view()).toMatchObject({ dailyRecords: saved });
     expect(params().get("settings")).toBe("records");
     expect(dailyRecords).toHaveBeenCalledTimes(3);
     expect(params().get("view")).not.toContain(RECORD_DIGEST);
     expect(window.location.search).not.toContain("Synthetic");
-    await openFirstRecordLogs(host);
+    await openFirstRecordRun(host);
     expect(params().get("run")).toBe(RECORD_RUN);
-    const returnToRecords = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-    await act(async () => {
-      window.history.back();
-      await returnToRecords;
-    });
+    await travel(() => window.history.back());
     await vi.waitFor(() => expect(params().get("settings")).toBe("records"));
     expect(view()?.dailyRecords).toEqual(saved);
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
     expect(host.querySelector('[aria-label="Failed Result"]')).toBeTruthy();
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
-it.each(["spreadsheets", "records"] as const)("keeps default Records dates after opening from %s and visiting Logs", async opened => {
+it.each([
+  { sort: "time-desc", expected: {}, direction: "none" },
+  { sort: "time-asc", expected: { sort: "time-asc" }, direction: "ascending" },
+])("restores grouped Records filters and $sort on a fresh first page after Back", async ({ sort, expected, direction }) => {
+  const { workflow, ...dates } = selection;
+  const linked = { ...dates, workflowIds: ["separations", workflow], outcomes: ["failed", "completed"], sort };
+  const saved = { ...dates, workflowIds: [workflow, "separations"], outcomes: ["completed", "failed"], ...expected };
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
+  Element.prototype.scrollIntoView = () => undefined;
+  const { root, host } = await mountRecords({ dailyRecords: linked }, { ...recordsTransport(), dailyRecords });
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
+    await clickButton(host, "Next");
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual({ ...saved, offset: 100, selectionDigest: RECORD_DIGEST });
+    expect(host.textContent).toContain("101–101 of 101");
+    await openFirstRecordRun(host);
+    expect(params().get("run")).toBe(RECORD_RUN);
+    await travel(() => window.history.back());
+    await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
+    expect(params().get("settings")).toBe("records");
+    expect(view()?.dailyRecords).toEqual(saved);
+    expect(dailyRecords).toHaveBeenCalledTimes(3);
+    expect(dailyRecords.mock.lastCall?.[0]).toEqual(saved);
+    expect(params().get("view")).not.toContain(RECORD_DIGEST);
+    expect(host.querySelector('[aria-label="2 workflows Workflow"]')).toBeTruthy();
+    expect(host.querySelector('[aria-label="2 results Result"]')).toBeTruthy();
+    const time = host.querySelector("thead .records-time");
+    expect(time?.getAttribute("aria-sort")).toBe(direction);
+    expect(time?.querySelector("svg")?.classList.contains("lucide-arrow-up")).toBe(direction === "ascending");
+  } finally {
+    await unmountRecords(root, host);
+  }
+});
+
+it.each(["spreadsheets", "records"] as const)("keeps default Records dates after opening from %s and opening a run", async opened => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   window.history.pushState(null, "", "/");
   const historyLength = window.history.length;
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
   const wallStart = Date.now();
   const wall = vi.spyOn(Date, "now").mockImplementation(() => wallStart + performance.now());
-  const root = await mountRecords({}, { ...transport, dailyRecords }, host, opened);
+  const { root, host } = await mountRecords({}, { ...transport, dailyRecords }, opened);
   try {
     if (opened === "spreadsheets") {
       expect(host.querySelector('input[type="radio"][value="records"]')).toBeNull();
@@ -196,15 +217,11 @@ it.each(["spreadsheets", "records"] as const)("keeps default Records dates after
       monotonic.mockReturnValue(15 * 60_000);
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await openFirstRecordLogs(host);
+    await openFirstRecordRun(host);
     expect(params().get("run")).toBe(RECORD_RUN);
     expect(window.history.length).toBe(recordsHistoryLength + 1);
     expect(view()?.dailyRecords).toEqual(defaultQuery);
-    await act(async () => {
-      const returned = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
-      window.history.back();
-      await returned;
-    });
+    await travel(() => window.history.back());
     expect.soft(view()?.dailyRecords).toEqual(defaultQuery);
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(2));
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(defaultQuery);
@@ -220,10 +237,7 @@ it.each(["spreadsheets", "records"] as const)("keeps default Records dates after
   } finally {
     wall.mockRestore();
     monotonic.mockRestore();
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
@@ -231,10 +245,7 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
   const transport = recordsTransport();
   const response = Promise.withResolvers<never>();
   const dailyRecords = vi.fn(() => response.promise);
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords });
   try {
     const alert = () => host.querySelector('[aria-label="Daily records"] [role="alert"]')?.textContent;
     const picker = () => host.querySelector('[aria-label="Person Lookup Workflow"]');
@@ -247,10 +258,7 @@ it("uses the run footer ID and workflow label on an unreadable first read", asyn
     expect(alert()).not.toContain(RECORD_RUN);
     expect(picker()).toBeTruthy();
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
@@ -260,11 +268,8 @@ it("keeps a pending download, the second page and a date draft when Settings sea
   const download = Promise.withResolvers<{ filename: string; mediaType: string; bytes: ArrayBuffer }>();
   const exportDailyRecords = vi.fn(() => download.promise);
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   vi.stubGlobal("URL", Object.assign(class extends URL {}, { createObjectURL: () => "blob:fixture", revokeObjectURL: () => undefined }));
-  const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords, exportDailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords, exportDailyRecords });
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("1–100 of 101"));
     await clickButton(host, "Next");
@@ -291,11 +296,8 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     expect(host.textContent).not.toContain("Showing ");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
+    await unmountRecords(root, host);
     click.mockRestore();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
   }
 });
 
@@ -305,15 +307,12 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
     if (query.to > "2026-12-21") throw RECORDS_FUTURE;
     return dailyRecordsFixture(query);
   });
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   const dailySelection = input === "linked" ? { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-22" }
     : { ...selection, month: "2026-12", from: "2026-12-21", to: "2026-12-21" };
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(0);
   const wallStart = Date.now();
   const wall = vi.spyOn(Date, "now").mockImplementation(() => wallStart + performance.now());
-  const root = await mountRecords({ dailyRecords: dailySelection }, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: dailySelection }, { ...transport, dailyRecords });
   try {
     if (input === "chosen") {
       await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
@@ -334,10 +333,7 @@ it.each(["linked", "chosen"] as const)("explains a %s future Records date withou
   } finally {
     wall.mockRestore();
     monotonic.mockRestore();
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
@@ -346,10 +342,7 @@ it.each([
 ] as const)("keeps a date typed into %s and reads it once", async (_label, day, field) => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => coveredSinceOctober(query));
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords });
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
     const input = host.querySelector<HTMLInputElement>(`input[name="${field}"]`);
@@ -362,20 +355,14 @@ it.each([
     expect(dailyRecords).toHaveBeenCalledTimes(2);
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(changed);
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });
 
 it("starts from today's dates when Records is opened again from another Settings tab", async () => {
   const transport = recordsTransport();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query));
-  const host = document.body.appendChild(document.createElement("div"));
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const root = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords }, host);
+  const { root, host } = await mountRecords({ dailyRecords: selection }, { ...transport, dailyRecords });
   try {
     await vi.waitFor(() => expect(dailyRecords).toHaveBeenCalledTimes(1));
     await openTab(host, "spreadsheets");
@@ -385,9 +372,6 @@ it("starts from today's dates when Records is opened again from another Settings
     expect(dailyRecords.mock.lastCall?.[0]).toEqual(today);
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-    window.history.replaceState(null, "", "/");
+    await unmountRecords(root, host);
   }
 });

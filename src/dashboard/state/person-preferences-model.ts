@@ -14,7 +14,7 @@ import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
 import { clearSettingsReads } from "./settings-read-model.js";
 import { dropKeptResults } from "./async-resource.js";
-import { editorResource, failInitialRead, patched, publishPreferences, recheckRows,
+import { editorResource, failInitialRead, observePreferenceReads, patched, publishPreferences, recheckRows,
   type PreferencesBinding, type PreferencesConnection, type PreferencesModel } from "./person-preferences-store.js";
 
 export function preferencesFromSettings(document: EditableSettingsWire) {
@@ -66,7 +66,10 @@ async function verifySave(model: PreferencesModel, save: PreferencesSave, reply:
 }
 
 async function recheckUnknown({ active, binding, command, patch, readback }: PreferencesSave): Promise<EditableSettingsWire | undefined> {
-  const served = await readBack(async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })), served => ordinaryReadbackConfirms(served, patch)) ?? readback;
+  const served = await readBack(
+    async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })),
+    served => ordinaryReadbackConfirms(served, patch),
+  ) ?? readback;
   binding.executor.resolve(command.commandId, served !== undefined && ordinaryReadbackConfirms(served, patch), binding.scope);
   return served;
 }
@@ -105,8 +108,10 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
 }
 
 function connectPreferences(model: PreferencesModel, connection: PreferencesConnection): () => void {
-  const { client, binding } = connection, started = ++model.generation;
-  const owns = () => started === model.generation;
+  const { client, binding } = connection;
+  model.generation += 1;
+  const started = model.generation;
+  const owns = () => started === model.generation && connection.current().scope === binding.scope;
   model.connection = connection;
   const resource = editorResource(client, binding);
   const accept = () => {
@@ -115,26 +120,24 @@ function connectPreferences(model: PreferencesModel, connection: PreferencesConn
     model.document = observed.value;
     publishPreferences(model, { value: preferencesFromSettings(observed.value), state: "ready" });
   };
-  const unsubscribe = resource.subscribe(accept);
-  accept();
   const rows = binding.authority.dayState?.rows;
+  const unsubscribe = rows === undefined ? observePreferenceReads(model, client, resource, { owns, accept }) : resource.subscribe(accept);
+  accept();
   const takeRow = () => {
     const held = rows?.settings();
     if (held?.unavailable === true && held.document === undefined && owns()) failInitialRead(model);
-    if (held?.document === undefined || held.unavailable || (resource.snapshot().value?.revision ?? -1) >= held.document.revision) return;
-    resource.accept(keepNewerProtected(held.document, resource.snapshot().value));
+    if (!owns() || held?.document === undefined || held.unavailable || (resource.snapshot().value?.revision ?? -1) >= held.document.revision) return;
+    resource.accept(keepNewerProtected(held.document, resource.snapshot().value), held);
   };
   const unsubscribeRows = rows?.subscribe(takeRow);
-  if (rows === undefined) void resource.read(async () => EditableSettingsWireSchema.parse(await client.editableSettings()), "SETTINGS_INITIAL_READ_UNAVAILABLE")
-    .catch(() => { if (owns()) failInitialRead(model); });
-  else takeRow();
+  if (rows !== undefined) takeRow();
   return () => {
     unsubscribe();
     unsubscribeRows?.();
     model.generation += 1;
     model.connection = undefined;
     model.document = undefined;
-    resource.reset();
+    if (resource.idle() && resource.snapshot().state !== "loading") resource.reset();
     recheckRows(model);
     if (model.state.state === "saving") publishPreferences(model, { value: model.state.value, state: "loading" });
   };
@@ -175,9 +178,8 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
         return orderedSave(active.binding.executor, async () => {
           if (model.connection !== active || !model.document) return false;
           if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
-            if (showsConflict?.(model.state.value)) return false;
-            if (active.onConflict) active.onConflict();
-            else publishPreferences(model, { ...model.state, problem: "Settings changed in another window" });
+            if (ordinaryReadbackConfirms(model.document, patch)) return "recovered";
+            if (!showsConflict?.(model.state.value)) active.onConflict();
             return false;
           }
           validate?.(model.state.value);
@@ -189,7 +191,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
     },
   };
   return Object.assign(port, {
-    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding, onConflict?: () => void): () => void =>
+    connect: (client: DashboardClient, binding: PreferencesBinding, current: () => PreferencesBinding, onConflict: () => void): () => void =>
       mode === "person" ? connectPreferences(model, { client, binding, current, onConflict }) : () => {},
     streamChanged: () => recheckRows(model),
     clear: () => clearPreferences(model),

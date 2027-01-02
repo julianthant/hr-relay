@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
+import * as resources from "../../../src/dashboard/state/async-resource.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
@@ -18,8 +19,9 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const PAUSED_AT = "2026-08-03T00:00:00.000Z";
+type QuitCheckSource = QuitCheck | Error | ((signal?: AbortSignal) => Promise<QuitCheck>);
 
-async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE, check?: QuitCheck | Error) {
+async function mount(pause: "running" | "pause-pending" | "paused" = "running", day: typeof FIXTURE_DAY_WIRE = FIXTURE_DAY_WIRE, check?: QuitCheckSource) {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   let lifecycle = ApplicationLifecycleSchema.parse({ runtimeGeneration: 17, state: "ready", pause, update: "installer-unavailable",
@@ -29,9 +31,9 @@ async function mount(pause: "running" | "pause-pending" | "paused" = "running", 
   const reply = Promise.withResolvers<CommandResult>();
   const sent: CommandRequest[] = [];
   const client = { ...transport, applicationLifecycle: async () => lifecycle,
-    async quitCheck() {
+    async quitCheck(signal?: AbortSignal) {
       if (check instanceof Error) throw check;
-      return check ?? lifecycle;
+      return typeof check === "function" ? check(signal) : check ?? lifecycle;
     },
     subscribeDay(input: Parameters<typeof transport.subscribeDay>[0]) {
       input.onDay(day); input.onState({ state: "live" }); return { select() {}, close() {} };
@@ -156,14 +158,85 @@ it("quit says that the saves could not be checked and stays disabled", async () 
   } finally { await f.close(); }
 });
 
+function requestQuit() {
+  return act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+}
+
+it("keeps Quit disabled when an earlier save check succeeds after the latest check failed", async () => {
+  const first = Promise.withResolvers<QuitCheck>();
+  const latest = Promise.withResolvers<QuitCheck>();
+  const read = vi.fn(() => latest.promise).mockReturnValueOnce(first.promise);
+  const f = await mount("running", FIXTURE_DAY_WIRE, read);
+  try {
+    await requestQuit();
+    await requestQuit();
+    assert.equal(read.mock.calls.length, 2);
+    await act(async () => latest.reject(new DashboardClientError({ kind: "network", message: "Check failed" })));
+    assert.equal(f.button("Quit").disabled, true);
+    await act(async () => first.resolve(f.lifecycle));
+    assert.equal(f.button("Quit").disabled, true);
+    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Could not check the saves");
+    await act(async () => f.button("Quit").click());
+    assert.equal(f.sent.length, 0);
+  } finally { await f.close(); }
+});
+
+it.each([
+  ["Keep working", "success"],
+  ["unmount", "success"],
+  ["unmount", "failure"],
+])("discards a pending save check after %s on late %s", async (action, outcome) => {
+  const pending = Promise.withResolvers<QuitCheck>();
+  const read = vi.fn<(signal?: AbortSignal) => Promise<QuitCheck>>(() => pending.promise);
+  const f = await mount("running", FIXTURE_DAY_WIRE, read);
+  const observe = resources.observeAsyncResource;
+  const published = vi.fn();
+  const spy = vi.spyOn(resources, "observeAsyncResource").mockImplementationOnce((load, settle) =>
+    observe(load, result => {
+      published(result);
+      settle(result);
+    }));
+  let closed = false;
+  try {
+    await requestQuit();
+    assert.ok(spy.mock.calls.length > 0);
+    assert.equal(read.mock.calls.length, 1);
+    assert.equal(f.button("Quit").disabled, true);
+    if (action === "unmount") {
+      await f.close();
+      closed = true;
+    } else await act(async () => f.button("Keep working").click());
+    await act(async () => {
+      if (outcome === "failure") pending.reject(new DashboardClientError({ kind: "network", message: "Check failed" }));
+      else pending.resolve(f.lifecycle);
+    });
+    assert.equal(published.mock.calls.length, 0);
+    assert.equal(read.mock.calls[0]?.[0]?.aborted, true);
+    assert.equal(document.querySelector('[role="dialog"]') === null, true);
+    assert.equal(f.sent.length, 0);
+  } finally {
+    spy.mockRestore();
+    if (!closed) await f.close();
+  }
+});
+
 it("quit names the run whose Mark as failed record is damaged and quits only on Quit anyway", async () => {
   const runId = "00000000-0000-4000-8000-000000000099";
   const f = await mount("running", FIXTURE_DAY_WIRE, QuitCheckSchema.parse({ unreadableWriteRunId: runId }));
   const askToQuit = () => act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
   try {
     await askToQuit();
-    assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent,
+    const quit = f.button("Quit anyway");
+    const dialog = quit.closest('[role="dialog"]');
+    assert.ok(dialog);
+    const warning = dialog.querySelector('[role="alert"]');
+    assert.ok(warning);
+    assert.equal(warning.textContent,
       `Could not quit: the Mark as failed record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
+    const description = document.getElementById(quit.getAttribute("aria-describedby") ?? "");
+    assert.ok(description && description.contains(warning));
+    assert.ok(dialog.contains(description));
+    assert.equal(description.textContent, warning.textContent);
     assert.equal(document.activeElement === f.button("Keep working"), true);
     await act(async () => f.button("Keep working").click());
     assert.equal(document.querySelector('[role="dialog"]') === null, true);

@@ -1,5 +1,5 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { compatibility, failMappingReadback, holdMappingRequest, mappingFocusCsv, mappingSave, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -21,7 +21,7 @@ test("imports both CSV sizes, opens their saved rows, and picks both as run refe
     await importRoster(page, dashboard, file, { name, rows, windowed });
   }, { timeout: 45_000 });
 
-  await page.getByRole("button", { name: /^(Back to dashboard|Close settings)$/u }).click();
+  await page.getByRole("button", { name: /^(Back to dashboard|Back to app, Close settings)$/u }).click();
   const checks = dashboard.dialog.getByRole("region", { name: "References" });
   for (const { name } of inputs) await test.step(`Pick ${name} as a reference`, async () => {
     await dashboard.openStartDialog();
@@ -119,19 +119,6 @@ async function openMappingWorkbook(page: Page, dashboard: DashboardPage, name: s
   return field;
 }
 
-async function holdMappingRequest(page: Page, matches: (url: URL) => boolean) {
-  const arrived = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(matches, async route => {
-    arrived.resolve();
-    await release.promise;
-    await route.continue();
-  }, { times: 1 });
-  return { arrived: arrived.promise, release: release.resolve };
-}
-
-const compatibility = (url: URL) => url.pathname === "/api/v1/workbooks/compatibility";
-const mappingSave = (url: URL) => /^\/api\/v1\/workbooks\/[^/]+\/save$/u.test(url.pathname);
 const gridPosition = (grid: Locator) => grid.evaluate(element => ({ left: element.scrollLeft, top: element.scrollTop }));
 
 async function selectMappingCell(grid: Locator, selected: Locator, wide: boolean) {
@@ -272,6 +259,7 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await expect(grid.locator('[data-cell="1:0"]')).toBeFocused();
   await grid.hover();
   await page.mouse.wheel(0, 1000);
+  await expect(grid.locator('[data-cell="1:0"]')).toHaveCount(0);
   await expect(grid.locator("[data-selected]")).toHaveCount(0);
   await expect(grid).toBeFocused();
   await expect(grid).toHaveAttribute("tabindex", "0");
@@ -279,15 +267,26 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await expect(grid.locator('[data-cell="1:1"]')).toBeFocused();
   const announcement = page.getByRole("region", { name: "Preview", exact: true }).locator('[aria-live="polite"]');
   await expect(announcement).toHaveText("A1 to B2 selected");
+  await expect(grid.locator("[data-selected]")).toHaveCount(4);
   await page.mouse.wheel(0, 1000);
+  await expect(grid.locator('[data-cell="1:1"]')).toHaveCount(0);
   await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await expect(grid).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(announcement).toBeEmpty();
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await expect(grid).toBeFocused();
+  await expect(grid).toHaveAttribute("tabindex", "0");
   for (const label of ["Email", "Legal name", "Lived name"]) {
     await page.keyboard.press("Tab");
-    await expect(page.getByRole("button", { name: `${label} column, not mapped`, exact: true })).toBeFocused();
+    const target = page.getByRole("button", { name: `${label} column, not mapped`, exact: true });
+    await expect(target).toBeFocused().catch(async (cause: unknown) => {
+      const active = await page.evaluate(() => {
+        const node = document.activeElement;
+        return { tag: node?.tagName, role: node?.getAttribute("role"), grid: node?.getAttribute("aria-label") === "Worksheet cells" };
+      });
+      throw new Error(`Tab to ${label} failed with focus on ${JSON.stringify(active)}`, { cause });
+    });
   }
   await page.keyboard.press("Tab");
   await expect(field).toBeFocused();

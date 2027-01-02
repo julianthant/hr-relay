@@ -46,10 +46,10 @@ export type LogEntry = Readonly<{
   time: string;
   message: string;
   indexedMessage?: true;
+  historicalStart?: true;
   captureFailure?: "pre-submit-failed" | "post-submit-unknown" | "post-submit-proved";
   tone?: "info" | "danger" | "positive";
   state?: "done" | "active" | "failed";
-  announce?: boolean;
 }> | Readonly<{
   kind: "decision";
   id: string;
@@ -68,6 +68,9 @@ export type LogStep = Readonly<{
   interrupted?: true;
   entries: readonly LogEntry[];
 }>;
+
+export type DecisionArrival = Readonly<{ stepId: string; count: number }>;
+export type FeedOpening = Readonly<{ stepId: string | undefined | null; arrival: number }>;
 
 export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
   return steps.flatMap(step => {
@@ -133,7 +136,7 @@ export function withoutRepeatedFacts(steps: readonly LogStep[]): readonly LogSte
     let lastNote: string | undefined;
     const entries = step.entries.flatMap<LogEntry>(entry => {
       if (entry.kind === "note") {
-        const key = `${entry.message}\u0000${entry.state ?? ""}`;
+        const key = entry.historicalStart ? entry.id : `${entry.message}\u0000${entry.state ?? ""}`;
         if (key === lastNote) return [];
         lastNote = key;
         return [entry];

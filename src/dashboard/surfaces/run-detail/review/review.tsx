@@ -1,6 +1,6 @@
 import { editing, undoKey } from "../../../lib/keyboard.js";
 import { FileText } from "lucide-react";
-import { useMemo, type KeyboardEvent } from "react";
+import { useMemo, type KeyboardEvent, type MouseEvent } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
@@ -45,8 +45,11 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
         sentence={message}
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
+          if (repairRecordId === undefined) {
+            region?.querySelector<HTMLElement>('[aria-label="Exit full screen"], [aria-label="Record review cards"]')?.focus({ preventScroll: true });
+          }
           recover();
-          if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
+          if (repairRecordId !== undefined) refocusRecord(region, repairRecordId, event.currentTarget);
         } } })} />
   </div></>;
 }
@@ -77,9 +80,10 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
 const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.target instanceof HTMLElement
   && (editing(event.target) || event.currentTarget.contains(event.target.closest('[role="dialog"]')));
 
-function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
+function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem, trackFocus }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
-  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: () => void; openProblem: (id: string) => void;
+  trackFocus: (id: string, target: HTMLElement) => void;
+  actions: Pick<RecordReviewActions, "onApprove" | "onDiscard">; refocus: (trigger: HTMLButtonElement) => void; openProblem: (id: string) => void;
 }) {
   const { onApprove, onDiscard } = actions;
   if (!onApprove && !onDiscard) return null;
@@ -88,9 +92,9 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem
     const needsReview = Boolean(record.blockers?.length) || approvalError !== undefined;
     return record.selected && needsReview ? [{ id: record.id, row: index + 1 }] : [];
   });
-  const settle = (act: () => void) => () => {
+  const settle = (act: () => void) => (event: MouseEvent<HTMLButtonElement>) => {
     act();
-    refocus();
+    refocus(event.currentTarget);
   };
   return <footer data-slot="dialog-footer" className="flex shrink-0 items-center gap-3 border-t border-ui-stroke bg-[var(--ds-dialog-bg)] px-[var(--ds-dialog-pad)] py-3">
     {onApprove && <div className="min-w-0 flex-1 text-caption">
@@ -98,7 +102,8 @@ function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem
       {error && blocked.length === 0 && <p role="status" className="m-0 mt-1 text-ui-warning">{error}</p>}
       {blocked.length > 0 && <ul aria-label="Blocking records" className="m-0 mt-1 flex max-h-20 list-none flex-wrap gap-x-4 gap-y-1 overflow-y-auto p-0 text-ui-warning">
         {blocked.map(({ id, row }) => <li key={id}>
-          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
+          <BareButton type="button" className={cn("underline underline-offset-2", dsFocus)}
+            onFocus={event => trackFocus(id, event.currentTarget)} onClick={() => openProblem(id)}>Record {row} needs review</BareButton>
         </li>)}
       </ul>}
     </div>}
@@ -122,19 +127,20 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   const { onEditField, onCommit, onChange, onRestore } = actions;
   const records = cards.map(card => card.record);
   const shown = useProgressiveCount(cards.length, focusId === undefined ? 0 : records.findIndex(record => record.id === focusId));
-  const focus = useReviewFocus(runId, cards, focusId);
+  const focus = useReviewFocus(runId, cards, focusId, discarded);
   const { fullscreen } = focus;
   const restore = discarded && !disabled && !actionsDisabled ? onRestore : undefined;
   const flags = { readOnly, settled: readOnly && !discarded, disabled, selectionDisabled: actionsDisabled };
   return <section aria-label="OCR records" onBlurCapture={event => {
+    focus.trackBlur(event.target, event.relatedTarget);
     if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
     if (restore === undefined || !undoKey(event.nativeEvent) || editableTarget(event)) return;
     event.preventDefault();
     restore();
-    focus.refocus();
+    focus.refocus(event.target);
   }} className="-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] -mt-[var(--ds-dialog-body-pt)] flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
-    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
+    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} ref={focus.fullscreenRef} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
       fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
       onPageChange={reviewPageChange(fullscreen.record, readOnly, onChange)} />}
@@ -142,10 +148,10 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
       {records.length === 0
         ? <div role="status" className="h-full"><EmptyState className="h-full" icon={<FileText aria-hidden />} title="No records extracted" /></div>
         : cards.slice(0, shown).map((card, index) => <ReviewRecordCard key={card.record.id} runId={runId} subject={subject} card={card} position={index + 1} flags={flags}
-          onFocus={() => focus.trackFocus(card.record.id)} onFullscreen={() => focus.setFullscreen(card.record.id)}
+          onFocus={event => focus.trackFocus(card.record.id, event.target)} onFullscreen={() => focus.setFullscreen(card.record.id)}
           onEdit={(key, value) => onEditField?.(card.record.id, key, value)} onChange={onChange} />)}
     </div>
     {!discarded && !fullscreen && <ReviewFooter cards={cards} approval={approval} disabled={Boolean(disabled || actionsDisabled)}
-      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} />}
+      actions={actions} refocus={focus.refocus} openProblem={focus.openProblem} trackFocus={focus.trackFocus} />}
   </section>;
 }

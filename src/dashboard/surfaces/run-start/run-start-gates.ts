@@ -6,7 +6,7 @@ import type { LaunchGates } from "./run-dialog-model.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
 import { type RunInputPreview } from "./run-start-input-preview.js";
-import { previewSubjectCount } from "./run-start-model.js";
+import { launchBlocked, launchHoldFor, previewSubjectCount } from "./run-start-model.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";
@@ -19,6 +19,7 @@ type GateFacts = Readonly<{
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
   readiness: ReturnType<typeof runStartSpreadsheetReadiness>;
   workflowId: string;
+  workflow: RunStartWorkflow | undefined;
   inputRun: RunStartWorkflow["inputRun"];
   pdfSurface: UploadRunSurface | undefined;
   pdfInput: ReturnType<typeof usePdfRunInput>;
@@ -57,14 +58,16 @@ function problemReason(preview: RunInputPreview): string {
   return preview.rowProblems === undefined ? "Correct the marked entry." : "No row can start. Correct a skipped row in the spreadsheet.";
 }
 
-function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun }: GateFacts): string | null {
+function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun, readiness }: GateFacts): string | null {
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
   if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
   if (inputRun.state !== "present") return inputRun.reason;
   if (preview.problem !== null && (savedRows.rowCapability === undefined || preview.submissions.length === 0))
     return problemReason(preview);
   if (preview.entries.length === 0) return savedRows.rowCapability === undefined ? "Type at least one value." : "Select at least one saved row.";
-  return referenceMissing ? MISSING_REFERENCE_REASON : null;
+  if (referenceMissing) return MISSING_REFERENCE_REASON;
+  if (inputRun.surface.worksheetInput !== undefined && (readiness.referencesUnavailable || readiness.spreadsheetGone)) return "Choose an available worksheet.";
+  return null;
 }
 
 function rerunInputBlockedOf({ pdfSurface, preview, declaredInput }: GateFacts, blockedReason: string | null): boolean {
@@ -101,15 +104,17 @@ function pdfLaunchFields({ pdfSurface, pdfInput }: GateFacts) {
   return { launchFields: pdfRunOfferedFields(pdfSurface, pdfInput.draft), optionsBlockedReason: unpickedField === null ? null : `Pick ${unpickedField.label}.` };
 }
 
-function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputRefused: boolean) {
+function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputRefused: boolean, held: boolean) {
   const dryRunGone = snapshot?.source.dryRun === true && !supportsDryRun;
   const interrupted = snapshot?.retainedSteps !== undefined;
   const refused = inputRefused || readiness.spreadsheetsError || readiness.spreadsheetsReading;
-  return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
+  return { dryRunGone, rerunInputBlocked: held || dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
 export function runStartGates(facts: GateFacts) {
   const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
+  const launchHold = launchHoldFor(facts.workflow?.launchHold, facts.preview.submissions, facts.snapshot);
+  const held = launchBlocked(launchHold, dryRun);
   const blockedReason = inputBlockedReason(facts);
   const pdfFields = pdfLaunchFields(facts);
   const inputRefused = rerunInputBlockedOf(facts, blockedReason);
@@ -117,16 +122,16 @@ export function runStartGates(facts: GateFacts) {
   const stepsBlockedReason = stepsFailure?.text ?? null;
   const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
   const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
-  const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
+  const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone, held);
   const next = adjacentRunStartStage(launchStages, currentStage, "next");
   const gates: LaunchGates = {
     next, inputBlocked: blockedReason !== null || spreadsheets.checkPending,
-    stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
+    stepsBlocked: stepsBlockedReason !== null, optionsBlocked: held || pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? !facts.installed || runChecksBlocked(checks.state) : next === null,
     path: launchStages.map(stage => stage.label),
-    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
+    omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun && !held ? { dryRun } : {}),
   };
-  return { gates, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
+  return { gates, launchHold, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
     ...omitted, rerunInputGone, dryRunGone };
 }

@@ -41,6 +41,12 @@ function createMembership(deps: WorkerPoolDependencies) {
 
 type Pool = ReturnType<typeof createMembership>;
 
+function readinessFailure(fact: WorkerExitFact) {
+  if (fact.outcome === "setup-refused") return new WorkerSetupRefusedError(fact.failureCode);
+  const cause = fact.outcome === "crashed" && fact.failureCode !== undefined ? new WorkerPoolError(fact.failureCode) : undefined;
+  return new WorkerPoolError("WORKER_EXITED", { cause });
+}
+
 function observedExit(record: MemberRecord, code: number | null, signal: string | null, at: Pool["at"]): WorkerExitFact {
   const identity = { code, signal, at: at(), ...(record.port.wasForced?.() ? { forced: true as const } : {}) };
   return record.stopping !== undefined && !record.channelLost
@@ -59,7 +65,7 @@ async function onExit(pool: Pool, record: MemberRecord, code: number | null, sig
   cancelTimers(record);
   refreshIdle(record.member.workflowId);
   rejectPending(record, new WorkerPoolError("WORKER_EXITED"));
-  record.ready?.(fact.outcome === "setup-refused" ? new WorkerSetupRefusedError(fact.failureCode) : new WorkerPoolError("WORKER_EXITED"));
+  record.ready?.(readinessFailure(fact));
   record.ready = undefined;
   record.resolveExited();
   try {

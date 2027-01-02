@@ -13,6 +13,7 @@ import { CrmDocDownloadCanonicalInput } from "../../../../../src/models/workflow
 import { PersonLookupInput } from "../../../../../src/models/workflows/person-lookup/input.js";
 import { WorkStudyInput } from "../../../../../src/models/workflows/work-study/input.js";
 import { EidSchema } from "../../../../../src/rules/identity/ids.js";
+import { syntheticI9Store, syntheticOnboarding } from "../../../fixtures/onboarding-module.js";
 import { catalogModule, childModule, type ScriptedWorkflow } from "./scripted-catalog.js";
 import { EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT } from "./scripted-pdf-workflows.js";
 import { SEPARATIONS_SCRIPT } from "./scripted-separations.js";
@@ -119,7 +120,8 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
 export const ONBOARDING_EMAIL = "hire@example.test";
 
 export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
-  module: catalogModule("onboarding"),
+  module: syntheticOnboarding,
+  stores: () => [syntheticI9Store],
   children: [childModule("i9-lookup")],
   writeNode: "hire-create",
   submission: email => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" }),
@@ -160,6 +162,16 @@ export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
             const run = world.run();
             world.record({ runId: run.runId, nodeId: run.heldNode(), eid: run.subject });
             return i9.saveProfile(...args);
+          },
+          createRemote: async (capability: Parameters<typeof i9.createRemote>[0]) => {
+            const run = world.run();
+            const nodeId = run.heldNode();
+            const start = i9.events.length;
+            try { return await i9.createRemote(capability); } finally {
+              for (const event of i9.events.slice(start)) {
+                if (event === "commit:remote") world.record({ runId: run.runId, nodeId, eid: run.subject });
+              }
+            }
           } };
       },
     };

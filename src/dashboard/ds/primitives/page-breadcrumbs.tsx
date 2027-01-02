@@ -1,18 +1,29 @@
 import { Fragment } from 'react';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from './breadcrumb.js';
+import { Tooltip } from './primitives-core.js';
 
-export function PageBreadcrumbs({ items, label = 'Breadcrumb' }: {
-  items: readonly { label: string; onClick?: () => void }[];
+type Crumb = Readonly<{ id?: string; label: string; onClick?: () => void }>;
+
+function CrumbName({ item: { label, onClick }, current }: { item: Crumb; current: boolean }) {
+  return <Tooltip content={label} variant="breadcrumb" side="top" sideOffset={6} whenCut>
+    {current ? <BreadcrumbPage className="truncate">{label}</BreadcrumbPage>
+      : onClick ? <BreadcrumbLink asChild className="block truncate"><button type="button" className="bg-transparent p-0 text-left" onClick={onClick}>{label}</button></BreadcrumbLink>
+        : <span className="truncate">{label}</span>}
+  </Tooltip>;
+}
+
+export function PageBreadcrumbs({ items, label = 'Breadcrumb', className }: {
+  items: readonly Crumb[];
   label?: string;
+  className?: string;
 }) {
-  return <Breadcrumb aria-label={label}>
-    <BreadcrumbList>
-      {items.map((item, index) => <Fragment key={`${index}:${item.label}`}>
-        {index > 0 && <BreadcrumbSeparator />}
-        <BreadcrumbItem className="max-w-full">
-          {index === items.length - 1 ? <BreadcrumbPage className="break-words [overflow-wrap:anywhere]">{item.label}</BreadcrumbPage>
-            : item.onClick ? <BreadcrumbLink asChild><button type="button" className="bg-transparent p-0 text-left [overflow-wrap:anywhere]" onClick={item.onClick}>{item.label}</button></BreadcrumbLink>
-              : <span className="break-words [overflow-wrap:anywhere]">{item.label}</span>}
+  const last = items.length - 1;
+  return <Breadcrumb aria-label={label} className={className}>
+    <BreadcrumbList className="flex-nowrap">
+      {items.map((item, index) => <Fragment key={item.id ?? `${index}:${item.label}`}>
+        {index > 0 && <BreadcrumbSeparator className="shrink-0" />}
+        <BreadcrumbItem className={index === last ? undefined : index === 0 ? 'shrink-0' : 'max-w-[60%] shrink-0'}>
+          <CrumbName item={item} current={index === last} />
         </BreadcrumbItem>
       </Fragment>)}
     </BreadcrumbList>

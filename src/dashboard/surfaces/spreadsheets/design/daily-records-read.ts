@@ -8,7 +8,7 @@ import type { SelectionDownload, DashboardClient } from "../../../client/index.j
 import { observeResource } from "../../../state/async-resource.js";
 
 type RecordsFailure = { kind: "future"; today: string } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
-export type Snapshot = { value?: DailyRecordsWire; loading: boolean; retrying?: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
+export type Snapshot = { value?: DailyRecordsWire; loading: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
 
@@ -44,9 +44,10 @@ function saveDownload(result: SelectionDownload) {
 
 async function downloadRecords(owner: RecordsOwner, shown: { value: DailyRecordsWire; search: DailyRecordsQuery["search"] }, choice: ExportChoice, signal: AbortSignal) {
   const { value: { month, selectionDigest, selection }, search } = shown;
-  if (!selection.workflow) return;
+  const { workflow, workflowIds, ...filters } = selection;
+  if (!workflow || workflowIds) return;
   const result = await owner.client.exportDailyRecords({
-    ...choice, selection: { ...selection, workflow: selection.workflow, month, search, selectionDigest },
+    ...choice, selection: { ...filters, workflow, month, search, selectionDigest },
   }, signal);
   if (!signal.aborted) saveDownload(result);
 }
@@ -59,34 +60,84 @@ export function canExportRecords(snapshot: Snapshot, scope: ExportChoice["scope"
   return value.totals.records > 0 && (scope === "range" || value.selection.from === value.selection.to);
 }
 
-function observeRecords(load: () => Promise<DailyRecordsWire>,
-  settle: (next: Snapshot) => void) {
-  return observeResource(load, value => settle({ loading: false, value }),
+function observeRecords(load: (signal: AbortSignal) => Promise<DailyRecordsWire>, settle: (next: Snapshot) => void) {
+  const request = new AbortController();
+  const cancel = observeResource(() => load(request.signal), value => settle({ loading: false, value }),
     error => settle({ loading: false, failure: recordsFailure(error) }));
+  return () => {
+    cancel();
+    request.abort();
+  };
+}
+
+function createRecordsSelection(load: ((signal: AbortSignal) => Promise<DailyRecordsWire>) | undefined, settled: (result: Snapshot) => void) {
+  let open = false;
+  let pending = false;
+  let cancelRead: (() => void) | undefined;
+  const stopRead = () => {
+    cancelRead?.();
+    cancelRead = undefined;
+  };
+  const suspend = () => {
+    if (!cancelRead) return;
+    pending = true;
+    stopRead();
+  };
+  const readPending = () => {
+    if (!open || !pending || !load || document.visibilityState === "hidden") return;
+    pending = false;
+    cancelRead = observeRecords(signal => {
+      signal.throwIfAborted();
+      if (document.visibilityState === "hidden") {
+        suspend();
+        signal.throwIfAborted();
+      }
+      return load(signal);
+    }, next => {
+      cancelRead = undefined;
+      settled(next);
+    });
+  };
+  const visibilityChanged = () => {
+    if (document.visibilityState === "hidden") suspend();
+    else readPending();
+  };
+  return {
+    read() {
+      stopRead();
+      pending = true;
+      readPending();
+    },
+    open() {
+      open = true;
+      document.addEventListener("visibilitychange", visibilityChanged);
+      return () => {
+        open = false;
+        pending = false;
+        document.removeEventListener("visibilitychange", visibilityChanged);
+        stopRead();
+      };
+    },
+  };
 }
 
 export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery | undefined, settled: (result: Snapshot) => void) {
   let snapshot: Snapshot = { loading: query !== undefined };
   let notify: (() => void) | undefined;
-  let cancelRead: (() => void) | undefined;
-  let controller: AbortController | undefined;
   let exportController: AbortController | undefined;
   const publish = (next: Snapshot) => {
     snapshot = next;
     notify?.();
   };
+  const selection = createRecordsSelection(query && (signal => owner.client.dailyRecords(query, signal)), next => {
+    publish(next);
+    settled(next);
+  });
   const read = () => {
     if (!query || !notify) return;
-    controller?.abort();
-    cancelRead?.();
     exportController?.abort();
-    const request = new AbortController();
-    controller = request;
-    publish({ value: snapshot.value, loading: true, retrying: !!snapshot.failure });
-    cancelRead = observeRecords(() => owner.client.dailyRecords(query, request.signal), next => {
-      publish(next);
-      settled(next);
-    });
+    publish({ loading: true });
+    selection.read();
   };
   const download = (choice: ExportChoice) => {
     const value = snapshot.value;
@@ -100,16 +151,21 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
     void downloadRecords(owner, { value, search: query?.search }, choice, request.signal)
       .then(() => settle(), (error: unknown) => settle(recordsFailure(error)));
   };
+  const cancelDownload = () => {
+    exportController?.abort();
+    if (snapshot.exporting) publish({ ...snapshot, exporting: false });
+  };
   return {
-    snapshot: () => snapshot, read, download,
+    snapshot: () => snapshot, read, download, cancelDownload,
     subscribe(this: void, listener: () => void) {
       notify = listener;
+      const close = selection.open();
       read();
       return () => {
         notify = undefined;
-        controller?.abort();
-        cancelRead?.();
+        close();
         exportController?.abort();
+        snapshot = { loading: query !== undefined };
       };
     },
   };

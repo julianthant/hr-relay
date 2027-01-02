@@ -192,13 +192,32 @@ it('reads the model list again for each account the guarded check settles, inclu
     signIn: async () => {}, cancelSignIn: async () => {}, signOut: async () => undefined };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', text: 'Unused' }; },
     async assistantModels() { reads++; if (!observed) throw new Error('synthetic unobserved catalog'); return { models: [{ slug: 'synthetic-model', displayName: 'Synthetic model' }] }; } });
-  function Harness() {
-    current = useAssistantController(client, 'profile', { shellMounted: false });
+  const readModels = client.assistantModels;
+  const accessModels = vi.fn(() => readModels);
+  Object.defineProperty(client, 'assistantModels', { get: accessModels });
+  using shown = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  function Harness({ panelOpen }: { panelOpen: boolean }) {
+    current = useAssistantController(client, 'profile', { shellMounted: false, panelOpen });
     return null;
   }
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
-  await act(async () => root?.render(createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness) })));
-  assert.equal(reads, 1); assert.equal(current.models, undefined);
+  const host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const render = (panelOpen: boolean) => act(async () => root?.render(
+    createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(Harness, { panelOpen }) })));
+  await render(false);
+  assert.equal(accessModels.mock.calls.length, 0);
+  shown.mockReturnValue('hidden');
+  await render(true);
+  assert.equal(accessModels.mock.calls.length, 0);
+  assert.equal(reads, 0);
+  await act(async () => {
+    shown.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.equal(accessModels.mock.calls.length, 1);
+  assert.equal(reads, 1);
+  assert.equal(current.models, undefined);
   observed = true;
   await act(async () => { snapshot = { ...connected }; for (const listener of listeners) listener(); });
   assert.equal(reads, 2); assert.deepEqual(current.models, [{ slug: 'synthetic-model', displayName: 'Synthetic model' }]);

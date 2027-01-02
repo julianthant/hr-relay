@@ -100,7 +100,7 @@ it.each([
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
   assert.equal(document.activeElement === region, true);
-  const period = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]')!;
+  const period = host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]')!;
   focusBeforeRepeatedFailure(mode, period);
   await act(async () => second.reject(new Error("synthetic repeated failure")));
   assert.match(analyticsAlert(host), /Could not load Analytics/);
@@ -132,7 +132,7 @@ it.each(["stay in results", "move outside", "focus temporary toolbar"] as const)
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
   assert.equal(document.activeElement === region, true);
-  const destination = mode === "focus temporary toolbar" ? host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]')! : outside;
+  const destination = mode === "focus temporary toolbar" ? host.querySelector<HTMLButtonElement>('[aria-label="Runs history"] button[aria-label$=" Dates"]')! : outside;
   if (mode !== "stay in results") destination.focus();
   assert.equal(document.activeElement === (mode === "stay in results" ? region : destination), true);
   await act(async () => second.resolve(selected));

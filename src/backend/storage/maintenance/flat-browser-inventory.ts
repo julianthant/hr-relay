@@ -85,6 +85,14 @@ function collectFlatRoot(profileRoot: string, directories: ReturnType<typeof fla
   }
 }
 
+function readFlatSourceInventory(root: string, operation: OfflineMaintenanceOperation) {
+  return stoppedReadFlatArchiveInventory(join(root, "state.db"), operation);
+}
+
+export function assertFlatBackupSource(root: string, operation: OfflineMaintenanceOperation): void {
+  readFlatSourceInventory(root, operation);
+}
+
 export function flatBackupBrowserCensus(root: string, operation: OfflineMaintenanceOperation, clock: Clock,
   timing?: Readonly<{ launchTimeoutMs: number; closeProofMs: number }>) {
   operation.assertHeld();
@@ -93,7 +101,7 @@ export function flatBackupBrowserCensus(root: string, operation: OfflineMaintena
   assertOfflineMaintenanceForProcessRoot(operation, join(workspace, rebuildRuntimeIsolation.processLockRoot));
   const profileRoot = join(root, "browsers");
   if (timing === undefined) {
-    const { settings } = stoppedReadFlatArchiveInventory(join(root, "state.db"), operation);
+    const { settings } = readFlatSourceInventory(root, operation);
     const config = resolveConfigWithProvenance(settings, { primaryDisplay: null }, clock, { stateRoot: root, artifactRoot: join(root, "artifacts") }).config;
     if (config.paths.browserProfileRoot !== profileRoot) throw new StorageBackupClosureUnprovedError();
     timing = { launchTimeoutMs: config.timeouts.sessionAcquireMs, closeProofMs: config.browser.closeProofMs };

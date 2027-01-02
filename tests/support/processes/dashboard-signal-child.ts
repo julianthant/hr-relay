@@ -1,17 +1,21 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeSync } from "node:fs";
 import { Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
+import { dashboardStopCauses, installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
 import { startRebuildRuntime } from "../../../src/backend/app/composition/runtime-composition.js";
 import { initializeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeCustodyUncertainError } from "../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
+import { publicWorkflowDescriptor } from "../../../src/backend/app/registries/workflow-descriptors.js";
+import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
+import { refused } from "../../../src/backend/runs/lifecycle/run-lifecycle-outcome.js";
+import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
 import { RunQueueProjection } from "../../../src/backend/runs/projections/run-queue-projection.js";
 import { profileBrowserClosure } from "../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { acquireDashboardEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -20,9 +24,17 @@ import { capturedInstantClock, systemClock } from "../../../src/rules/time/clock
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { fixtureWorkerLaunch } from "../helpers/backend/dashboard-child-world.js";
 import { scriptedWorkerSpawner } from "../helpers/backend/fake-worker-port.js";
+import { isWitnessAdmissionRefusal, recordWitnessStop } from "../helpers/backend/witness-admission-trace.js";
 
 const [workspace, barrier, fault, capturedAt] = process.argv.slice(2);
 if (workspace === undefined || barrier === undefined) throw new Error("dashboard-signal-child requires <workspace> <barrier>");
+if (fault === "refuse-retry") {
+  const upload = publicWorkflowDescriptor("oath-upload");
+  if (!upload) throw new Error("Missing Oath Upload descriptor");
+  const message = launchRefusal(upload, false);
+  if (!message) throw new Error("Missing Oath Upload hold");
+  mock.method(RunRecordService.prototype, "retry", () => refused({ reason: "policy-refused", message }));
+}
 if (fault === "fail-run-insert") {
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");
@@ -135,12 +147,43 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
     }
   });
 }
+function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopLevelRejection", error: unknown): void {
+  const diagnostic = JSON.stringify({ [label]: dashboardStopCauses(error) });
+  try {
+    writeSync(2, `${diagnostic}\n`);
+  } catch {
+    return;
+  }
+}
+
 const lifetime = await RuntimeLifetimeLock.acquire(0);
+const witnessTrace = fault === "witness-admission-cancel" || fault === "witness-admission-silent"
+  ? join(barrier, "witness-admission-trace") : undefined;
+if (witnessTrace !== undefined) {
+  const assertClosed = lifetime.assertOwnedChildClosed.bind(lifetime);
+  mock.method(lifetime, "assertOwnedChildClosed", (child: Parameters<typeof assertClosed>[0]) => {
+    const witness = child.spawnargs.some(arg => arg.endsWith("/witness-write-worker.ts"));
+    try { assertClosed(child); }
+    catch (error) {
+      if (witness) appendFileSync(witnessTrace, "parent-closure-unproved\n", { mode: 0o600 });
+      throw error;
+    }
+    if (witness) appendFileSync(witnessTrace, "parent-closure-proved\n", { mode: 0o600 });
+  });
+}
 const clock = capturedAt === undefined ? systemClock : capturedInstantClock(capturedAt);
 try {
   await initializeRegisteredPersonStores(workspace, lifetime, { primaryDisplay: null }, clock);
   const admission = await acquireDashboardEntrypointAdmission(profileBrowserClosure, workspace, "shared", lifetime);
   installProcessCrashHandlers({ stateRoot: admission.stateRoot, processKind: "dashboard" });
+  if (fault === "journey") {
+    process.prependOnceListener("unhandledRejection", (error: unknown) => {
+      reportJourneyRejection("journeyDetachedRejection", error);
+    });
+    process.once("uncaughtExceptionMonitor", (error, origin) => {
+      if (origin === "unhandledRejection") reportJourneyRejection("journeyTopLevelRejection", error);
+    });
+  }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
     const port = spawn(request);
@@ -166,6 +209,13 @@ try {
         process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
         return child;
       } : observeStop } }) }).catch((error: unknown) => {
+    if (fault === "witness-admission-silent" && isWitnessAdmissionRefusal(error)) {
+      admission.assertLive();
+      lifetime.assertHeld();
+      recordWitnessStop(barrier);
+      process.exitCode = 1;
+      return;
+    }
     if (fault === "stream-close-unproved" && error instanceof RuntimeCustodyUncertainError) {
       admission.assertLive();
       lifetime.assertHeld();
@@ -174,3 +224,4 @@ try {
     throw error;
   });
 } finally { await lifetime.close(); }
+if (witnessTrace !== undefined) appendFileSync(witnessTrace, "parent-lifetime-closed\n", { mode: 0o600 });

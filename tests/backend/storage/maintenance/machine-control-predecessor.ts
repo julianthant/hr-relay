@@ -5,7 +5,7 @@ import { backupLogPaths } from "../../../../src/backend/storage/sqlite/backup-se
 import { ChatGptCredentialRecordSchema, type ChatGptCredentialRecord } from "../../../../src/backend/storage/configuration/chatgpt-credential-repository.js";
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
-import { acquireStoppedProfileControlUpgrade } from "../../../../src/backend/storage/admission/installation.js";
+import { acquireStoppedProfileControlUpgrade } from "../../../../src/backend/storage/admission/admission.js";
 import { retainAuthoritySourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { FakeKeyringEntry } from "../../../support/helpers/credential-keychain-fake.js";
@@ -76,10 +76,13 @@ export async function stoppedControlFixture() {
     held.upgrade = upgrade;
     retainedStoppedControlSetupOwners.delete(held);
     return { ...fixture, stateRoot: fixture.profileRoot, path: fixture.databasePath, upgrade, restore,
-      async close() {
-        restore.assertHeld(); upgrade.release();
+      async close(afterRelease?: () => Promise<void>) {
+        restore.assertHeld();
+        upgrade.release();
         assert.throws(() => restore.assertHeld(), /offline-maintenance-unissued/u);
-        restore.release(); await fixture.close();
+        restore.release();
+        try { await afterRelease?.(); }
+        finally { await fixture.close(); }
       } };
   } catch (error) { held.primary = error; throw retainAuthoritySourceClosure([error], { admission: held }); }
 }

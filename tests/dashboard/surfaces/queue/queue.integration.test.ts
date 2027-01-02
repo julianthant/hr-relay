@@ -11,7 +11,7 @@ import { queueRowAccessibleName, queueRowTitle, rowInfoFacts } from "../../../..
 import { visibleQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueRow } from "../../../../src/dashboard/surfaces/queue/queue-row.js";
-import { QueueSkeleton, RunPanelSkeleton } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
+import { QueueSkeleton, RunPanelRegion } from "../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { RunStateChips } from "../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import {
 QueueSurfaceWireSchema,
@@ -193,7 +193,7 @@ describe("Queue consumes the served day boundary", () => {
       assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — failed");
       assert.match(line.lastElementChild?.className ?? "", /text-ui-danger/u);
       const fine = host.querySelector('tr[data-queue-record-id$="#emergency-contact#2"]');
-      assert.equal(fine?.lastElementChild?.textContent, "");
+      assert.equal(fine?.lastElementChild?.textContent, "Saved");
       assert.doesNotMatch(fine.outerHTML, /text-ui-danger|--ds-status-failed/u);
       await act(async () => line.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);
@@ -529,7 +529,7 @@ describe("queue and run panel loading and status", () => {
   });
 
   it("draws the run panel skeleton with a header and the padded feed", () => {
-    const html = renderToStaticMarkup(createElement(RunPanelSkeleton));
+    const html = renderToStaticMarkup(createElement(RunPanelRegion));
     assert.match(html, /<header/);
     assert.match(html, /aria-label="Selected run logs"/);
     assert.match(html, /px-4 pb-6 pt-5/);

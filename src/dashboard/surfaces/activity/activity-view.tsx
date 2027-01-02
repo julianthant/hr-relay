@@ -1,62 +1,122 @@
 import { toastSentence } from "../../ds/primitives/toast-model.js";
-import { useState, type ComponentProps, type MouseEventHandler, type Ref } from "react";
+import { useRef, useId, type RefObject } from "react";
 import { BarChart3 } from "lucide-react";
-import { Notice, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
+import { Notice, Spinner, Button, EmptyState, FailureNotice, PageHeading } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
-import { type ActivityDrilldownData, type ActivityBrowse, type ActivitySelectionHandler } from './activity-drilldown-model.js';
 import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
-import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
-import { AnalyticsSections, AnalyticsToolbar } from "./analytics-view.js";
-import { useActivityPopulationFocus, useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExport } from "./activity-view-model.js";
+import { analyticsPeriodLabel, finished, useRunsInspection, type AnalyticsData, type RunsInspection } from "./analytics-model.js";
+import { AnalyticsRuns, AnalyticsToolbar, AnalyticsWorkflows, AssistantCharts } from "./analytics-view.js";
+import type { Section } from "./activity-route-model.js";
+import type { ActivitySelectionHandler } from "./activity-drilldown-model.js";
+import {
+  browseTarget, useSection, useFilters, sectionWorkflow, type ActivityBrowsing, type ActivityPeriod,
+  type Periods, type Population, type SectionPeriod, type SectionProps,
+} from "./activity-section-model.js";
+import { useCsvExport, type ActivitySummary, type ActivityViewState, type CsvExport } from "./activity-view-model.js";
 
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
-type ActivityPeriod = Readonly<{ range: ActivityDateRange & { refusal?: string }; today: string; onRange: (range: ActivityDateRange) => void }>;
-type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null; owner?: object }>;
-type ReportFocus = ReturnType<typeof useActivityPopulationFocus>["focus"];
-
-type ReportBodyProps = Readonly<{
-  data: ActivityViewState; range: ActivityDateRange; workflow: string; held: boolean; pending: boolean; blocked: boolean;
-  browsing?: ActivityBrowsing; onRetry?: () => void; refresh?: ComponentProps<typeof ActivityDrilldown>["refresh"];
-}>;
-
-function ReportPopulation({ data, range, workflow, held, blocked, browsing, refused, onRetry, retryAction, attachReport }: Omit<ReportBodyProps, "onRetry" | "pending" | "refresh"> & {
-  refused: boolean; attachReport: Ref<HTMLDivElement>; retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
-}) {
-  if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded" && !onRetry) return <FailureNotice form="row" sentence={data.reason} />;
-  if (data.state !== "loaded" || refused) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics"
-    {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
-  if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
-  const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
-  return <div ref={attachReport}><AnalyticsSections data={data.report.analytics} range={held ? data.report.range : range} workflow={workflow} openRunsState={openRunsState}
-    onOpenRuns={browsing && data.report.runs ? (metric, id) => browsing.onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined} /></div>;
+function openRunsHandler(loaded: ActivitySummary, onSelection?: ActivitySelectionHandler) {
+  return onSelection && loaded.runs ? (metric: "completed" | "failed" | "outstanding", id?: string) =>
+    onSelection({ metric, ...(id === undefined ? {} : { workflow: id }), page: 0 }) : undefined;
 }
 
-function ReportBody({ focus, ...props }: ReportBodyProps & { focus: ReportFocus }) {
-  const { browsing, data, onRetry } = props;
-  const refused = !browsing?.selection && props.refresh?.reason !== undefined;
-  const population = focus.retrying ? <ActivitySkeleton />
-    : <ReportPopulation {...props} refused={refused} attachReport={focus.attachReport} retryAction={focus.action} onRetry={onRetry && focus.run} />;
-  return <section ref={focus.attachRegion} tabIndex={-1} aria-label="Analytics results" onBlur={focus.cancel}
-    className={`min-w-0 ${dsFocus}`} aria-busy={focus.retrying || data.state === "loading" || props.pending || props.held || undefined}>
-    {browsing?.selection ? <ActivityDrilldown report={data.state === "loaded" ? data.report : undefined}
-      selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
-      pending={props.pending} blocked={props.blocked} onRetry={onRetry} refresh={props.refresh}>{population}</ActivityDrilldown> : population}
+type AssistantUsage = { range: ActivityDateRange; assistant: AnalyticsData["assistant"] };
+
+function assistantData(usage?: AssistantUsage, loaded?: ActivitySummary) {
+  return { range: usage?.range ?? loaded?.range, assistant: usage?.assistant ?? loaded?.analytics.assistant };
+}
+
+function ReportContent({ name, loaded, period, workflow, held, blocked, usage, onSelection, inspection }: {
+  name: Section; loaded?: ActivitySummary; period: ActivityPeriod; workflow: string; held: boolean; blocked: boolean;
+  usage?: AssistantUsage; onSelection?: ActivitySelectionHandler; inspection: RunsInspection;
+}) {
+  const { range, assistant } = assistantData(usage, loaded);
+  if (name === "Assistant" && assistant && range) {
+    return <AssistantCharts key={`${range.from}/${range.to}/${period.range.from}/${period.range.to}`} assistant={assistant} range={range} />;
+  }
+  if (!loaded) return null;
+  const openRunsState = held ? "held-period" : blocked ? "unavailable" : "current";
+  const onOpenRuns = openRunsHandler(loaded, onSelection);
+  if (name === "Workflows") return <AnalyticsWorkflows data={loaded.analytics} workflow={workflow} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />;
+  if (noRuns(loaded.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period"
+    description={held ? analyticsPeriodLabel(loaded.range) : undefined} />;
+  return <section aria-label="Runs">
+    <AnalyticsRuns key={`${loaded.range.from}/${loaded.range.to}`} data={loaded.analytics} range={loaded.range} workflow={workflow}
+      openRunsState={openRunsState} onOpenRuns={onOpenRuns} inspection={inspection} />
   </section>;
 }
 
-function ReportToolbar({ period: { range, today, onRange }, reading, loaded, held, workflow, onWorkflow, csv, toolbarFocus }: Readonly<{
-  period: ActivityPeriod; reading: boolean; loaded?: ActivitySummary;
-  held: boolean; workflow: string; onWorkflow: (workflow: string) => void; csv: CsvExport; toolbarFocus?: ComponentProps<typeof AnalyticsToolbar>["toolbarFocus"];
-}>) {
-  return <AnalyticsToolbar toolbarFocus={toolbarFocus} range={range} shown={held && loaded ? loaded.range : range} reading={reading} today={today} onRange={onRange}
-    workflows={loaded ? loaded.analytics.workflows : []} workflow={workflow} onWorkflow={onWorkflow}
-    exportButton={<Button variant="secondary" aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
-        className="aria-disabled:pointer-events-none aria-disabled:opacity-45"
-        icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>} />;
+function sectionBusy(state: ReturnType<typeof useSection>, props: SectionProps) {
+  return state.waiting || props.result.reading || props.pending || state.held || undefined;
+}
+
+function SharedFailure({ shared, action }: {
+  shared: NonNullable<SectionProps["shared"]>; action: ReturnType<typeof useSection>["focus"]["action"];
+}) {
+  const jump = () => shared.region.current?.querySelector<HTMLButtonElement>('[role="alert"] button')?.focus();
+  return <div className="flex items-center gap-2 text-body text-ui-secondary">
+    <span>The report shared with {shared.name} could not load.</span>
+    {shared.retry && <Button ref={action} variant="link" size="sm" aria-label={`Go to Retry in ${shared.name}`} onClick={jump}>Go to Retry</Button>}
+  </div>;
+}
+
+function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string, inspection: RunsInspection) {
+  const { name, period, browsing, shared } = props;
+  const { waiting, failed, data, focus, loaded, held, blocked, usage } = state;
+  if (shared && failed) return <SharedFailure shared={shared} action={focus.action} />;
+  if (shared && waiting) return null;
+  if (waiting) return <ActivitySkeleton />;
+  if (failed && data?.state === "unavailable" && !period.onRetry) return <FailureNotice form="row" sentence={data.reason} />;
+  if (failed) return <FailureNotice empty sentence="Could not load Analytics"
+    action={period.onRetry && { label: "Retry", onClick: focus.run, ref: focus.action }} />;
+  return <div ref={focus.attachReport} onFocusCapture={({ target }) => {
+    if (target.matches(".settings-content .analytics-workflows tbody button:focus-visible")) {
+      target.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    }
+  }}>
+    <ReportContent name={name} loaded={loaded} period={period} workflow={workflow} held={held} blocked={blocked}
+      usage={usage} onSelection={period.onSelection ?? browsing?.onSelection} inspection={inspection} />
+  </div>;
+}
+
+function sectionContent(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string, inspection: RunsInspection) {
+  const body = sectionBody(props, state, workflow, inspection);
+  const { browsing, pending, result: { reading, owner }, period: { onRetry } } = props;
+  if (!browsing?.selection) return body;
+  return <ActivityDrilldown report={state.loaded} selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
+    pending={pending} blocked={state.blocked} onRetry={onRetry} refresh={{ reason: state.messages.reason, reading, owner }}>{body}</ActivityDrilldown>;
+}
+
+function inspectionSource(props: SectionProps, state: ReturnType<typeof useSection>) {
+  if (props.name !== "Runs" || props.browsing?.selection || props.period.range.refusal || props.period.hold !== undefined) return;
+  if (props.result.reading || props.pending || state.held || state.blocked || state.waiting || state.failed) return;
+  return state.loaded?.analytics;
+}
+
+function SectionResults(props: SectionProps) {
+  const { results, name, period, result: { reading }, browsing } = props;
+  const { range } = period;
+  const selection = browsing?.selection;
+  const state = useSection(props);
+  const { target, shown, toolbarFocus, focus, messages, workflows } = state;
+  const { workflow, setWorkflow } = sectionWorkflow(props, state.loaded);
+  const inspection = useRunsInspection(inspectionSource(props, state), workflow, shown);
+  if (period.hold !== undefined) return null;
+  return <section aria-label={name === "Runs" ? "Runs history" : name} className="grid min-w-0 gap-4">
+    {!target && <AnalyticsToolbar section={name} period={period} shown={shown} reading={reading} inspected={inspection.active?.date}
+      toolbarFocus={selection ? toolbarFocus : undefined} workflows={workflows} workflow={workflow} onWorkflow={setWorkflow} />}
+    {messages.notice && <ReportNotices notice={messages.notice} />}
+    {!range.refusal && <section ref={node => {
+      if (results) results.current = node;
+      focus.attachRegion(node);
+    }} tabIndex={-1} aria-label={name === "Runs" ? "Analytics results" : `${name} results`}
+      onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={sectionBusy(state, props)}>
+      {sectionContent(props, state, workflow, inspection)}
+    </section>}
+  </section>;
 }
 
 function ReportNotices({ exportFailure, notice }: Readonly<{ exportFailure?: string; notice?: string }>) {
@@ -66,55 +126,68 @@ function ReportNotices({ exportFailure, notice }: Readonly<{ exportFailure?: str
   </>;
 }
 
-function reportFacts(data: ActivityViewState, range: ActivityDateRange, chosen: string, blocked: boolean) {
-  const loaded = data.state === "loaded" ? data.report : undefined;
-  const workflow = !loaded || chosen === "all" || loaded.analytics.workflows.some(row => row.id === chosen) ? chosen : "all";
-  const held = !!loaded && blocked && (loaded.range.from !== range.from || loaded.range.to !== range.to);
-  return { loaded, workflow, held };
-}
-
-function browseTarget(loaded: ActivitySummary | undefined, browsing: ActivityBrowsing | undefined) {
-  return loaded && browsing?.selection ? { report: loaded, selection: browsing.selection, onSelection: browsing.onSelection } : undefined;
-}
-
-function reportNotices({ data, target, browse, notice, blocked, busy }: {
-  data: ActivityViewState; target: boolean; browse?: ActivityDrilldownData | null; notice?: string; blocked: boolean; busy: boolean;
-}) {
-  if (data.state !== "loaded" || (target && browse?.state === "unavailable")) return {};
-  if (!target && data.populationRefusal !== undefined) return { reason: data.populationRefusal };
-  if (target && blocked && !busy) return { reason: notice };
-  return { notice };
-}
-
 function canExportReport(data: ActivityViewState, range: ActivityDateRange, busy: boolean, blocked: boolean) {
   return !busy && !blocked && data.state === "loaded" && data.populationRefusal === undefined
     && data.report.range.from === range.from && data.report.range.to === range.to && !noRuns(data.report.analytics);
 }
 
+function SecondarySections({ period, primary, results, browsing, filters }: {
+  filters: SectionProps["filters"]; period: Periods; primary: Population; results: RefObject<HTMLElement | null>; browsing?: ActivityBrowsing;
+}) {
+  const workflowResults = useRef<HTMLElement>(null);
+  const workflows: SectionPeriod = period.workflows ?? period;
+  const assistant: SectionPeriod = period.assistant ?? period;
+  const runsOwner = { name: "Runs", region: results, retry: !!period.onRetry };
+  const workflowOwner = { name: "Workflows", region: workflowResults, retry: !!workflows.onRetry };
+  const assistantOwner = same(period, assistant) ? runsOwner : same(workflows, assistant) ? workflowOwner : undefined;
+  return <>
+    <SectionResults filters={filters} results={workflowResults} name="Workflows" period={workflows} result={workflows.result ?? primary}
+      shared={same(period, workflows) ? runsOwner : undefined} browsing={browsing} />
+    <SectionResults filters={filters} name="Assistant" period={assistant} result={assistant.result ?? primary} shared={assistantOwner} browsing={browsing} />
+  </>;
+}
+
+function ExportReport({ csv, range }: { csv: CsvExport; range?: ActivityDateRange }) {
+  const id = useId();
+  return <div className="flex flex-wrap items-center justify-end gap-2">
+    {range && <span id={id} className="text-caption tabular-nums text-ui-secondary">Full report · All workflows · {analyticsPeriodLabel(range)}</span>}
+    <Button variant="secondary" aria-describedby={range ? id : undefined} aria-busy={csv.exporting || undefined} aria-disabled={csv.disabled || undefined}
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-45"
+      icon={csv.exporting ? <span aria-hidden><Spinner /></span> : undefined} onClick={() => void csv.exportCsv()}>Export</Button>
+  </div>;
+}
+
+const same = (a: ActivityPeriod, b: ActivityPeriod) => a.hold === undefined && b.hold === undefined && a.range.from === b.range.from && a.range.to === b.range.to;
+
+function exportRange(range: ActivityPeriod["range"], loaded?: ActivitySummary) {
+  return range.refusal ? undefined : loaded?.range ?? range;
+}
+
+function dateNotice(period: Periods, drilling: boolean) {
+  return period.hold ?? (!drilling && (period.workflows?.hold ?? period.assistant?.hold));
+}
+
 export function ActivityView({ data, period, browsing, onExport, onRetry, notice, exportNotice, pending = false, reading = false, blocked = false }: {
-  data: ActivityViewState; period: ActivityPeriod; browsing?: ActivityBrowsing; onRetry?: () => void;
+  data: ActivityViewState; period: Periods; browsing?: ActivityBrowsing; onRetry?: () => void;
   onExport?: (format: "csv" | "xlsx") => void | Promise<void>; notice?: string; exportNotice?: string;
   pending?: boolean; reading?: boolean; blocked?: boolean;
 }) {
-  const [chosen, setWorkflow] = useState("all");
   const { range } = period;
-  const { loaded, workflow, held } = reportFacts(data, range, chosen, blocked);
-  const busy = reading || pending;
-  const exportAction = canExportReport(data, range, busy, blocked) ? onExport : undefined;
-  const csv = useCsvExport(data, exportAction);
+  const results = useRef<HTMLElement>(null);
+  const filters = useFilters();
+  const loaded = data.state === "loaded" ? data.report : undefined;
+  const csv = useCsvExport(data, canExportReport(data, range, reading || pending, blocked) ? onExport : undefined);
   const target = browseTarget(loaded, browsing);
-  const { browse, owner, selection } = browsing ?? {};
-  const messages = reportNotices({ data, target: !!target, browse, notice, blocked, busy });
-  const { focus, toolbarFocus } = useActivityPopulationFocus(JSON.stringify([range, selection]), {
-    loaded, showRuns: target !== undefined, owner, reading, refusal: messages.reason, onRetry,
-  });
+  const primary = { data, reading, blocked, owner: browsing?.owner };
+  const drilling = !!browsing?.selection;
   return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section text-ui-primary">
-    {target && <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browse} />}
-    {!target && <ReportToolbar toolbarFocus={selection ? toolbarFocus : undefined}
-      period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
-      csv={csv} />}
-    <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} notice={messages.notice} />
-    {!range.refusal && <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
-      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />}
+    {target ? <ActivityBreadcrumbs report={target.report} selection={target.selection} onSelection={target.onSelection} browse={browsing?.browse} /> :
+      <PageHeading title="Analytics" actions={<ExportReport csv={csv} range={exportRange(range, loaded)} />} />}
+    <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} />
+    <div className="analytics-sections grid min-w-0 gap-9">
+      {dateNotice(period, drilling)}
+      <SectionResults filters={filters} results={results} name="Runs" period={{ ...period, onRetry }} result={primary} browsing={browsing} pending={pending} notice={notice} />
+      {!drilling && <SecondarySections filters={filters} period={{ ...period, onRetry }} primary={primary} results={results} browsing={browsing} />}
+    </div>
   </section>;
 }

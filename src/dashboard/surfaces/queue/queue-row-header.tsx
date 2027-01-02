@@ -9,6 +9,7 @@ import { Tooltip } from "../../ds/ui.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { RunLinks, TitleIconButton } from "./queue-chips.js";
+import { memberAttempt } from "./queue-items-model.js";
 import { QueueMark } from "./queue-mark.js";
 import { QueueRowActions } from "./queue-row-actions.js";
 import { queueRowTitle, queueRowTitleTooltip } from "./queue-model.js";
@@ -17,7 +18,8 @@ import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
   return <Tooltip content={tag.title} variant="wrap"><span data-queue-labels
-    className={cn(dsText.meta, "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
+    className={cn(dsText.meta, tag.label === "Dry run" && "uppercase",
+      "inline-flex h-5 shrink-0 items-center rounded-md border border-[color:var(--ds-border)] px-1.5 text-[color:var(--ds-fg-secondary)]")}>
     {tag.label}
   </span></Tooltip>;
 }
@@ -42,8 +44,10 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
 
 function soloLink({ surface, state, handlers, workflowLabelOf }: QueueRowProps, solo: NonNullable<RowDerived["solo"]>): RunLink {
   const person = solo.kind === "run" ? solo.item : undefined;
-  const shown = person?.attempts.some(attempt => String(attempt.runId) === state.selectedRunId) === true;
-  const child = shown ? undefined : person?.representative;
+  const target = person === undefined ? undefined : memberAttempt(person);
+  const shown = target?.needsSaveAnswer ? target.runId === state.selectedRunId
+    : person?.attempts.some(attempt => String(attempt.runId) === state.selectedRunId) === true;
+  const child = shown ? undefined : target;
   const { runId, status } = child ?? surface;
   const what = child === undefined ? queueRowTitle(surface) : `${workflowLabelOf(child.workflowId)} run`;
   return { key: `person:${runId}`, name: openRunName(what, status), onOpen: () => handlers.onSelect(runId) };

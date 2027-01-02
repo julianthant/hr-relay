@@ -16,7 +16,7 @@ import {
 } from "../../../src/models/dashboard/assistant.js";
 import { CrossDateSearchPageSchema } from "../../../src/models/dashboard/search.js";
 import { projectWorkbookCompatibility } from "../../../src/models/dashboard/workbook-library.js";
-import { encodeSavedWorkbook } from "../../../src/models/dashboard/workbooks.js";
+import { encodeSavedWorkbook, SavedWorkbookSchema } from "../../../src/models/dashboard/workbooks.js";
 import { importWorkbook } from "../../../src/rules/spreadsheets/workbook-io.js";
 import { i9CheckStartWorkflow } from "../../../src/workflows/i9-check-start/workflow.js";
 import { chatGptStatusFixture } from "../../support/helpers/chatgpt-status-fixture.js";
@@ -26,6 +26,7 @@ import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js
 import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
 import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
+import { summaryOf } from "../../support/helpers/dashboard/spreadsheet-wiring-harness.js";
 import { MeasurementFreeResizeObserver } from "../../support/helpers/settings-storage-doctor-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -91,21 +92,21 @@ function workbookCatalogResponse(path: string, get: boolean): Response | undefin
     state: { libraryId, revision: 1, removed: false, pinned: false, tags: [], origin: { kind: "local" } } })));
   if (path === "/api/v1/workbooks/compatibility") return json(compatibility);
   if (path === "/api/v1/workbooks/types") return json([WORKBOOK_TYPE]);
-  if (path === "/api/v1/workbooks/list") return json([]);
+  if (path === "/api/v1/workbooks/list") return json(BOOKS.map(([id, name]) => ({ ...summaryOf(libraryWorkbook(id, name)), typeId: WORKBOOK_TYPE.id })));
   return undefined;
 }
 
 function libraryWorkbook(libraryId: string, name: string) {
   const document = newEditableWorkbook();
   const sheet = document.sheets[0], [header, row] = sheet.rows;
-  return encodeSavedWorkbook({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, workbook: { ...document, libraryId, name, sheets: [{
+  return SavedWorkbookSchema.parse({ libraryId, version: 1, createdAt: WORKBOOK_DATE, savedAt: WORKBOOK_DATE, workbook: { ...document, libraryId, name, sheets: [{
     ...sheet, rows: [header, row, { ...row, id: "row-2" }],
     columnBindings: sheet.columnBindings?.map(binding => binding.fieldId === "roster.notes" ? { ...binding, fieldId: null, basis: "unmapped" } : binding) }] } });
 }
 
 async function workbookFileResponse(path: string, get: boolean, beforeSave: ((libraryId: string) => Promise<void> | undefined) | undefined): Promise<Response | undefined> {
   for (const [libraryId, name] of BOOKS) {
-    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(libraryWorkbook(libraryId, name));
+    if (get && path === `/api/v1/workbooks/${libraryId}`) return json(encodeSavedWorkbook(libraryWorkbook(libraryId, name)));
     if (!get && path === `/api/v1/workbooks/${libraryId}/save`) {
       await beforeSave?.(libraryId);
       return json({ state: "error", code: "WORKBOOK_VERSION_CONFLICT", message: "Read the current version before saving.", retryable: false }, 409);

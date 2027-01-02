@@ -17,7 +17,7 @@ const CANCEL = command("cancel", "Cancel run", "cancel", "destructive");
 const RERUN = { key: "rerun", label: "Rerun", icon: "retry", intent: "primary", kind: "navigation", navigate: { kind: "rerun", expectedVersion: 1 }, placement: ["footer"] };
 
 const calls: string[] = [];
-let answer: Promise<void> | undefined;
+let answer: Promise<void | boolean> | undefined;
 
 async function draw(surfaces: readonly QueueSurfaceWire[], wells: readonly string[] = []): Promise<void> {
   calls.length = 0;
@@ -53,6 +53,35 @@ it.each(CASES)("shows only the served buttons for %s and presses them without op
   assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), labels);
   for (const button of buttons) await act(async () => button.click());
   assert.deepEqual(calls, actions.map(action => `${action.key} ${uuid(1)}`));
+});
+
+it.each(["ordinary", "member"])("returns focus to the %s row opener on an early Resume and keeps it through replacement", async kind => {
+  const [parent, ann, ben] = group(10, "August", "running", [["Ann", "running"], ["Ben", "done"]]);
+  assert.ok(parent && ann && ben);
+  const member = kind === "member";
+  const showRow = (action: typeof PAUSE, rowRevision: number) => {
+    const row = run(11, "Ann", "running", { parent: member ? ann.parent : null, rowRevision, actions: [{ ...action, expectedVersion: rowRevision }] });
+    return member ? draw([parent, row, ben], [queueItemKey(parent)]) : draw([row]);
+  };
+  await showRow(PAUSE, 1);
+  const pending = Promise.withResolvers<boolean>();
+  answer = pending.promise;
+  const [button] = buttonsOf(uuid(11));
+  const opener = button?.closest("[data-demo-row-id]")?.querySelector("button[aria-pressed]");
+  assert.ok(button && opener);
+  await act(async () => button.click());
+  assert.equal(button.getAttribute("aria-label"), "Resume");
+  await act(async () => {
+    button.focus();
+    button.click();
+  });
+  assert.ok(document.activeElement === opener);
+  assert.deepEqual(calls, [`pause ${uuid(11)}`]);
+  await showRow(RESUME, 2);
+  assert.ok(buttonsOf(uuid(11))[0] !== button);
+  assert.ok(document.activeElement === opener);
+  await act(async () => pending.resolve(true));
+  assert.deepEqual(calls, [`resume ${uuid(11)}`]);
 });
 
 it("presses a person's own button without opening the person or folding the group", async () => {

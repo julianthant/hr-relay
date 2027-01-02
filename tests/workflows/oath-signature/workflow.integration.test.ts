@@ -1,3 +1,9 @@
+import assert from "node:assert/strict";
+import { loseCheckAtEntry } from "../../support/helpers/backend/held-check-renewal.js";
+import { requireReplayProof } from "../../support/helpers/backend/held-check-replays.js";
+import { selectRunRuntime } from "../../../src/backend/runs/settings/run-settings.js";
+import { recoverInterruptedCheck } from "../../support/helpers/backend/held-check-interrupts.js";
+import { lifecycleCommandId, requireLifecycleApplied, RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { randomUUID } from "node:crypto";
 import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { requestOathResolution, staleOathResolutionDescriptor } from "../../support/helpers/backend/oath-signature-recovery.js";
@@ -420,4 +426,89 @@ it("ends the run when Mark as failed is the first answer after a Relay update", 
     updatedBuild.mockRestore();
   }
   expect(f.events.slice(before)).toEqual([]);
+});
+
+async function pausedSigner() {
+  const f = await world.run({ failSave: "after" });
+  const parked = f.database.authority.runs.get(f.runId);
+  if (parked?.lifecycle.state !== "parked-write") throw new Error("Expected a parked signer");
+  const events = [...f.events];
+  const transition = Reflect.get(RunRecordService.prototype, "workerTransition");
+  assert.ok(transition);
+  const nodes: string[] = [];
+  const spy = vi.spyOn(RunRecordService.prototype, "workerTransition").mockImplementation(function (this: RunRecordService, input) {
+    const result = transition.call(this, input);
+    if (result.state !== "applied" || result.run.lifecycle.state !== "running" || !result.run.lifecycle.currentNodeId) return result;
+    nodes.push(result.run.lifecycle.currentNodeId);
+    if (result.run.lifecycle.currentNodeId === "signer-route") {
+      expect(f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "pause", source: "dashboard", requestedBy: "local-operator",
+        requestedAt: f.clock.now().toISOString(), target: { runId: f.runId, expectedVersion: result.run.version } }).state).toBe("applied");
+    }
+    return result;
+  });
+  try {
+    expect((await f.recheck()).outcomes[0]).toMatchObject({ state: "abandoned", reason: "paused" });
+  } finally { spy.mockRestore(); }
+  expect(nodes).toEqual(["signer-route"]);
+  return { f, parked, events };
+}
+
+it("holds a signer route with the plan but without its unconditional CRM witness", async () => {
+  const { f, events } = await pausedSigner();
+  requireReplayProof(f, oathCompiled.descriptor, f.runId, "crm-witness");
+  expect(f.events).toEqual(events);
+});
+
+it.each(["cold", "held"] as const)("restores the signer-route Check prefix after reopen with %s recovery", async recovery => {
+  const { f, parked, events } = await pausedSigner();
+  recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
+  expect(f.events).toEqual(events);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+
+it.each([
+  ["foreign", ["unrelated"]], ["reordered", ["signature-save", "signer-route"]],
+  ["doubled", ["signer-route", "signer-route"]], ["extra", ["signer-route", "signature-save", "signature-profile"]],
+] as const)("refuses a %s signer Check prefix even under its current claim", async (_fault, nodes) => {
+  const f = await world.run({ failSave: "after" });
+  const { lifecycle } = f.execution;
+  const { runs, writeIntents, writeAttempts } = f.database.authority;
+  const intent = parkedSave(f);
+  const attempts = writeAttempts.listByIntent(intent.writeIntentId);
+  expect(answerSave(f, "recheck-write").state).toBe("applied");
+  const pending = writeIntents.get(intent.writeIntentId);
+  const workflow = oathCompiled.descriptor.id;
+  const { workerId } = testWorkerLifetime(f.database, workflow, 1);
+  const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workerId, workflow, runtimeConfig: selectRunRuntime(f.database.authority) }));
+  if (claimed.lifecycle.state !== "claimed") throw new Error("Expected signer claim");
+  const { claimedAt } = claimed.lifecycle, { runId } = f, generation = claimed.claimGeneration;
+  const claim = { workerId, claimGeneration: generation };
+  let current = claimed;
+  for (const currentNodeId of [undefined, undefined, ...nodes]) {
+    const state = current === claimed ? "validating" : "running";
+    current = requireLifecycleApplied(lifecycle.workerTransition({ commandId: lifecycleCommandId("executor-transition", { runId, generation, version: current.version }),
+      runId, claim, lifecycle: { state, workerId, claimedAt, heartbeatAt: claimedAt, ...(currentNodeId ? { currentNodeId } : {}) } }));
+  }
+  const commandId = randomUUID();
+  requireLifecycleApplied(lifecycle.pause({ commandId, runId, expectedVersion: current.version, origin: "shutdown" }));
+  const paused = requireLifecycleApplied(lifecycle.acknowledgePause({ commandId: lifecycleCommandId("executor-pause", { runId, generation, commandId }), runId, claim }));
+  expect(lifecycle.resumePaused({ runId, expectedVersion: paused.version, commandId: randomUUID() })).toMatchObject({ state: "refused", refusal: { reason: "policy-refused" } });
+  expect(runs.get(runId)).toEqual(paused);
+  expect(writeIntents.get(intent.writeIntentId)).toEqual(pending);
+  expect(writeAttempts.listByIntent(intent.writeIntentId)).toEqual(attempts);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
+});
+
+it.each(["cold", "held"] as const)("restores a Check lost at signer-route entry without crediting the branch through %s", async recovery => {
+  const f = await world.run({ failSave: "after" });
+  const events = [...f.events];
+  const { runId } = f;
+  const parked = await loseCheckAtEntry(f, { runId, nodeId: "signer-route", boundary: "entry" }, f.recheck);
+  expect(answerSave(f, "recheck-write").state).toBe("applied");
+  const queued = f.database.authority.runs.get(runId);
+  if (queued?.lifecycle.state !== "queued") throw new Error("Expected the second signer Check");
+  requireLifecycleApplied(f.execution.lifecycle.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }));
+  recoverInterruptedCheck(f, parked, oathCompiled.descriptor, recovery);
+  expect(f.events).toEqual(events);
+  expect(f.events.filter(event => event === "save")).toHaveLength(1);
 });

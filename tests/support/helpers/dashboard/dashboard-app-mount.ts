@@ -37,6 +37,7 @@ export const APP_BOOTSTRAP = FrontendBootstrapWireSchema.parse({
       enqueue: "reject-active",
       version: 1,
 
+      launchModes: { state: "live", supportsDryRun: false },
       readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [],
       steps: [{
         key: "fixture-step",

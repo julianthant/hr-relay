@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { settingsChanged, coupledSettingsLeaves, draftError, settingInput, settingsLeaves, type SettingsDraft, type SettingsDraftInput } from "./settings-draft-model.js";
 
@@ -68,4 +68,15 @@ export function useSettingsDrafts(editable: boolean, document: EditableSettingsW
       current.current = {};
       setDraft(current.current);
     } }, saveAtOnce, settle, () => current.current === draft, conflict] as const;
+}
+
+export function useDiscardChecking() {
+  const [discardPending, setDiscardPending] = useState(false);
+  const discardPendingRef = useRef(false);
+  const setDiscardChecking = useCallback((checking: boolean) => {
+    discardPendingRef.current = checking;
+    setDiscardPending(checking);
+  }, []);
+  const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
+  return [discard, setDiscardChecking] as const;
 }
