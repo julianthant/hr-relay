@@ -113,6 +113,7 @@ describe("bootstrap start-surface block", () => {
         "emergency-contact-member": { "contact-plan": ["ucpath"], "reference-check": [], "contact-preview": ["ucpath"] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
+        "onbase-import": { "read-document": [], members: [] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
@@ -140,7 +141,7 @@ describe("bootstrap start-surface block", () => {
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
           requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "oath-upload", "onbase-lookup"]
+          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup"]
             .includes(String(descriptor.id))
             ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } }
             : {}),

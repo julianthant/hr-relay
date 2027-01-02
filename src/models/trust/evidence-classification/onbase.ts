@@ -1,5 +1,6 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { open, person, population, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { open, person, population, privateHr, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { approvedOcrReferenceLeaves } from "./support/approved-ocr-leaves.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 function onbaseTargetLeaves(scope: EvidenceValueScope): unknown[] {
@@ -36,6 +37,13 @@ export const onbaseRows: readonly unknown[] = deepFreeze([
     ...open(scope, "disposition"),
   ]),
   ...onbaseSavedLeaves(writeProof("onbase/upload-import")),
+  ...["onbase-import", "onbase-import-members"].flatMap(id => [
+    ...privateHr(workflowInput(id), "document.id", "document.sha256", "fileName", "readingId", "reading.actorId", "reading.assertions"),
+    ...open(workflowInput(id), "document.bytes", "document.mediaType", "reading.kind", "extractWithOcr"),
+  ]),
+  ...[workflowResult("onbase-import"), workflowResult("onbase-import-members"), taskOutput("workflow:onbase-import/read-result")].flatMap(scope => [
+    ...approvedOcrReferenceLeaves(scope, "approval."), ...privateHr(scope, "members"),
+  ]),
   ...person(taskOutput("onbase/stage-import"), "observedEid", "keywords.ucpathId", "keywords.lastName", "keywords.firstName"),
   ...open(taskOutput("onbase/stage-import"), "stagedPageState", "keywords.documentName", "keywords.departmentName", "keywords.departmentCode",
     "keywords.viceChancellor", "keywords.viceChancellorCode"),

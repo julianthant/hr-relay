@@ -85,9 +85,10 @@ rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
 Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-Oath Upload, OnBase Document Lookup, I-9 Check, CRM Document Download and Process EID are
-`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and the Process EID
-row and results workflows are `hidden`. Emergency Contact members start OnBase to file each
+Oath Upload, OnBase Import, OnBase Document Lookup, I-9 Check, CRM Document Download and Process EID
+are `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, the OnBase filing child and the Process
+EID row and results workflows are `hidden`. Emergency Contact members and OnBase Import start the OnBase
+filing child to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the

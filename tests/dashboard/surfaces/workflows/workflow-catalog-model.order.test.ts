@@ -20,6 +20,7 @@ const LISTED_ORDER = [
   "emergency-contact",
   "oath-signature",
   "oath-upload",
+  "onbase-import",
   "crm-doc-download",
 ] as const;
 
@@ -35,7 +36,7 @@ describe("workflow order across every list", () => {
     expect(catalog.filter(entry => entry.categoryId === "Separations").map(entry => entry.id)).toEqual(["separations", "i9-check-start"]);
     expect(Object.keys(WORKFLOW_SOURCES).filter(id => LISTED_ORDER.some(listed => listed === id))).toEqual([
       "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
-      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "i9-check-start", "crm-doc-download", "process-eid",
+      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "i9-check-start", "crm-doc-download", "process-eid",
     ]);
   });
 

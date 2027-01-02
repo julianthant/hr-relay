@@ -405,6 +405,14 @@ _No tasks registered._
 
 _No tasks registered._
 
+### `workflow:onbase-import`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:onbase-import/read-result` | Account for approved OnBase pages | read | read | — (sessionless) | — | `approval`, `members`, `approvedCount` | `approval`, `members` | 0 (re-read every run) | bound |
+
 ### `workflow:onbase-lookup`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0 (0 read · 0 prepare · 0 commit)

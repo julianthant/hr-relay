@@ -63,7 +63,7 @@ Explorer derives its ordered timeline from the registered definition and checks 
 
 The static source policy serves CRM Document Download and the other public workflows listed in
 [dashboard surfaces](reference/dashboard-surfaces.md). UCPath Check is Assistant-only. OCR,
-I-9 Lookup and OnBase import are hidden. The I-9 Check person child has no source entry. The dashboard reports unlisted workflows as unavailable. A served failure stays visible as a failure. [Source policy](../config/dashboard-workflow-sources.json), [source selection](../src/dashboard/app/workflow-sources.ts), [dashboard contract](../src/dashboard/AGENTS.md#rules).
+I-9 Lookup and the OnBase filing child are hidden. The I-9 Check person child has no source entry. The dashboard reports unlisted workflows as unavailable. A served failure stays visible as a failure. [Source policy](../config/dashboard-workflow-sources.json), [source selection](../src/dashboard/app/workflow-sources.ts), [dashboard contract](../src/dashboard/AGENTS.md#rules).
 
 Person Lookup step modules declare Logs-only fields such as Drop reason in Search and CRM in Cross-check. Explorer omits Logs-only fields from its example rows. The Logs query uses the retained observations and declared display mapping. [Search step](../src/workflows/person-lookup/steps/searching/step.ts), [cross-check step](../src/workflows/person-lookup/steps/cross-verify/step.ts), [Explorer review spec](../src/backend/runs/queries/explorer-review-spec.ts), [Logs query](../src/backend/runs/queries/run-logs.ts).
 

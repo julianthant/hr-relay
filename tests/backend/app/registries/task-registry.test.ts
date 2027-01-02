@@ -126,6 +126,7 @@ describe("Person Lookup task implementations", () => {
         "workflow:ocr/read-result",
         "workflow:ocr/read-review-seed",
         "workflow:ocr/read-source-pages",
+        "workflow:onbase-import/read-result",
 
         "workflow:onboarding/match-hire-subject",
         "workflow:onboarding/read-hire-plan",

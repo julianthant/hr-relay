@@ -235,6 +235,7 @@ describe("task contract sealing architecture", () => {
       "src/models/workflows/ocr/read-result.ts",
       "src/models/workflows/ocr/read-review-seed.ts",
       "src/models/workflows/ocr/read-source-pages.ts",
+      "src/models/workflows/onbase-import/read-result.ts",
       "src/models/workflows/onboarding/match-hire-subject.ts",
       "src/models/workflows/onboarding/read-hire-plan.ts",
       "src/models/workflows/onboarding/read-i9-lookup.ts",

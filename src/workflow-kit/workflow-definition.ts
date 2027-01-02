@@ -35,7 +35,7 @@ export type {
 } from "./workflow-entries.js";
 
 const RequiredDelegationSchema = z.strictObject({
-  edgeId: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u),
+  edgeIds: z.array(z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)).min(1).readonly(),
   reason: z.string().trim().min(1),
 });
 

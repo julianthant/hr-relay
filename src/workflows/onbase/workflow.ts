@@ -12,7 +12,7 @@ import { onbaseImportDocumentDefinition } from "./steps/import-document/step.js"
 export const OnbaseCanonicalInput = defineCanonicalInput(OnbaseWorkflowInputSchema, OnbaseWorkflowCanonicalInputSchema, [ONBASE_EXAMPLE_INPUT]);
 export const onbaseWorkflow = defineWorkflow({
   requiredWorkbookFields: [],
-  requiredDelegation: { edgeId: "onbase-filing", reason: "OnBase filing requires an Emergency Contact run" },
+  requiredDelegation: { edgeIds: ["onbase-filing", "approved-records"], reason: "OnBase filing requires Emergency Contact or OnBase Import" },
   id: "onbase", version: 1, code: "ob", label: "OnBase Emergency Contact", icon: "Upload", category: "documents",
   summary: "Imports one person's selected Emergency Contact PDF page into OnBase after exact employee lookup and saved-document verification.",
   referenceCheck: defineReferenceCheck({ key: "eid", input: { eid: "ucpathId", fullName: "referenceName" }, reviewMissing: true, outputs: {} }),

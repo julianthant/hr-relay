@@ -1,3 +1,5 @@
+import { createOnbaseDriver } from "../../../src/backend/systems/onbase/driver/interpreter.js";
+import { fakeOnbasePage } from "../helpers/browser/fake-onbase-page.js";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -89,6 +91,7 @@ try {
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
       : sessionFactoryHarness({ ucpath, crm: args[0] === "crm-doc-download" ? crmJourneyDriver : () => healthyCrmDriver(),
+        onbase: () => createOnbaseDriver(() => undefined, fakeOnbasePage().page, systemClock),
         ...(args[0] === "i9-check-start" ? { i9: () => ({ ...createDeterministicI9Driver({
           lookup: { i9Status: "not-found", signerName: "" }, now: systemClock.now().toISOString(),
         }), ...(conflict() ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}) }) } : {}) });

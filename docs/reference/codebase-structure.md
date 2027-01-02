@@ -182,7 +182,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-import,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
 │              process-eid,process-eid-row,process-eid-results,work-study}/
 └── cli.ts
@@ -478,6 +478,8 @@ owns the PayPath read, staging, Save driver surface and refusals; the four Save 
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.
 The corresponding contract files live under `src/models/systems/onbase/` with those same task names;
 `import-document.ts` owns their shared import schemas, policy, examples and saved-document validation.
+
+`src/workflows/onbase-import/` registers an operator PDF composition that reuses the approved-OCR graph without a roster and delegates each approved, unambiguous page to the `onbase` child on its `approved-records` edge. `src/models/workflows/onbase-import/` holds its input, read-result contract and the approved-page mapping; `src/models/workflows/onbase/result.ts` holds the child result shared with Emergency Contact.
 
 `src/workflows/onbase-lookup/` registers an operator read workflow with a retained lookup step proof for Emergency Contact documents.
 It accepts one employee ID per run. Run can attach an optional mapped roster worksheet for the employee ID reference check.
