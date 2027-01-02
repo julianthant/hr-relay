@@ -98,8 +98,9 @@ function storedBatch(h: Stored, run: RunRecord) {
   return batch;
 }
 
-function endedRun(h: World, queued: RunRecord) {
+function endedRun(h: World, queued: RunRecord, beforeEnd?: (run: RunRecord) => void) {
   const { run, claim } = claimRunning(h.database, h.clock, queued);
+  beforeEnd?.(run);
   const ended = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
     claim, now: WRITE_FIXTURE_NOW, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW } });
   assert.ok(ended.state === "applied");
@@ -134,29 +135,15 @@ function countedReads({ database: { authority } }: Stored) {
   const reads = { runs: 0, items: 0, startedFrom: 0, deletedRuns: 0, deletedItems: 0, unresolved: 0 };
   const repositories: EarlierSaveRepositories = {
     runs: {
-      get: runId => {
-        reads.runs += 1;
-        return authority.runs.get(runId);
-      },
-      listByItem: item => {
-        reads.items += 1;
-        return authority.runs.listByItem(item);
-      },
+      get: id => { reads.runs += 1; return authority.runs.get(id); },
+      listByItem: item => { reads.items += 1; return authority.runs.listByItem(item); },
       listChildren: id => authority.runs.listChildren(id),
-      listStartedFrom: workflow => {
-        reads.startedFrom += 1;
-        return authority.runs.listStartedFrom(workflow);
-      },
+      listStartedFrom: workflow => { reads.startedFrom += 1; return authority.runs.listStartedFrom(workflow); },
     },
     deletedRuns: {
-      get: runId => {
-        reads.deletedRuns += 1;
-        return authority.deletedRuns.get(runId);
-      },
-      listByItem: item => {
-        reads.deletedItems += 1;
-        return authority.deletedRuns.listByItem(item);
-      },
+      listStartedFrom: workflow => authority.deletedRuns.listStartedFrom(workflow),
+      get: id => { reads.deletedRuns += 1; return authority.deletedRuns.get(id); },
+      listByItem: item => { reads.deletedItems += 1; return authority.deletedRuns.listByItem(item); },
     },
     writeIntents: { listOpenByRun: id => authority.writeIntents.listOpenByRun(id),
       listUnresolved: () => { reads.unresolved += 1; return authority.writeIntents.listUnresolved(); } },
@@ -198,11 +185,7 @@ it("blocks a changed item through two Reruns", async () => {
   releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
   const first = h.database.authority.runs.get(UUID_5);
   assert.ok(first);
-  const second = claimRunning(h.database, h.clock, rerun(first));
-  const ended = h.database.authority.runs.transition({ runId: second.run.envelope.runId, expectedVersion: second.run.version,
-    claim: second.claim, now: WRITE_FIXTURE_NOW, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW } });
-  assert.ok(ended.state === "applied");
-  const third = claimRunning(h.database, h.clock, rerun(ended.run));
+  const third = claimRunning(h.database, h.clock, rerun(endedRerun(h, first)));
   await assert.rejects(h.execute(keyed(contextFor(third.run, third.claim))), refused(id));
   assert.deepEqual(h.world.events, []);
 });
@@ -247,6 +230,11 @@ it("stops an acknowledged repeat of a committed first save while a later save is
   assert.deepEqual(intentByKey(h.database), first);
 });
 
+function settleAbsent(h: World, id: string) {
+  h.database.authority.writeIntents.settleRetryable({ writeIntentId: id, generation: 1, expectedVersion: 1, now: WRITE_FIXTURE_NOW,
+    settlement: { state: "operator-confirmed-absent", writeIntentId: id, generation: 1, operator: "local-operator", confirmedAt: WRITE_FIXTURE_NOW } });
+}
+
 it("allows a different save only after the operator answers the earlier attempt", async () => {
   const h = await harness();
   const id = fence(h, "earlier-save");
@@ -257,8 +245,7 @@ it("allows a different save only after the operator answers the earlier attempt"
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   await assert.rejects(h.execute(context), refused(id));
   assert.deepEqual([...h.world.events], []);
-  h.database.authority.writeIntents.settleRetryable({ writeIntentId: id, generation: 1, expectedVersion: 1, now: WRITE_FIXTURE_NOW,
-    settlement: { state: "operator-confirmed-absent", writeIntentId: id, generation: 1, operator: "local-operator", confirmedAt: WRITE_FIXTURE_NOW } });
+  settleAbsent(h, id);
   await h.execute(context);
   assert.equal(intentByKey(h.database)?.status, "committed");
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
@@ -313,10 +300,9 @@ it.each(["attempting", "parked", "retryable", "owner"])("ignores a damaged %s sa
   const h = await harness();
   const { run } = claimRunning(h.database, h.clock, queuedRun());
   const id = fenceSave(h, run, "damaged-save");
-  const raw = new DatabaseSync(h.authorityPath);
+  using raw = new DatabaseSync(h.authorityPath);
   if (status === "owner") assert.equal(raw.prepare("UPDATE write_intents SET run_id=NULL WHERE id=?").run(id).changes, 1);
   else assert.equal(raw.prepare("UPDATE write_intents SET status=?, payload_json='{}' WHERE id=?").run(status, id).changes, 1);
-  raw.close();
   const onboarding = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: randomUUID(), workflow: "onboarding" } });
   assert.equal(checkEarlierSaves(h.database.authority, onboarding, () => true).state, "clear");
   assert.throws(() => checkEarlierSaves(h.database.authority, rerun(run), () => true), /Recorded save could not be read/u);
@@ -325,9 +311,8 @@ it.each(["attempting", "parked", "retryable", "owner"])("ignores a damaged %s sa
 it("lets a save proceed when an unrelated run of the same workflow is damaged", async () => {
   const h = await harness();
   const unrelated = endedRun(h, queuedRun());
-  const raw = new DatabaseSync(h.authorityPath);
+  using raw = new DatabaseSync(h.authorityPath);
   assert.equal(Number(raw.prepare("UPDATE runs SET envelope_json = ? WHERE id = ?").run("{}", unrelated.envelope.runId).changes), 1);
-  raw.close();
   const other = claimRunning(h.database, h.clock, queuedRun());
   parkSave(h, other.run, "unrelated-save");
   const { run, claim } = claimRunning(h.database, h.clock, queuedRun());
@@ -381,17 +366,12 @@ it("stops a changed-item Rerun of an ordinary run whose item has an unclear save
   assert.deepEqual(h.world.events, []);
 });
 
-function endedRerun(h: World, source: RunRecord) {
-  return endedRun(h, rerun(source));
-}
-
-function endedRestart(h: World, source: RunRecord) {
-  return endedRun(h, queuedRun(source.envelope.itemId, 2));
-}
+const ordinaryStart = ({ envelope }: RunRecord) => queuedRun(envelope.itemId, envelope.attempt + 1);
+const endedRerun = (h: World, source: RunRecord) => endedRun(h, rerun(source));
+const endedRestart = (h: World, source: RunRecord) => endedRun(h, ordinaryStart(source));
 
 function parkedRestart(h: World, source: RunRecord) {
-  const { run } = claimRunning(h.database, h.clock, queuedRun(source.envelope.itemId, 2));
-  return parkSave(h, run, "corrected-date");
+  return parkSave(h, claimRunning(h.database, h.clock, ordinaryStart(source)).run, "corrected-date");
 }
 
 function retryOf({ envelope }: RunRecord) {
@@ -470,9 +450,29 @@ it("keeps the link through a source that was deleted before the save started", a
   assert.deepEqual(h.world.events, []);
 });
 
-function ordinaryStart({ envelope }: RunRecord) {
-  return queuedRun(envelope.itemId, envelope.attempt + 1);
-}
+it("holds an I-9 Start for a retryable save on a deleted Rerun", async () => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const middle = endedRun(h, rerun(first), run => settleAbsent(h, fenceSave(h, run, "deleted-save")));
+  assert.equal(deleteRun(h, middle).state, "deleted");
+  const check = checkEarlierSaves(h.database.authority, ordinaryStart(first), () => true);
+  assert.ok(check.state === "unresolved" && check.save.status === "retryable");
+  assert.equal(check.save.runId, middle.envelope.runId);
+});
+
+it.each(["Start", "Rerun"])("checks a parked I-9 save on a %s beyond a deleted Rerun and rejects damaged evidence", async path => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const middle = endedRerun(h, first);
+  assert.equal(deleteRun(h, middle).state, "deleted");
+  const id = parkSave(h, claimRunning(h.database, h.clock, path === "Start" ? ordinaryStart(middle) : rerun(middle)).run, "live-save");
+  const check = () => checkEarlierSaves(h.database.authority, rerun(first), () => true);
+  const result = check();
+  assert.ok(result.state === "unresolved" && result.save.status === "parked" && result.save.writeIntentId === id);
+  using raw = new DatabaseSync(h.authorityPath);
+  assert.equal(raw.prepare("UPDATE write_intents SET payload_json='{}' WHERE id=?").run(id).changes, 1);
+  assert.throws(check, /Recorded save could not be read/u);
+});
 
 it.each([
   { start: "Retry", kept: "stored", next: retryOf },
