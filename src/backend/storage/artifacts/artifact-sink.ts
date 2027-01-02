@@ -1,4 +1,4 @@
-import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import { ArtifactCollectionManifestSchema, type ArtifactRef, type CollectionArtifactOutput } from "../../../models/artifacts/artifacts.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord } from "../sqlite/storage-records.js";
@@ -29,6 +29,12 @@ export type NamedOutputClaimCheck = (sourceRunId: string, current: RunRecord | u
 
 export function isCrmArchive(row: ArtifactOutboxStorageRecord): boolean {
   return row.sinkId === `documents-file-${row.sourceRunId}` && row.projectionId === "worksheet-archives";
+}
+
+export function crmArchiveManifest(runId: string, collection: CollectionArtifactOutput) {
+  return ArtifactCollectionManifestSchema.parse({
+    files: collection.files.map(file => ({ ...file, relativePath: `${runId}/${file.relativePath}` })),
+  });
 }
 
 export interface ArtifactSinkProjectionRequest {

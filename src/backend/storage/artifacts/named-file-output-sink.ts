@@ -8,7 +8,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { ArtifactSinkConflictError, isCrmArchive, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
+import { ArtifactSinkConflictError, crmArchiveManifest, isCrmArchive, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 export type NamedFilePublicationPoint = "staged" | "prepared" | "published" | "directory-synced";
 
@@ -55,7 +55,6 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if (request.lockPath !== target.lockPath) throw new Error("named-file-output-directory-changed");
       const conflict = () => new ArtifactSinkConflictError({ sinkId: request.row.sinkId, message: "named-file-output-destination-collision" });
       if (request.head !== undefined) throw conflict();
-      const publish = crmPublication(request, target.output.artifact);
       const custody = parentCustody(target, request);
       const { assertParents, orderedParents } = custody;
       await assertParents(false);
@@ -64,17 +63,25 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if ("files" in target.output && !manifest.equals(Buffer.from(canonicalJsonStringify(ArtifactCollectionManifestSchema.parse({ files: target.output.files }))))) {
         throw new Error("named-file-output-collection-manifest-mismatch");
       }
+      const artifact = target.scoped === undefined ? target.output.artifact
+        : await options.artifacts.put(Buffer.from(canonicalJsonStringify(target.scoped)), { mediaType: target.output.artifact.mediaType });
+      const publish = crmPublication(request, artifact);
       const staged = await stageFiles({ options, target, request, custody }, manifest);
-      request.prepare(target.output.artifact); await options.fault?.("prepared"); await assertParents(true); request.assertPrepared(target.output.artifact);
+      request.prepare(artifact);
+      await options.fault?.("prepared");
+      await assertParents(true);
+      request.assertPrepared(artifact);
       for (const file of staged) {
-        await assertParents(false); await assertStage(file); request.assertPrepared(target.output.artifact);
+        await assertParents(false);
+        await assertStage(file);
+        request.assertPrepared(artifact);
         await linkStage(file, conflict, publish);
         await options.fault?.("published"); await assertParents(false);
       }
       await syncParents(orderedParents);
       await options.fault?.("directory-synced"); await assertParents(false);
       await verifyPublished(staged, conflict);
-      return { contentSha256: target.output.artifact.sha256, artifact: target.output.artifact };
+      return { contentSha256: artifact.sha256, artifact };
     },
   });
 }
@@ -85,8 +92,9 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("named-file-output-directory-invalid");
   const canonical = await documentsRoot(directory);
   const name = "fileName" in output ? output.fileName : "collection";
-  const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
-  return { output, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
+  const scoped = isCrmArchive(row) && "files" in output ? crmArchiveManifest(row.sourceRunId, output) : undefined;
+  const files = scoped?.files ?? ("files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }]);
+  return { output, scoped, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
     files: files.map(file => ({ ...file, path: join(canonical, file.relativePath) })) };
 }
 
