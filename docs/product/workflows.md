@@ -31,8 +31,9 @@ ServiceNow inquiry, attaches the reviewed PDF and submits it once.
 Relay cannot read a filed ticket or its PDF back. After Submit the run waits for me, names the PDF
 and asks me to check the ticket in ServiceNow:
 
-- When the ticket is there with its PDF, I enter its HRC number. The run finishes and every screen,
-  receipt and export shows it as checked by staff, with the ticket number, my name and the time.
+- When the ticket is there with its PDF, I enter its HRC number. The run finishes and Logs, Data,
+  receipts and exports show it as checked by staff, with the ticket number, my name and the time. The
+  Queue card shows the ticket number.
   Relay never calls it verified.
 - When the ticket is missing or wrong, I mark the run as failed and file the inquiry by hand.
 

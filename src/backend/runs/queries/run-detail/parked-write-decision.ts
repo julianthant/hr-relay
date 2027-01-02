@@ -2,6 +2,7 @@ import { contactDifferenceMessage } from "../../../../rules/ucpath/contact-diffe
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { BATCH_STOPPED_HINT, PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
+import { SERVICENOW_TICKET_PATTERN } from "../../../../rules/identity/ids.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 import { earlierSaveContext, type EarlierSave } from "./failure-retry.js";
 
@@ -24,7 +25,7 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   if (parked.taskId === "servicenow/submit-inquiry") {
     return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
       ...sending("saved", saved, { label: "The ticket and PDF are there", hint: "Records your check. Relay cannot verify the ticket." },
-        { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: "^HRC\\d{6,}$" }),
+        { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: SERVICENOW_TICKET_PATTERN.source }),
       ...sending("mark-as-failed", find("fail-read-back"), { label: "The ticket or PDF is missing or wrong", hint: "Ends the run. File the inquiry by hand." }),
     ], { title: "Check the ticket in ServiceNow", recommend: null,
       context: `Find HDH New Hire Oaths and open ${parked.fileName ?? "the reviewed PDF"}. Check that it matches the approved document. Relay will not submit again.` });

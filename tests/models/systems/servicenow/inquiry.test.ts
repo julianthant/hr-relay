@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { inquiryExample, inquiryProofExample, InquiryProofSchema, sameInquiry, staffInquiry } from "../../../../src/models/systems/servicenow/inquiry.js";
+import { QueueBaseFields } from "../../../../src/models/dashboard/queue-surface.js";
+import { inquiryExample, inquiryProofExample, InquiryProofSchema, sameInquiry, staffCheckCardLine, staffInquiry } from "../../../../src/models/systems/servicenow/inquiry.js";
 import { SubmitInquiry } from "../../../../src/models/systems/servicenow/submit-inquiry.js";
 
 it("lets no found ticket settle a parked inquiry", () => {
@@ -25,4 +26,11 @@ it("records a staff check only with an HRC ticket number, a named person and the
   expect(() => staffInquiry(inquiryExample, "Checked by staff · HRC12345 · Sample staff", at)).toThrow();
   expect(() => staffInquiry(inquiryExample, "Checked by staff · HRC0012345 ·  ", at)).toThrow();
   expect(() => staffInquiry(inquiryExample, "Saved", at)).toThrow();
+});
+
+it("keeps the Queue card line of the longest accepted staff check within the served card limit", () => {
+  const at = "2026-11-02T12:00:00.000Z";
+  const longest = staffInquiry(inquiryExample, `Checked by staff · HRC${"9".repeat(20)} · ${"Sample staff ".repeat(20).trim()}`, at);
+  expect(QueueBaseFields.cardLine.parse(staffCheckCardLine(longest))).toBe(`Checked by staff · HRC${"9".repeat(20)}`);
+  expect(() => staffInquiry(inquiryExample, `Checked by staff · HRC${"9".repeat(21)} · Sample staff`, at)).toThrow();
 });

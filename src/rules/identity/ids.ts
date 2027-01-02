@@ -110,6 +110,7 @@ export const IsoInstantSchema = z.iso.datetime({ offset: true }).brand<"IsoInsta
 export const DateOnlySchema = z.iso.date().brand<"DateOnly">();
 export const LocalDateSchema = z.iso.date().brand<"LocalDate">();
 export const EID_PATTERN = /^10\d{6}$/;
+export const SERVICENOW_TICKET_PATTERN = /^HRC\d{6,20}$/u;
 export const EidSchema = brandedText<"Eid">(EID_PATTERN, "EID must be eight digits beginning with 10");
 export const PositiveIntSchema = z.number().int().positive().brand<"PositiveInt">();
 export const NonNegativeIntSchema = z.number().int().nonnegative().brand<"NonNegativeInt">();

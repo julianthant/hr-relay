@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
-import { InquiryProofSchema } from "../../../models/systems/servicenow/inquiry.js";
+import { InquiryProofSchema, staffCheckCardLine } from "../../../models/systems/servicenow/inquiry.js";
 import { VerifiedWriteDispositionSchema } from "../../../models/write-safety/write-resolution.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 
@@ -23,5 +23,5 @@ export function inquiryCheck(run: RunRecord, receipt: RunEvidenceReceipt | undef
     || result.contractFingerprint !== envelope.contractFingerprint || result.resultDigest !== completion.resultDigest
     || !matchesReceipt(receipt, envelope)) throw new Error("OATH_INQUIRY_UNPROVED");
   const { proof } = checkedResult.parse(result.result.value);
-  return { label: `Checked by staff · ${proof.ticketNumber} · ${proof.checkedBy} · ${proof.checkedAt}`, at: proof.checkedAt };
+  return { label: `Checked by staff · ${proof.ticketNumber} · ${proof.checkedBy} · ${proof.checkedAt}`, cardLine: staffCheckCardLine(proof), at: proof.checkedAt };
 }

@@ -308,7 +308,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
   const check = inquiryCheck(run, receipt?.value, () => input.deps.authority.readRunResult?.(run.envelope.runId));
-  const line = damageCardLine(row.damageMessage) ?? check?.label ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
+  const line = damageCardLine(row.damageMessage) ?? check?.cardLine ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
   return {
     title: read.title(run, receipt),
     displayName,

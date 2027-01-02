@@ -116,7 +116,7 @@ const decision: LogDecision = {
   title, state: "parked", message: context,
   served: { type: "write-parked", title, context, choiceLabel: "Answer", options: [
     { id: "saved", label: "The ticket and PDF are there", hint: "Records your check. Relay cannot verify the ticket.",
-      input: { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: "^HRC\\d{6,}$" },
+      input: { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: "^HRC\\d{6,20}$" },
       send: { via: "action", actionKey: "confirm-write-saved" } },
     { id: "mark-as-failed", label: "The ticket or PDF is missing or wrong", hint: "Ends the run. File the inquiry by hand.", send: { via: "action", actionKey: "fail-read-back" } },
   ] },

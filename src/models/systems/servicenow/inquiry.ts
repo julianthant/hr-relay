@@ -1,4 +1,4 @@
-import { IsoInstantSchema } from "../../../rules/identity/ids.js";
+import { IsoInstantSchema, SERVICENOW_TICKET_PATTERN } from "../../../rules/identity/ids.js";
 import { z } from "zod";
 import { NamedArtifactFileNameSchema } from "../../artifacts/artifacts.js";
 import { OcrSourceUploadSchema } from "../../ocr/review.js";
@@ -11,7 +11,7 @@ export const InquiryTargetSchema = z.strictObject({
   fileName: NamedArtifactFileNameSchema.regex(/\.pdf$/iu),
 });
 export type InquiryTarget = z.output<typeof InquiryTargetSchema>;
-const InquiryTicketSchema = z.string().regex(/^HRC\d{6,}$/u);
+const InquiryTicketSchema = z.string().regex(SERVICENOW_TICKET_PATTERN);
 const SavedDocumentSchema = InquiryTargetSchema.shape.document.omit({ id: true });
 export const InquiryProofSchema = z.strictObject({
   kind: z.literal("operator-attestation"),
@@ -32,6 +32,9 @@ export function staffInquiry(input: unknown, reason: string, checkedAt: string) 
   const ticketNumber = InquiryTicketSchema.parse(match?.[1]);
   return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: match?.[2]?.trim(), checkedAt,
     ticketNumber, attachment: { ...savedInquiry(InquiryTargetSchema.parse(input)), ticketNumber } });
+}
+export function staffCheckCardLine(proof: InquiryProof) {
+  return `Checked by staff · ${proof.ticketNumber}`;
 }
 export const inquiryProofExample = staffInquiry(inquiryExample, "Checked by staff · HRC0000001 · Sample staff", "2026-01-01T00:00:00.000Z");
 export const inquirySubject = { kind: "none", reason: "One HR inquiry covers the complete reviewed PDF, without a single employee target." } as const;

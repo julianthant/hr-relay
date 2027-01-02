@@ -948,12 +948,13 @@ no other contract declares it.
   all match.
 - After the click the write always parks with `manual-confirmation-required`. A lost reply parks it as
   unknown. Both show the same check: the PDF name and what to look for in ServiceNow.
-- Staff answer with `answer-parked-write` and an HRC ticket number. The server binds the answer to the
+- Staff answer with `answer-parked-write` and an HRC ticket number of 6 to 20 digits, so the Queue
+  card line always fits. The server binds the answer to the
   served write target, run version, original attempt and PDF digest, adds the operator and time, and
   settles an `operator-attestation` proof without a present read. A stale or repeated answer is
   refused. Every other contract refuses a ticket number and still needs a present read for Saved.
-- Logs, Queue, Data, receipts and exports show "Checked by staff" with the ticket number, person and
-  time. None of them says verified.
+- Logs, Data, receipts and exports show "Checked by staff" with the ticket number, person and time.
+  The Queue card shows "Checked by staff" with the ticket number. None of them says verified.
 - Mark as failed ends the run and tells staff to file the inquiry by hand. The intent stays parked, so
   the digest still blocks another Submit.
 
