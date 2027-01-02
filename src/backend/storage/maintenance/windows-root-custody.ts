@@ -157,6 +157,12 @@ function pinEntries(native: Native, entries: Map<string, string>, pins: Disposab
   }
 }
 
+const PROTECTION_LEVEL_ANTIMALWARE_LIGHT = "3";
+
+function blockingProtectedProcesses(evidence: string) {
+  return evidence.split("|").filter(record => record.split(":")[2] !== PROTECTION_LEVEL_ANTIMALWARE_LIGHT).join("|");
+}
+
 function protectedRefusal(evidence: string) {
   const error = new CustodyError("protected-process");
   const processes = evidence.split("|").slice(1).map(record => {
@@ -183,8 +189,9 @@ function census(root: string) {
       return result;
     });
     if (state === "mapped" || state === "retry") return false;
-    protectedProcesses ??= state.protected;
-    atStage("protected-set-drift", () => requireProof(protectedProcesses === state.protected));
+    const blocking = blockingProtectedProcesses(state.protected);
+    protectedProcesses ??= blocking;
+    atStage("protected-set-drift", () => requireProof(protectedProcesses === blocking));
     return true;
   };
   return (pins?: DisposableStack) => {
