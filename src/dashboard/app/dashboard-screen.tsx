@@ -34,7 +34,7 @@ export function BootFailureNotice({ reason, restart = false, damagedSave = false
   const causeId = useId();
   const message = reason.replace(/\.$/u, "");
   const cause = message.split(/(?<=\.) /u)[0];
-  const summary = restart ? "Quit and reopen Relay" : damagedSave || cause.length > 60 ? "Ask support to check the workspace" : cause;
+  const summary = restart && !damagedSave ? "Quit and reopen Relay" : damagedSave || cause.length > 60 ? "Ask support to check the workspace" : cause;
   const remainder = summary === cause ? reason.slice(summary.length) : ` · ${reason}`;
   const detail = summary === message ? undefined : reason;
   return (
