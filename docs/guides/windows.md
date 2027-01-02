@@ -90,9 +90,15 @@ cannot verify that the profile is closed, close programs using its files and sta
 Live export, restore, schema upgrades, layout migration and account deletion remain unavailable.
 Use fresh state for schema trials and preserve existing folders.
 
-`relay.cmd` is the checkout launcher for managed Windows devices and uses Microsoft Edge. Windows
-x64 runtime staging produces Electron resources. The npm desktop packaging commands target
-macOS. Installer setup and updates require their own release authentication and target-device
-proof. See the
+`relay.cmd` is the checkout launcher for managed Windows devices and uses Microsoft Edge.
+
+## Windows Setup build proof
+
+On Windows x64, `npm run app:package:win` stages the runtime and builds one per-user NSIS
+installer in `dist/windows-package/`. Setup installs Relay in `%LOCALAPPDATA%\Programs\Relay`.
+The workspace stays in `%LOCALAPPDATA%\Relay`.
+
+The unsigned Setup is for CI only. Keep using `relay.cmd` on managed devices until release
+signing and a target-device installation have been verified. See the
 [Windows launcher decision](../decisions/windows-local-launcher.md) and the
 [runtime build notes](../reference/guards-and-tests.md).

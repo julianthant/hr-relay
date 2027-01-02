@@ -84,6 +84,13 @@ observer checks its artifact and the Koffi files bound into that artifact before
 A failed check stops startup or refuses the observation. The Windows test reports staged file and
 byte counts.
 
+`npm run app:package:win` packages these resources with the pinned Electron version. The
+one-click NSIS target keeps `app`, `node` and `relay` together in the resources directory.
+Only the hosted Windows job on Development task pushes permits an unsigned build. Publishing
+is disabled. The native Setup proof builds into `dist/windows-package/` on a disposable
+hosted runner. It checks the manifest, installs silently as a new standard user,
+checks per-user registration and starts the installed app to verify the backend and workspace.
+
 Setup and updates must authenticate the release and protect the installed files through the last
 child exit. This includes Electron itself, its resource selection, `app/package.json` and
 `app/main.mjs`. Windows loads `node.exe` and its DLLs before the first JavaScript check. The launcher

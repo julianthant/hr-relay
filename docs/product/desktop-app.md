@@ -20,7 +20,8 @@ window.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.
-- On Windows the packaged shell starts `node/node.exe` from the app resources. It passes
+- The [Windows Setup proof](../guides/windows.md#windows-setup-build-proof) installs Relay for the current user.
+  The Windows shell starts `node/node.exe` from the app resources. It passes
   `LOCALAPPDATA` to the backend so it can open `%LOCALAPPDATA%\Relay`. The window keeps its
   data, session and backend log in the `electron` folder there. Relay needs an existing folder
   on a local drive and refuses a `--user-data-dir` override. If a program file is missing,
