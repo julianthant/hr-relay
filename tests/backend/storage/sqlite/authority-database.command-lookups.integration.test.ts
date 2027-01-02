@@ -75,7 +75,7 @@ it("reads continuation issuance for several runs without rescanning the journal 
       for (const [index, entry] of cases.entries()) {
         const runs = Number(index % 3 === 0);
         const audit = observed.read(() => h.database.authority.lifecycleJournal.findContinuationIssue(entry.runId, entry.version),
-          { commands: [entry.commandId], audits: [entry.commandId], runs, candidates: 4 * runs });
+          { commands: [entry.commandId], audits: [entry.commandId], runs, resumeValidations: 1, candidates: 4 * runs });
         assert.equal(audit?.request.commandId, entry.commandId);
         assert.ok(audit?.result.kind === "run");
         assert.equal(audit.result.runId, entry.runId);

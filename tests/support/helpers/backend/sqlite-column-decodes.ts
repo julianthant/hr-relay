@@ -12,11 +12,11 @@ import { addCount, emptyCounts, expectStatement, jsonColumns } from "./sqlite-re
 type Parses = Parameters<typeof jsonColumns>[0];
 type Selection = {
   commands: string[]; audits: string[]; runs: number; candidates: number;
-  bindings?: number; manifests?: number; pauses?: number; archive?: boolean; resumes?: number;
+  bindings?: number; manifests?: number; pauses?: number; archive?: boolean; resumeValidations?: number;
 };
 
 function journalBudget(selection: Selection) {
-  const { commands, audits, candidates, runs, archive, manifests = 0, pauses = 0, resumes = 0 } = selection;
+  const { commands, audits, candidates, runs, archive, manifests = 0, pauses = 0, resumeValidations = 0 } = selection;
   const b = emptyCounts();
   if (archive) {
     expectStatement(b, sql.archiveRun, { commands: 118, run_references: 18, history_command_order: 4 }, runs);
@@ -41,7 +41,7 @@ function journalBudget(selection: Selection) {
   addCount(b.parse, "commandId,operation,targetId,requestRunId,resultRunId,resultKind,version,continuationKind,sourceCommandId,continuationOwnerRunId,manifestId,cancellationKind,lifecycleState,gateId,currentNodeKind,claimGeneration,expectedVersion", candidates);
   addCount(b.parse, "id,family,actor_id,parent_id,target_id,request_digest,request_json,state,outcome_json,created_at,updated_at", commands.length);
   addCount(b.parse, "native", audits.length);
-  addCount(b.parse, "outcome_json", resumes);
+  addCount(b.parse, "optional", resumeValidations);
   return b;
 }
 
