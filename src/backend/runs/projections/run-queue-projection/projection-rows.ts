@@ -250,16 +250,23 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle, envelope }: RunRecord, row: PreparedRow): string | undefined {
+function hasInquiry(descriptor: AnyWorkflowDescriptor | undefined) {
+  return descriptor !== undefined && descriptorRuntimeNodes(descriptor).some(node =>
+    node.kind === "transaction" && node.commit.uses.id === "servicenow/submit-inquiry");
+}
+
+function cardLine({ lifecycle }: RunRecord, row: PreparedRow): string | undefined {
   if (partialRetention(row)) return "Partial";
-  const { failure, pauseControl, unresolvedWrite } = row;
-  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
-  if (pauseControl.state === "paused") return undefined;
-  if (envelope.workflow === "oath-upload" && lifecycle.state === "parked-write") return "Check the ticket and PDF in ServiceNow";
-  if (envelope.workflow === "oath-upload" && failure?.code === "RUN_READ_BACK_FAILED") return "File the ServiceNow inquiry by hand";
-  if (lifecycle.state === "parked-write") return "Confirm the save";
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && row.unresolvedWrite) return "Save unclear";
+  if (row.pauseControl.state === "paused") return undefined;
+  if (lifecycle.state === "parked-write") return hasInquiry(row.descriptor) ? "Check the ticket and PDF in ServiceNow" : "Confirm the save";
   if (lifecycle.state === "parked-gate") return gateCardLine(lifecycle.gateId);
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
+  return failedCardLine(row);
+}
+
+function failedCardLine({ failure, descriptor }: PreparedRow) {
+  if (failure?.code === "RUN_READ_BACK_FAILED" && hasInquiry(descriptor)) return "File the ServiceNow inquiry by hand";
   return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
 

@@ -58,6 +58,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/process-eid-page.ts` | Synthetic UCPath transaction page states with exact lookup, pending employee ID and conflicting identity evidence. |
 | `fixtures/process-eid.ts` | Synthetic captured roster, transaction result and task contexts for Process EID. |
 | `fixtures/crm-doc-download.ts` | synthetic verified CRM identities and retained worksheet roster rows |
+| `fixtures/servicenow-page.ts` | Synthetic ServiceNow inquiry form, PDF attachment, Submit callback and navigation for driver and dashboard journeys. |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
 | `helpers/backend/oath-signature-recovery.ts` | Real command kernel for current and stale signer recovery requests. |

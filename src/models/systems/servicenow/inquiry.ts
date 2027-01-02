@@ -11,7 +11,7 @@ export const InquiryTargetSchema = z.strictObject({
   fileName: NamedArtifactFileNameSchema.regex(/\.pdf$/iu),
 });
 export type InquiryTarget = z.output<typeof InquiryTargetSchema>;
-export const InquiryTicketSchema = z.string().regex(/^HRC\d{6,}$/u);
+const InquiryTicketSchema = z.string().regex(/^HRC\d{6,}$/u);
 const SavedDocumentSchema = InquiryTargetSchema.shape.document.omit({ id: true });
 export const InquiryProofSchema = z.strictObject({
   kind: z.literal("operator-attestation"),

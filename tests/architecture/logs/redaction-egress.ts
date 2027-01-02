@@ -155,6 +155,8 @@ export function checkHistoryOrigins(): void {
     ["wire/bootstrap", "workflows[].start.launchModes.stopPoint", "repository-authored"],
     ["wire/bootstrap", "workflows[].start.launchModes.liveInputMode", "repository-authored"],
     ["wire/dashboard-day", "attemptHistory[].endedAt.reason", "repository-authored"],
+    ["wire/daily-records", "rows[].action.staffCheck", "operator-authored"],
+    ["wire/daily-records-export", "[].action.staffCheck", "operator-authored"],
     ["wire/stream-envelope", "payload.attemptHistory[].endedAt.reason", "repository-authored"],
     ["wire/run-detail-section", "payload.notes[].operatorAction.value", "captured-hr-value"],
     ["wire/run-detail-section", "payload.rows[].displayFields[].label", "repository-authored"],
@@ -169,9 +171,11 @@ export function checkHistoryOrigins(): void {
     const violations = auditSurfaceOrigins(REDACTION_SURFACES, remaining);
     assert.equal(violations.length, 1, `${surface}|${path}`);
     assert.match(violations[0] ?? "", /carries no declared origin/u);
-    if (origin === "captured-hr-value") {
-      const moved = REDACTION_SURFACES.filter(candidate => candidate.id === surface).map(candidate => ({ ...candidate, egress: "os-notification" as const }));
-      assert.ok(auditSurfaceOrigins(moved, SURFACE_LEAF_ORIGINS).some(violation => violation.includes(path) && violation.includes("may not carry at all")));
+    if (origin === "repository-authored") continue;
+    for (const egress of ["process-egress", "os-notification"] as const) {
+      const moved = REDACTION_SURFACES.filter(candidate => candidate.id === surface).map(candidate => ({ ...candidate, egress }));
+      assert.ok(auditSurfaceOrigins(moved, SURFACE_LEAF_ORIGINS).some(violation =>
+        violation.startsWith(`${surface} (${egress}) leaf "${path}"`) && violation.includes("may not carry at all")));
     }
   }
 }
