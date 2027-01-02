@@ -7,7 +7,8 @@ import { sameContactName } from "../../../../../src/rules/ucpath/contact-differe
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/source-pages.js";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import { act } from "react";
+import { act, createElement } from "react";
+import * as dropdown from "../../../../../src/dashboard/ds/primitives/dropdown-menu.js";
 import { afterEach, describe, it, vi } from "vitest";
 import { CommandExecutor } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
@@ -364,12 +365,23 @@ describe("a termination whose Submit did not confirm", () => {
   }, 180_000);
 
   it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {
+    const events: string[] = [];
+    const focus = (node = document.activeElement) => node?.getAttribute("aria-label") ?? node?.getAttribute("role") ?? node?.localName;
+    const original = dropdown.DropdownMenu;
+    vi.spyOn(dropdown, "DropdownMenu").mockImplementation(props => createElement(original, {
+      ...props, onOpenChange(open, details) {
+        events.push(`${focus(details.trigger ?? null)} ${open ? "open" : "close"} ${details.reason} focus=${focus()}`);
+        props.onOpenChange?.(open, details);
+      },
+    }));
     const relay = await runWithLostSubmit(lost);
     const saved = lost === "landed" ? [COMPOSITION_RECEIPT] : [];
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
-    await relay.waitFor(confirmDialog, "the failure to be confirmed");
-    assert.match(confirmDialog()?.textContent ?? "", /Relay cannot save this record again/u);
+    const dialog = await relay.waitFor(confirmDialog, "the failure to be confirmed");
+    events.length = 0;
+    dialog.addEventListener("focusScope.autoFocusOnUnmount", () => events.push("dialog focus restoration"));
+    assert.match(dialog.textContent ?? "", /Relay cannot save this record again/u);
     await relay.press(confirmDialog, /^Mark as failed$/u);
     await relay.ends(relay.runId, "failed");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
@@ -379,9 +391,12 @@ describe("a termination whose Submit did not confirm", () => {
     const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
     await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
     await relay.waitFor(() => confirmDialog() === null || undefined, "the confirmed failure to close");
-    const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
+    const trigger = () => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]');
+    const menu = await relay.waitFor(trigger, "More actions");
     await act(async () => { menu.click(); });
-    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun").catch(cause => {
+      throw new Error(`More actions ${JSON.stringify({ events, focus: focus(), sameTrigger: trigger() === menu, expanded: menu.ariaExpanded })}`, { cause });
+    });
     assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
     const parked = relay.stored.parkedWrites();
     await act(async () => { rerun.click(); });
