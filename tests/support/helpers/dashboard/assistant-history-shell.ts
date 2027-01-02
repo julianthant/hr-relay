@@ -195,10 +195,10 @@ export async function editEvidence(client: Pick<ReturnType<typeof assistantHisto
   return { expectedRevision: row.revision, expectedEditToken: row.editToken };
 }
 
-export async function delayedPeerDraft(queued: boolean, detail?: ShellOptions["detail"]) {
+export async function delayedPeerDraft(queued: boolean, detail?: ShellOptions["detail"], commands?: DashboardCommandBinding) {
   const release = Promise.withResolvers<void>();
   let pending = false;
-  const view = await shell(true, undefined, undefined, {
+  const view = await shell(true, commands, undefined, {
     detail,
     draft: async (input, write) => {
       if (input.composer === "Local text") {

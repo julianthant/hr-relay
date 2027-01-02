@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
+import { assistantNeeds } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { CHAT, OTHER, click, confirmEdit, delayedPeerDraft, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
@@ -188,6 +189,46 @@ it("keeps the local draft when a peer saves during the replacement read", async 
   }
 });
 
+it("keeps a newer proposal count during replacement verification", async () => {
+  const { commands, report } = historyFeed(), hold = Promise.withResolvers<void>();
+  let reads = 0, replacing = false;
+  const { view, peerDraft, release, refuse } = await delayedPeerDraft(true, async (id, response) => {
+    if (replacing && id === CHAT && ++reads === 2) await hold.promise;
+    return response;
+  }, commands);
+  const { client, writes } = view.server;
+  const list = client.assistantHistory.bind(client);
+  const summary = vi.spyOn(client, "assistantHistory");
+  try {
+    const { saved } = await refuse();
+    await click('[aria-label="Rename chat Saved chat"]');
+    await click(".hub-chat-open:not([aria-current])");
+    await click(history);
+    const target = ".hub-chat-open:not([aria-current])";
+    expect(document.querySelector(target)?.textContent).toContain("Replace unsaved text with saved text");
+    const start = writes.length, needs = assistantNeeds.get();
+    replacing = true;
+    await click(target);
+    expect(reads).toBe(2);
+    summary.mockImplementationOnce(async signal => ({ ...await list(signal), needsYou: 1 }));
+    await act(async () => report(2));
+    await view.settle();
+    expect(assistantNeeds.get()).toBe(needs + 1);
+    await act(async () => hold.resolve());
+    await view.settle();
+    expect(assistantNeeds.get()).toBe(needs + 1);
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value).toBe(peerDraft.composer);
+    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: peerDraft.draft, composer: peerDraft.composer });
+    expect(writes.slice(start)).toEqual([{ operation: "select", conversationId: CHAT, expectedRevision: saved.revision }]);
+  } finally {
+    hold.resolve();
+    release.resolve();
+    summary.mockRestore();
+    await view.close();
+    assistantNeeds.reportProposals(0);
+  }
+});
+
 it.each(["unchecked", "typed again"] as const)("keeps %s local text on return without offering replacement", async scenario => {
   const { view, peerDraft, release, refuse } = await delayedPeerDraft(true);
   const { client, writes } = view.server;
@@ -230,6 +271,45 @@ it("keeps the sample composer disabled across chat switches without writing", as
     expect(field()?.disabled).toBe(true);
     expect(view.server.writes.slice(start)).toEqual([]);
   } finally { await view.close(); }
+});
+
+it("keeps newer typing when a pending draft is refused after return", async () => {
+  const hold = Promise.withResolvers<void>();
+  const view = await shell(true, undefined, undefined, {
+    draft: async (input, write) => {
+      if (input.composer === "First") await hold.promise;
+      return write();
+    },
+  });
+  const { client, writes } = view.server, peer = view.connect();
+  try {
+    const start = writes.length;
+    const saved = { draft: "Peer draft", composer: "Peer composer" };
+    const change = { operation: "draft", conversationId: CHAT, ...saved } as const;
+    await typeDraft("First");
+    await typeDraft("Later");
+    await switchChats(async () => {
+      expect(await peer.assistantHistoryWrite?.(change)).toMatchObject({ state: "saved" });
+    });
+    const composer = () => document.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value;
+    expect(composer()).toBe("Later");
+    expect(writes.slice(start)).toMatchObject([
+      { operation: "select", conversationId: OTHER }, change, { operation: "select", conversationId: CHAT },
+    ]);
+    await act(async () => hold.resolve());
+    await view.settle();
+    expect(document.querySelector("#hub-shell-assistant")?.textContent).toContain("Chat not saved");
+    expect(composer()).toBe("Later");
+    expect(writes.slice(start + 3)).toEqual([{ operation: "draft", conversationId: CHAT, draft: "First", composer: "First" }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(saved);
+    await switchChats();
+    expect(composer()).toBe("Later");
+    expect(writes.slice(start + 4)).toMatchObject([{ operation: "select", conversationId: OTHER }, { operation: "select", conversationId: CHAT }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(saved);
+  } finally {
+    hold.resolve();
+    await view.close();
+  }
 });
 
 it("keeps newer local typing on return while a draft receipt is held", async () => {
