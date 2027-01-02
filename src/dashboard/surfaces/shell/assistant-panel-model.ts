@@ -98,7 +98,6 @@ async function runStop(stop: () => Promise<void>, generation: { readonly current
   try { await stop(); }
   catch (cause) { if (identity === generation.current) report(failureSentence(cause)); }
 }
-
 function usePanelWork(conversationPort: AssistantConversationPort) {
   const [conversation, setConversation] = useState(() => conversationPort.initial());
   const latest = useRef(conversation);
@@ -124,15 +123,16 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
     pending.current = true; setBusy(true); setError(null);
     setUnsentFile(undefined);
     const identity = generation.current;
+    let completed = false;
     try {
       await work();
-      return identity === generation.current;
+      completed = identity === generation.current;
     } catch (cause) {
       if (onFailed) onFailed(cause);
       else if (identity === generation.current) setError(failureSentence(cause));
-      return false;
     }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
+    return completed;
   }
   return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform, acceptOnce };
 }

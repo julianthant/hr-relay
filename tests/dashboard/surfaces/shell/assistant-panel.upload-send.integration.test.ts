@@ -23,7 +23,6 @@ const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
 const row = { messageId: '10000000-0000-4000-8000-000000000001', message: 'Earlier question', attachments: [] };
 const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
 const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
-
 const ready = (name: string): AssistantFile => ({ id: name, name, status: 'Attached', stage: { state: 'ready', source: new File(['%PDF-1.4'], name) } });
 const staged = (name: string): AssistantStageResult => ({ state: 'staged',
   attachment: { id: crypto.randomUUID(), mediaType: 'application/pdf', name, byteLength: 8, expiresAt: '2099-01-01T00:00:00.000Z' } });
@@ -38,7 +37,6 @@ afterEach(async () => {
 });
 
 type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
-
 async function mountPanel(upload: (name: string) => Promise<AssistantStageResult>, enqueue: Enqueue, activeId: string | null = null,
   files: readonly AssistantFile[] = [ready('a.pdf'), ready('b.pdf')]) {
   const toast = vi.fn(() => 'toast');
@@ -75,7 +73,10 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  const changeAuthority = () => { authority = 'changed'; return show(false); };
+  const changeAuthority = () => {
+    authority = 'changed';
+    return show(false);
+  };
   return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, render, changeAuthority };
 }
 
