@@ -1,3 +1,4 @@
+import type { RunDialogEffects } from "./run-dialog-model.js";
 import { useCallback, useContext, useMemo, useRef, useState, type RefObject } from "react";
 import type { DashboardCommandBinding } from "../../app/dashboard-app-model.js";
 import { useViewNavigation, useViewState } from "../../app/navigation/view-route-model.js";
@@ -27,7 +28,7 @@ export type RunStartLifecycleOptions = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied: ((workflowId: string, count: number, runId?: string) => void) | undefined;
+  onApplied: RunDialogEffects["applied"] | undefined;
   rerunSource: RerunLaunchSource | undefined;
   rerunInputText: string | undefined;
   rerunInOneClick: boolean;

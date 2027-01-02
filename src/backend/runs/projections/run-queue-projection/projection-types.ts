@@ -37,6 +37,7 @@ export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
   readonly authority: ReplayEvidenceSource & {
     earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
+    failedLaunchRetryAvailable?(run: RunRecord): boolean;
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;

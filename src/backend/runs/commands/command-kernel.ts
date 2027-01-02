@@ -16,14 +16,14 @@ import type { NotificationInbox } from "../notifications/inbox.js";
 import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
   commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { isAdmittedUnsettled, replay } from "./command-replay.js";
+import { hasSettledRetry, isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
-import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
+import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry, type RunBasicCommand } from "./run-lifecycle-commands.js";
 import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
-import { executeStartRun, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
+import { assertRetryReady, executeStartRun, parseRetry, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
 import { executeWorkerPoolCommand, type WorkerPoolRuntimeAdoption, workerPoolSerializationKey } from "./worker-pool-commands.js";
 import { executeWriteResolution, validateRecheckNumber, type WriteResolutionExecutor } from "./write-resolution-command.js";
 import type { z } from "zod";
@@ -76,6 +76,7 @@ export interface CommandKernel {
   assistantManifest(): z.infer<typeof AssistantActionManifestSchema>;
   execute(input: unknown, parentCommandId?: string): CommandResult;
   executeStart(input: unknown): Promise<CommandResult>;
+  executeRetry(request: RunBasicCommand, parentCommandId?: string): Promise<CommandResult>;
   executeWorkerPool(input: unknown, planOnly?: boolean): Promise<CommandResult>;
   executeAssistantModelPreference(input: unknown): Promise<CommandResult>;
 }
@@ -112,6 +113,7 @@ function dispatchRun(dependencies: CommandKernelDependencies, repositories: Auth
     case "resume": return executePauseResume(dependencies, repositories, request);
     case "retry":
       repositories.runtimeConfig.requireSettingsCurrent();
+      assertRetryReady(dependencies, repositories, request);
       return executeRetry(dependencies, repositories, request, now);
     case "cancel": return executeCancel(dependencies, repositories, request, { now, finishFencedWrite: true });
     case "delete": return executeDelete(dependencies, repositories, request, now);
@@ -223,6 +225,7 @@ const applyCommand = (dependencies: CommandKernelDependencies, request: CommandR
     const result = dependencies.authority.withAuthorityTransaction((repositories) => {
       preferenceCurrent?.();
       const now = commandTime(dependencies);
+      if (hasSettledRetry(repositories, request, parentCommandId)) return replay(dependencies, repositories, request, now);
       const journalRequest = request;
       const auditId = dependencies.ids.uuid();
       const application = request.family === "ocr-review" || request.family === "start" || request.family === "run" && (request.type === "retry" || request.type === "cancel" || request.type === "resume")
@@ -300,23 +303,24 @@ export function refuseInterruptedStarts(repositories: AuthorityRepositories, clo
   }
 }
 
-function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
+function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize) {
   return {
-    async executeStart(input: unknown): Promise<CommandResult> {
-      const request = StartCommandRequestSchema.parse(input);
+    async executeStart(this: void, input: unknown, intent?: "retry", parentCommandId?: string): Promise<CommandResult> {
+      const request = intent === "retry" ? parseRetry(input) : StartCommandRequestSchema.parse(input);
+      const key = request.family === "start" ? `start:${request.target.startPlanId}` : `retry:${request.target.runId}`;
       if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
-      return withCommandSerialization(`start:${request.target.startPlanId}`, async () => {
+      return withCommandSerialization(key, async () => {
         let admitted = false;
         const assertEffectCurrent = (): true => { dependencies.assistantRevalidate?.(request); return true; };
         try {
           assertEffectCurrent();
-          const replayed = admitCommand(dependencies, request, undefined, assertEffectCurrent);
+          const replayed = admitCommand(dependencies, request, parentCommandId, assertEffectCurrent);
           if (replayed !== undefined) return replayed;
           admitted = true;
           const { scope, needsOcr } = dependencies.authority.withAuthorityTransaction(repositories => {
             return startPreparation(dependencies, repositories, request);
           });
-          if (dependencies.preflight !== undefined) {
+          if (scope !== undefined && dependencies.preflight !== undefined) {
             try {
               await dependencies.preflight.prepare(scope, new AbortController().signal);
             } catch (error) {
@@ -326,9 +330,9 @@ function startCommands(dependencies: CommandKernelDependencies, withCommandSeria
           }
           if (needsOcr) await dependencies.prepareOcrProvider?.(new AbortController().signal);
         } catch (error) {
-          return failCommand(dependencies, error, request, { admitted });
+          return failCommand(dependencies, error, request, { admitted, parentCommandId });
         }
-        return applyCommand(dependencies, request, undefined, assertEffectCurrent);
+        return applyCommand(dependencies, request, parentCommandId, assertEffectCurrent);
       });
     },
   };
@@ -367,6 +371,7 @@ function workerCommands(dependencies: CommandKernelDependencies, withCommandSeri
 
 export function createCommandKernel(dependencies: CommandKernelDependencies): CommandKernel {
   const serialize = createSerialization();
+  const { executeStart } = startCommands(dependencies, serialize);
   return Object.freeze({
     assistantAvailability: () => availability(dependencies),
     assistantManifest: () => assistantManifest(dependencies),
@@ -380,7 +385,8 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       if (Buffer.byteLength(JSON.stringify(request)) > 256 * 1024) throw new Error("command-envelope-size-exceeded");
       return executeSync(dependencies, request, parentCommandId);
     },
-    ...startCommands(dependencies, serialize),
+    executeStart: (input: unknown) => executeStart(input),
+    executeRetry: (request: RunBasicCommand, parentCommandId?: string) => executeStart(request, "retry", parentCommandId),
     executeAssistantModelPreference: (input: unknown) => executePreference(dependencies, input,
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),

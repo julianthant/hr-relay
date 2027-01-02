@@ -110,7 +110,7 @@ function openPool(input: WorkerPoolCompositionInput, state: PoolState, work: Poo
     onChange: onMemberChange,
     onFault: (member, error, pid) => { input.onFault(workerFault(error), { workerId: member.workerId, ...(pid === undefined ? {} : { pid }) }); },
     onStopChannelClosed: (_member, error) => { input.onStopChannelClosed?.(workerFault(error)); },
-  }));
+  }), workflowId => input.database.authority.workerSlots.active(workflowId));
   return { pool, queuedWork };
 }
 function memberTargets(pool: WorkerPool) {
@@ -207,7 +207,7 @@ export function composeWorkerPool(input: WorkerPoolCompositionInput): Readonly<{
   setupRefusal(workflowId: string): WorkerSetupRefusalCode | undefined;
   queuedWorkflows(workflowIds: readonly string[]): readonly string[];
   nextRosterSize(workflowId: string): number;
-  ensureRunning(workflowId: string): Promise<void>;
+  ensureRunning: Demand["ensureRunning"];
   own(work: Promise<void>): void;
 }> {
   const state = poolState(input), { starts, owned, ownedFailures, waiting, own, lifecycle } = state;

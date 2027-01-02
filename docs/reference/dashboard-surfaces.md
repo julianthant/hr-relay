@@ -395,7 +395,7 @@ The run header ends with Search, then a View logs button while Data shows or a V
 
 Data separates key facts Relay cannot serve from key facts that are absent. When the row marks its workflow unavailable and serves no key facts, Data says "Key facts unavailable", or shows the Key facts card with "Unavailable" above the values the steps recorded. When a recorded screenshot cannot be read and Data has nothing else to list, it says "Screenshot unavailable", or "Key facts and screenshot unavailable" when Relay cannot serve the key facts either. Otherwise a run without key facts, recorded values or screenshots says "No data to show", or "No data to show yet" until it ends.
 
-Logs opens instead when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
+Logs opens instead when the worker never started, when a dry-run preview is all the run has, and for a linked step, a timeline step, a log search or an unresolved decision, including a parked write and a decision that arrives while Data shows. An operator's own pause does not count. The chosen view then stays through updates and answered decisions until another run is selected. While Data shows, the feed stays mounted and hidden, so drafts, scroll and streaming continue. While Logs shows, Data keeps its scroll position and loaded screenshots. It releases a screenshot when the run no longer lists it, and all of them when another run is selected or the panel closes. View logs, in the header or in More, returns to the same place in Logs. While a decision waits, it brings the newest waiting step into view and moves focus there. A failed refresh covers both views.
 
 When the day stream resets, the selected run's region stays mounted and shows the loading skeleton.
 The old row, log content and actions disappear. When the same run returns, the panel restores the
@@ -490,8 +490,27 @@ After Relay confirms Cancel, the open Queue waits for a newer version of that ru
 day still shows the old version after five seconds, Relay reloads the day once. It never resends
 Cancel or offers Rerun on the strength of the click alone.
 
-An interrupted run is served as a line without options. Logs end with Run interrupted and its
-time. The run header and the Queue row offer Rerun from the served row actions.
+A run interrupted during execution appears as a line without options. Logs end with Run
+interrupted and its time. The run header and the Queue row offer Rerun from the served row actions.
+
+A run whose worker could not start has status `interrupted` and `failedLaunch: true`.
+Its row retains the reason and the original session after Retry. Run Detail offers the
+versioned `retry-launch` action while the original run is eligible. It never offers Rerun for
+a [failed launch](execution-and-sessions.md#113-capacity-for-a-submitted-start).
+When Start reads back an interrupted launch, it reports that the worker could not start.
+A queued run reports that it is queued without claiming the worker started.
+If Relay can confirm only the saved command, Start reports that it was recorded.
+Rerun says it is queued when Relay verifies the queue entry. A saved command alone gets the same
+recorded notice as Start. Until the worker starts, opening the workflow after
+submission leaves the saved selection alone.
+This keeps the reviewed settings current for Retry. During a Queue refresh, the held Retry form
+stays visible and disabled if the last Queue row offered Retry. When a fresh Queue row withdraws Retry,
+Logs shows the reason without a confirmation form, even if the run revision is unchanged and its Logs
+update is still pending. The reason stays visible through later Queue refreshes.
+
+When Logs shows an earlier attempt, the Queue band and mark follow the latest attempt. The
+Queue row and its open button name the latest state and the attempt on screen. The row labels
+the earlier reason and opens those same Logs. Both numbers follow the day’s attempt menu.
 
 The read-only sample shows an unanswered parked question as a preview: its title, context, findings and
 earlier-run link, without an answer form or buttons.
@@ -1736,8 +1755,8 @@ A Resume or Retry shows the queued-run worker warning instead of the confirmed t
 result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
 worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
-This notice is how a Start learns its worker failed to start, since Start replies before startup; while
-that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
+This notice covers runs still queued after startup settles. While startup is pending, the
+worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens

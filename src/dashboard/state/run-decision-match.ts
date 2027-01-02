@@ -1,7 +1,8 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, failedLaunchSourceMatches,
+  composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay,
   type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
@@ -64,6 +65,8 @@ function matchesRetry(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): 
   if (detail?.childRetry?.kind === "command") return composesTo(facts, envelope, detail.childRetry, { childRetry: detail.childRetry });
   const current = envelope.target.runId === row.runId && envelope.target.expectedVersion.valueOf() === row.rowRevision.valueOf();
   if (row.parent !== null) return current && row.actions.some(action => action.kind === "command" && action.command === "retry" && action.expectedVersion === row.rowRevision);
+  if (row.failedLaunch) return failedLaunchSourceMatches(row, envelope.target) && row.actions.some(action =>
+    action.kind === "command" && action.key === "retry-launch" && composesTo(facts, envelope, action, { retryRow: row }));
   if (batchRetry !== undefined) return current;
   return current && failure?.recovery !== undefined && failure.recovery.expectedVersion === row.rowRevision;
 }
@@ -169,7 +172,8 @@ export function replayMatches(facts: RunDecisionFacts, envelope: DashboardComman
   if (envelope.family === "gate" || matchesDecision(facts, envelope) || replaysHeldWrite(facts, envelope)) return true;
   if (envelope.family !== "run" || envelope.type !== "retry" || facts.detail === undefined) return false;
   return childRetrySourceMatches(facts.detail, envelope.target)
-    || facts.detail.rowRevision === facts.row.rowRevision && batchMemberRetrySourceMatches(facts.row, envelope.target);
+    || facts.detail.rowRevision === facts.row.rowRevision && (batchMemberRetrySourceMatches(facts.row, envelope.target)
+      || failedLaunchSourceMatches(facts.row, envelope.target));
 }
 
 function settledStillShows(facts: RunDecisionFacts, envelope: DashboardCommandRequest): boolean {

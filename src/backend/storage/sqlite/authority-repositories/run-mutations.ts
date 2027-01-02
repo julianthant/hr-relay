@@ -1,3 +1,4 @@
+import { consumeLaunchFailure } from "../launch-failure-transition.js";
 import { z } from "zod";
 import { RunRecordSchema, runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { RunClaimTokenSchema, type RunClaimToken } from "../../../../models/run/worker.js";
@@ -28,6 +29,9 @@ function target(request: TargetRequest, claim: RunClaimToken | undefined): RunMu
 
 function transition(connection: RunMutationConnection, input: unknown): Mutation {
   const request = RunTransitionRequestSchema.parse(input);
+  if (request.lifecycle.state === "terminal" && request.lifecycle.launchFailure !== undefined && !consumeLaunchFailure(input)) {
+    throw new Error("launch-failure-authorization-required");
+  }
   if (request.lifecycle.state === "terminal"
     && (request.lifecycle.outcome === "done" || request.lifecycle.outcome === "failed")) {
     throw new Error(
@@ -39,6 +43,11 @@ function transition(connection: RunMutationConnection, input: unknown): Mutation
     if (claim && current.pause?.state === "requested" && lifecycle.state === "parked-write" && current.envelope.startAt
       && renewedPark(connection, current, lifecycle)) {
       return RunRecordSchema.parse({ ...current, lifecycle, pause: { ...current.pause, state: "paused", pausedAt: now } });
+    }
+    if (lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined) {
+      if (current.lifecycle.state !== "queued" || current.version !== lifecycle.launchFailure.queuedVersion
+        || current.envelope.parent !== undefined || current.envelope.startAt !== undefined) throw new Error("launch-failure-run-mismatch");
+      return RunRecordSchema.parse({ ...current, lifecycle, version: current.version + 1, updatedAt: now });
     }
     return RunRecordSchema.parse({ ...current, lifecycle });
   });

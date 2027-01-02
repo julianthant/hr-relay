@@ -71,11 +71,14 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 
 export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
   if (unconfirmed === undefined) return null;
+  const { failedLaunchRetry, replay, replaying } = unconfirmed;
+  const sentence = failedLaunchRetry ? "Retry not confirmed yet" : "Answer not confirmed yet";
+  const replayLabel = failedLaunchRetry ? "Send the same Retry again" : "Send the same answer again";
   return <div data-log-notices className="relative z-1 shrink-0 border-b border-ui-stroke px-4">
     <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
-      <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
-      {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"
-        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={unconfirmed.replay} />}
+      <RunFact icon={replaying && <Spinner />}><span role="status">{replaying ? "Pending" : sentence}</span></RunFact>
+      {replay && !replaying && <IconButton size="sm" variant="ghost" label={replayLabel}
+        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={replay} />}
     </div>
   </div>;
 }

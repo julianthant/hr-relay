@@ -81,6 +81,7 @@ function bodyOf(input: BodyInput): LogPanelBody {
     afterStep: id => id === lastStepId && dryRunPreviewShown(preview) ? <div className="col-start-2 mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
     timeNote: timeNoteFor(input.duoWait, input.waitStepId, input.row.updatedAt),
     summary: summaryOf(input.row),
+    failedLaunch: input.row.failedLaunch === true,
     trailingContent: lastStepId === undefined && dryRunPreviewShown(preview) ? <div className="mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
   };
 }

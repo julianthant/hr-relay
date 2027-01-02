@@ -1,6 +1,7 @@
 import { testProcessImport } from "../../compiled-process.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
-import { WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT } from "../../fixtures/phase1c-contract-fixtures.js";
+import { atomicWriteCheckpoint } from "../timeline-write-fixture.js";
+import { WRITE_INTENT_ATTEMPTING, WRITE_ATTEMPT, ATOMIC_WRITE_COMMIT, LEDGER_PAYLOAD, SPAN_OUTBOX_PAYLOAD } from "../../fixtures/phase1c-contract-fixtures.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { writeFenceFixtureInput } from "../write-fence-fixture.js";
 
@@ -108,4 +109,18 @@ export async function attemptingOwnedWrite(h: Pick<Awaited<ReturnType<typeof own
   const stored = h.database.authority.writeIntents.get(intent.writeIntentId);
   if (stored === undefined || stored.status !== "attempting") throw new Error("fixture-write-fence-missing");
   return stored;
+}
+
+export async function commitOwnedWrite(database: Awaited<ReturnType<typeof ownedWorkerLifetimeFixture>>["database"], run: RunRecord) {
+  const intent = await attemptingOwnedWrite({ database, fence: async input => database.authority.writeIntents.fenceAttempt(input) }, run);
+  const owned = database.authority.runs.get(run.envelope.runId);
+  if (!owned) throw new Error("fixture-write-owner-missing");
+  const owner = { writeIntentId: intent.writeIntentId, workflowId: intent.workflowId, itemId: intent.itemId, runId: owned.envelope.runId,
+    traceId: owned.envelope.traceId, attempt: intent.runAttempt, bindingProofDigest: intent.bindingProofDigest };
+  const commit = { ...ATOMIC_WRITE_COMMIT, writeIntentId: intent.writeIntentId, generation: intent.generation,
+    transaction: { ...LEDGER_PAYLOAD, ...owner, configFingerprint: owned.envelope.configFingerprint, fencedAt: intent.fencedAt,
+      instance: owned.envelope.resolvedInstance.ucpath },
+    committedSpan: { ...SPAN_OUTBOX_PAYLOAD, ...owner } };
+  database.writes.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
+    descriptorVersion: owned.envelope.descriptorVersion, contractFingerprint: owned.envelope.contractFingerprint });
 }

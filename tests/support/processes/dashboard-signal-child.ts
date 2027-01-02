@@ -186,6 +186,7 @@ try {
   }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
   const observeStop: NonNullable<NonNullable<Parameters<typeof composeDashboardApplication>[0]["workerProcess"]>["spawn"]> = (request, spawn) => {
+    if (existsSync(join(barrier, "worker-unavailable"))) return spawn({ ...request, command: join(workspace, "missing-worker") });
     const port = spawn(request);
     const onWorkerMessage: typeof port.onWorkerMessage = listener => {
       port.onWorkerMessage(message => {

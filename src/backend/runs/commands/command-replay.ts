@@ -5,6 +5,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
+import type { SubmittedStart } from "./run-worker-capacity.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { notificationCommandReceipt } from "./notification-commands.js";
 import { z } from "zod";
@@ -18,6 +19,26 @@ const ProtectedSettingsReplayVerificationSchema = ProtectedSettingsReadbackSchem
 
 export function commandAudit(repositories: AuthorityRepositories, request: CommandRequest) {
   return repositories.commandAudits.findByCommand(request.commandId);
+}
+
+export function hasSettledRetry(repositories: AuthorityRepositories, request: CommandRequest, parentCommandId?: string): boolean {
+  if (request.family !== "run" || request.type !== "retry") return false;
+  repositories.commands.assertIdentity(request, parentCommandId);
+  return commandAudit(repositories, request) !== undefined;
+}
+
+export function createdByStart(repositories: AuthorityRepositories, { request, result }: SubmittedStart) {
+  const source = repositories.commands.get(request.commandId);
+  const audit = commandAudit(repositories, request);
+  const plan = repositories.startPlans.get(request.target.startPlanId);
+  if (source?.family !== "start" || result.state !== "applied" || result.commandId !== request.commandId
+    || audit?.result.state !== "applied" || plan?.consumedBy?.commandId !== request.commandId
+    || plan.workflowId !== request.target.workflowId || canonicalJsonStringify(source) !== canonicalJsonStringify(request)
+    || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(request)
+    || canonicalJsonStringify(audit.result) !== canonicalJsonStringify(result)) throw new Error("launch-failure-start-mismatch");
+  const created = new Set(audit.versionChanges.flatMap(({ target, before, after }) =>
+    target.family === "run" && before === 0 && after === 1 ? [target.runId] : []));
+  return result.affectedTargets.flatMap(target => target.family === "run" && created.has(target.runId) ? [target.runId] : []);
 }
 
 export function parkedCheckSnapshot(repositories: AuthorityRepositories, source: CommandRequest) {

@@ -1,5 +1,5 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import { plural } from "../shared/status/format.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queuePauseLabel, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
@@ -176,18 +176,19 @@ export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
-  batch, bandStatus, need, outcome = surface.outcome, facts = rowFacts(surface),
+  batch, latest, need, outcome = surface.outcome, facts = rowFacts(surface),
 }: {
   batch?: QueueBatch;
-  bandStatus?: QueueStatus;
+  latest?: Readonly<{ surface: QueueSurfaceWire; need?: MemberNeed }>;
   need?: MemberNeed;
   outcome?: QueueBusinessOutcome;
   facts?: readonly RowFact[];
 } = {}) {
-  const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
+  const status = batch === undefined ? rowStatus(surface, need) : dsStatusOf(batch.status);
   const texts = batch === undefined ? statusLine(surface, status, { need, outcome: facts.some(fact => fact.value === outcome?.label) ? undefined : outcome }) : [];
   return {
-    badge: markPresentation(surface, status, batch),
+    badge: latest === undefined ? markPresentation(surface, status, batch)
+      : markPresentation(latest.surface, rowStatus(latest.surface, latest.need), undefined),
     facts,
     steps: batch === undefined && status === "running" ? stepsPresentation(need?.person ?? surface) : undefined,
     status,

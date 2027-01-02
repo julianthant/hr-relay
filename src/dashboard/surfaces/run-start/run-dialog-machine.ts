@@ -3,6 +3,7 @@ import type { RerunValuesSnapshot } from "../../../models/dashboard/rerun-values
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import type { RunDialogEffect, RunDialogEffects, RunDialogEvent, RunDialogState, RunDialogStep, RunStartStage } from "./run-dialog-model.js";
+import { launchReceipt } from "./run-launch-readback.js";
 import { runDialogTransition } from "./run-dialog-transition.js";
 import { catalogText, heldFingerprint, initialRunDialogState, stillSubmitting } from "./run-dialog-state.js";
 import { sourceFailure } from "./run-source-failure.js";
@@ -64,7 +65,9 @@ function runEffect(machine: Machine, fx: RunDialogEffects, effect: RunDialogEffe
       break;
     case "feedback": if (machine.outcome !== undefined) fx.feedback(machine.outcome);
       break;
-    case "applied": fx.applied(effect.workflowId, effect.count, effect.workerStartup, effect.runId); break;
+    case "applied":
+      fx.applied(effect.workflowId, effect.count, effect.runId, launchReceipt(machine.outcome));
+      break;
     case "close-dialog": fx.closeDialog(); break;
     case "check-warnings": {
       const { request } = effect;

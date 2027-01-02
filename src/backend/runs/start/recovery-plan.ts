@@ -3,6 +3,8 @@ import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-rec
 import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
 import { authenticateDelegationGroup, currentDelegationManifests } from "../../storage/sqlite/delegation-authority.js";
 import { prepareDelegationRetry } from "../../storage/sqlite/delegation-retry-authority.js";
+import { failedLaunchRetryAvailable } from "../lifecycle/failed-launch.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { CanonicalRecoverRunRequestSchema, CanonicalRetrySourceRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { retainedCheckpoint, validateRunContinuation, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -18,6 +20,16 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 
 import { validateCompletedTransactionContinuations } from "./transaction-continuation.js";
 export { validateCompletedTransactionContinuations } from "./transaction-continuation.js";
+
+export function authorizeLaunchRetry(repositories: AuthorityRepositories, run: RunRecord, descriptor: AnyWorkflowDescriptor,
+  request: { sourceCommandId?: string; commandId: string }) {
+  const source = request.sourceCommandId === undefined ? undefined : repositories.commands.get(request.sourceCommandId);
+  if (source?.family !== "run" || source.type !== "retry" || source.requestedBy !== LOCAL_OPERATOR_ACTOR_ID
+    || source.target.runId !== run.envelope.runId || source.target.expectedVersion !== run.version
+    || request.commandId !== lifecycleCommandId("operator-retry", source.commandId)) return false;
+  assertCanonicalRunCommandScope(repositories, source);
+  return failedLaunchRetryAvailable(repositories, run, descriptor);
+}
 
 export function assertRunRecoveryCommandScope(repositories: AuthorityRepositories, sourceCommandId: string | undefined) {
   if (sourceCommandId === undefined) throw new RunContinuationRefusedError("run-recovery-command-scope-unavailable");
@@ -36,7 +48,7 @@ export function planRunRecovery(repositories: AuthorityRepositories, descriptor:
 
 export function isInterruptedRerunSource(repositories: Pick<AuthorityRepositories, "failures" | "writeIntents">, run: RunRecord): boolean {
   const state = run.lifecycle;
-  return state.state === "terminal" && (state.outcome === "interrupted" || state.outcome === "failed"
+  return state.state === "terminal" && state.launchFailure === undefined && (state.outcome === "interrupted" || state.outcome === "failed"
     && state.failureId !== undefined && repositories.failures.get(state.failureId)?.code === "RUN_INTERRUPTED_BY_CRASH")
     && !repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked");
 }
@@ -99,7 +111,7 @@ function requireRecoverySource(repositories: AuthorityRepositories, descriptor: 
   if (current === undefined || repositories.deletedRuns.get(run.envelope.runId) !== undefined
     || canonicalJsonStringify(current) !== canonicalJsonStringify(run))
     throw new RerunRefusedError("source-stale", "Checkpoint recovery source authority changed.");
-  if (run.lifecycle.state !== "terminal" || !["failed", "interrupted", ...(intent === "delegated-retry" ? ["cancelled"] : [])].includes(run.lifecycle.outcome))
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure !== undefined || !["failed", "interrupted", ...(intent === "delegated-retry" ? ["cancelled"] : [])].includes(run.lifecycle.outcome))
     throw new RerunRefusedError("invalid-state", "Checkpoint recovery requires a failed or interrupted source.");
   if (run.envelope.workflow !== descriptor.id || run.envelope.descriptorVersion !== descriptor.version
     || run.envelope.contractFingerprint !== descriptor.contractFingerprint)

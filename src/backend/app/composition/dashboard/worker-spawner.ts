@@ -56,16 +56,20 @@ export function profileCleanup(input: WorkerPoolCompositionInput, { profileId, c
   return { settleProfiles, removeProfiles };
 }
 
+function spawnWorkerChild(request: WorkerSpawnRequest) {
+  try {
+    return spawnChildProcess(request.command, [...request.args], {
+      cwd: request.cwd, env: request.environment, stdio: ["inherit", "inherit", "inherit", "ipc"],
+    });
+  } catch (cause) { throw new WorkerPoolError("WORKER_START_FAILED", { cause }); }
+}
+
 export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
   logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
   services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
-    const child = spawnChildProcess(request.command, [...request.args], {
-      cwd: request.cwd,
-      env: request.environment,
-      stdio: ["inherit", "inherit", "inherit", "ipc"],
-    });
+    const child = spawnWorkerChild(request);
     let workerMessage: (message: unknown) => void = () => undefined;
     let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {

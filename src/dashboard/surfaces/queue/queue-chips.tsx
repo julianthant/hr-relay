@@ -8,7 +8,7 @@ import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
 import { StatusBadge } from "../shared/status/status.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { groupQueueAttempts } from "./queue-items-model.js";
+import { groupQueueAttempts, queueAttemptNumber } from "./queue-items-model.js";
 import { type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import type { RunLink } from "./queue-row-model.js";
 
@@ -48,26 +48,22 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
   const [open, setOpen] = useState(false);
   const group = item ?? groupQueueAttempts([surface])[0];
   const attempts = group.attempts;
-  const dayNumber = (runId: string): number => {
-    const number = group.dayNumberByRunId.get(runId);
-    if (number === undefined) throw new Error(`queue run has no day number: ${runId}`);
-    return number;
-  };
-  const attemptLabel = `Attempt ${dayNumber(surface.runId)}`;
+  const selectedNumber = queueAttemptNumber(group, surface.runId);
+  const attemptLabel = `Attempt ${selectedNumber}`;
   if (attempts.length < 2) {
     return <Tooltip content={attemptLabel}>
-      <span className="inline-flex h-6 shrink-0 items-center px-1.5 text-caption text-ui-muted">#{dayNumber(surface.runId)}</span>
+      <span className="inline-flex h-6 shrink-0 items-center px-1.5 text-caption text-ui-muted">#{selectedNumber}</span>
     </Tooltip>;
   }
   return <DropdownMenu open={open} onOpenChange={setOpen}>
     <Tooltip content={attemptLabel}><DropdownMenuTrigger asChild><BareButton type="button" aria-label={`Attempts for ${title}`} onClick={event => event.stopPropagation()}
       className={cn("inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption text-ui-muted hover:bg-ui-hover hover:text-ui-primary", dsFocus)}>
-      #{dayNumber(surface.runId)}<ChevronDown aria-hidden className="size-3" />
+      #{selectedNumber}<ChevronDown aria-hidden className="size-3" />
     </BareButton></DropdownMenuTrigger></Tooltip>
     <DropdownMenuContent side="bottom" align="start" aria-label={`Attempts for ${title}`} className="w-56 max-w-[calc(100vw-16px)]" onClick={event => event.stopPropagation()}>
       <DropdownMenuRadioGroup value={selectedRunId ?? String(surface.runId)} onValueChange={id => { onSelect(id); setOpen(false); }}>
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>
-          <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span>
+          <span className="text-caption tabular-nums text-ui-muted">#{queueAttemptNumber(group, attempt.runId)}</span>
           {attempt.workflowUnavailable === true && <span className="truncate">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
           <StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
         </DropdownMenuRadioItem>)}

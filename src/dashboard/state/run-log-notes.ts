@@ -1,3 +1,4 @@
+import type { QueueSurfaceWire } from "../../models/dashboard/projection.js";
 import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
@@ -99,9 +100,24 @@ const RUN_DECISION_STEP_ID = "run-decision";
 export function runDecisionStep(decision: RunDetailWire["decision"], lastTime: string | undefined): readonly LogStep[] {
   if (decision === undefined || decision.type === "member-failed") return [];
   const time = lastTime ?? "—";
-  const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message: decision.title }
+  const launchEnded = decision.type === "failed-retryable" && decision.options.length === 0;
+  const message = launchEnded && decision.context ? `${decision.title}. ${decision.context}` : decision.title;
+  const entry: LogEntry = decision.type === "cancelling" || decision.type === "stalled" || launchEnded
+    ? { kind: "note", id: RUN_DECISION_STEP_ID, time, message }
     : { kind: "decision", id: RUN_DECISION_STEP_ID, time, decision: { title: decision.title, state: "held", served: decision } };
   return [{ id: RUN_DECISION_STEP_ID, time, title: decision.title, header: false, ...(decision.type === "stalled" ? { interrupted: true } : {}), entries: [entry] }];
+}
+
+export function reconcileLaunchRetry(steps: readonly LogStep[], row: QueueSurfaceWire): readonly LogStep[] {
+  if (!row.failedLaunch || row.actions.some(action => action.kind === "command" && action.command === "retry"
+    && action.key === "retry-launch" && action.expectedVersion === row.rowRevision)) return steps;
+  return steps.flatMap(step => {
+    const entry = step.entries[0];
+    const served = entry?.kind === "decision" ? entry.decision.served : undefined;
+    return step.id === RUN_DECISION_STEP_ID && served?.type === "failed-retryable"
+      && served.options.some(option => option.send.via === "row-action" && option.send.actionKey === "retry-launch")
+      ? runDecisionStep({ ...served, options: [] }, step.time) : [step];
+  });
 }
 
 export function identityRefusalReason(cause: unknown): string {

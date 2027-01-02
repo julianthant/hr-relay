@@ -9,11 +9,12 @@ import type { DashboardClient } from "../../../../src/dashboard/client/index.js"
 import { advanceQueueRevision } from "../../../../src/models/dashboard/queue-revision.js";
 import { deriveTraceId } from "../../../../src/rules/identity/identifiers.js";
 import { StartPlanWireSchema } from "../../../../src/models/dashboard/start-plan.js";
-import { verifyRunLaunchReadback } from "../../../../src/dashboard/surfaces/run-start/run-launch-readback.js";
-import { createRunLaunchService } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
+import { launchReceipt, verifyRunLaunchReadback } from "../../../../src/dashboard/surfaces/run-start/run-launch-readback.js";
+import { createRunLaunchService, runLaunchAppliedToast } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DashboardDayWireSchema, QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
+import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 
 const disposers: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of disposers.splice(0)) await dispose(); });
@@ -37,7 +38,77 @@ const planIdentityError = (error: unknown) => {
   return true;
 };
 
+async function completeQueued(w: Awaited<ReturnType<typeof setup>>, runId: string) {
+  const run = w.h.database.authority.runs.get(runId);
+  assert.ok(run);
+  w.h.world.probeResults.push(absentProbeEvidence(w.h.clock.now().toISOString()));
+  assert.equal((await w.h.execute(run)).state, "done");
+}
+
 describe("Start enqueue verification through the actual command and day transports", () => {
+  it("keeps a queued Start distinct from a worker that has begun", async () => {
+    const w = await setup();
+    const plan = w.h.proposal();
+    const outcome = await w.launch.submit(w.launch.prepareFinal(plan), w.binding, plan);
+    assert.equal(outcome.kind, "confirmed");
+    assert.equal(launchReceipt(outcome), "queued");
+    assert.equal(w.h.queueRoots.length, 1);
+  });
+
+  it.each(["none", "queued", "done"] as const)("records Start after cancellation before claim with companion %s", async other => {
+    const w = await setup();
+    const plan = await w.launch.preview({ workflowId: w.h.descriptor.id, dryRun: true, browserMode: "headless", captureBrowserScreenshots: false,
+      submissions: other === "none" ? [{ eid: WRITE_FIXTURE_EID }] : [{ eid: "10812346" }, { eid: WRITE_FIXTURE_EID }] });
+    const accepted = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    w.client.executeCommand = async input => {
+      const reply = await w.h.client.executeCommand(input);
+      accepted.resolve();
+      await release.promise;
+      return reply;
+    };
+    const started = w.launch.submit(w.launch.prepareFinal(plan), w.binding, plan);
+    try {
+      await accepted.promise;
+      const roots = w.h.queueRoots;
+      assert.equal(roots.length, other === "none" ? 1 : 2);
+      const first = w.h.database.authority.runs.get(roots[0].runId);
+      assert.ok(first?.lifecycle.state === "queued");
+      assert.equal(first.claimGeneration, 0);
+      const cancelled = await w.h.client.executeCommand({ commandId: w.h.ids.uuid(), requestedAt: w.h.clock.now().toISOString(), requestedBy: "local-operator",
+        source: "queue", family: "run", type: "cancel", target: { runId: first.envelope.runId, expectedVersion: first.version } });
+      assert.equal(cancelled.state, "applied");
+      const ended = w.h.fresh(first);
+      assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "cancelled");
+      assert.equal(ended.claimGeneration, 0);
+      if (other === "done") await completeQueued(w, roots[1].runId);
+      if (other === "queued") assert.equal(w.h.database.authority.runs.get(roots[1].runId)?.lifecycle.state, "queued");
+    } finally { release.resolve(); }
+    const outcome = await started;
+    assert.equal(outcome.kind, "confirmed");
+    const receipt = launchReceipt(outcome);
+    assert.equal(receipt, "recorded");
+    for (const rerun of [false, true]) assert.equal(runLaunchAppliedToast({ count: plan.planned.length, rerun, receipt }).title, "Start recorded");
+    assert.equal(w.h.queueRoots.length, plan.planned.length);
+    for (const { runId } of w.h.queueRoots) {
+      assert.deepEqual(w.h.database.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+    }
+  });
+
+  it("confirms execution when the new run completes before its Start reply is read back", async () => {
+    const w = await setup();
+    w.client.executeCommand = async input => {
+      const reply = await w.h.client.executeCommand(input);
+      await completeQueued(w, w.h.queueRoots[0].runId);
+      return reply;
+    };
+    const plan = w.h.proposal(undefined, undefined, true);
+    const outcome = await w.launch.submit(w.launch.prepareFinal(plan), w.binding, plan);
+    assert.equal(outcome.kind, "confirmed");
+    const receipt = launchReceipt(outcome);
+    assert.equal(receipt, "confirmed");
+    assert.equal(runLaunchAppliedToast({ count: 1, rerun: false, receipt }).title, "Run started");
+  });
+
   it("verifies the served named reference when a preview leaves the version to the server", async () => {
     const w = await setup();
     const request = { workflowId: w.h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun: true, browserMode: "headless", captureBrowserScreenshots: false,

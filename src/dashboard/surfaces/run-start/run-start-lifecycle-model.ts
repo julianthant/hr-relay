@@ -71,7 +71,7 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
       return commandAttemptView(sent).view === "unknown" ? await lookUpStart(command, lookup) ?? sent : sent;
     },
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
-    applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
+    applied: (workflowId, count, runId, receipt) => options.onApplied?.(workflowId, count, runId, receipt),
     closeDialog: () => onOpenChange(false),
   };
 }

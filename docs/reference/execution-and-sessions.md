@@ -926,9 +926,38 @@ reuses a free worker before starting a new one.
 items request no capacity.
 
 Start replies once its enqueue commits; its capacity step runs after the reply, so the response
-never waits for preflight or a member's ready handshake. A startup that then fails leaves the
-workflow with failed worker cards or no worker, which the dashboard's sticky queued-run notice reports,
-and reaches the supervisor fault log through the capacity's detached-failure report. While any capacity
+never waits for preflight or a member's ready handshake. The supervisor reports a detached startup
+failure even after Start replies.
+
+A Duo setup refusal keeps the run queued. Queue and Logs show the setup problem until
+the worker starts again. Replaying Start for queued work can restart a stopped member
+of the current roster. The original command keeps its run targets and recorded result.
+
+When Preflight blocks launch or every attempted worker fails before readiness, Relay checks
+that the roster has settled and no worker can poll the workflow. A retired worker blocks
+settlement only while its custody is uncertain. Relay records a failed launch
+only for an unchanged, never-claimed root created by that Start. The session, consumed plan,
+command and applied audit must match. A source-bound continuation, a held save, a changed
+run, uncertain worker custody or deferred capacity leaves the existing recovery path in charge.
+When the failed startup also carried a Check, Relay first restores the original park through
+the Check's authenticated lifecycle path. A separate fresh Start can then settle as interrupted.
+Every affected Check needs its exact restoration journal and parked intent. If restoration
+cannot be confirmed, the fresh Start stays queued.
+
+The interrupted run stores the Start command ID, queued version and failure reason. It has
+no worker completion or receipt. Queue and Logs verify both the original Start audit and
+the terminal transition before reporting a failed launch. Missing evidence refuses the read.
+Start replay returns the same targets. Only an explicit Retry can create the successor.
+Relay verifies the original command, lifecycle evidence, workflow and configuration, then
+prepares fresh readiness evidence for the failed-launch Retry before opening the enqueue
+transaction. The transaction rechecks authority and readiness before creating a successor.
+A blocked check leaves the interrupted run in place. Replaying the same Retry returns its
+recorded outcome without new readiness probes. Bulk Retry follows the same checks for
+each run and keeps each command bound to its original batch. Retry keeps the original
+session. Any later attempt for the same workflow and item closes Retry on the original
+run, even in another session or after deletion.
+
+While any capacity
 step for a workflow is unsettled, that workflow's members that are not live are served as starting and
 its queued rows carry no no-worker flag, so the notice appears only once startup has settled as failed.
 The worker pool owns the detached step: stopping the pool for shutdown or logout closes starts, aborting a

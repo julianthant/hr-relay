@@ -9,7 +9,7 @@ import { RerunValuesSnapshotSchema, type RerunValuesSnapshot } from "../../../mo
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { DashboardClient } from "../../client/index.js";
 import { launchPlanIdentityMismatch, previewPlan } from "./run-launch-plan-check.js";
-import { verifyRunLaunchReadback, type LaunchVerificationPlan } from "./run-launch-readback.js";
+import { verifyRunLaunchReadback, type launchReceipt, type LaunchVerificationPlan } from "./run-launch-readback.js";
 import { START_DOOR_ABSENCE } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { WorkflowBootstrapPrimitive } from "../shell/shell-model.js";
@@ -183,7 +183,10 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   });
 }
 
-export function runLaunchAppliedToast({ count, rerun }: Readonly<{ count: number; rerun: boolean }>) {
+export function runLaunchAppliedToast({ count, rerun, receipt }: Readonly<{ count: number; rerun: boolean; receipt: ReturnType<typeof launchReceipt> }>) {
+  if (receipt === "interrupted") return { tone: "warning" as const, title: count === 1 ? "The worker could not start" : "A worker could not start" };
+  if (receipt === "recorded") return { tone: "info" as const, title: "Start recorded" };
   if (rerun) return { tone: "success" as const, title: "Rerun queued" };
+  if (receipt === "queued") return { tone: "success" as const, title: count === 1 ? "Run queued" : `${String(count)} runs queued` };
   return { tone: "success" as const, title: count === 1 ? "Run started" : `${String(count)} runs started` };
 }

@@ -14,7 +14,7 @@ const { setup, text, button, press, reachChecks, checkbox, fill, mount, cleanup 
 afterEach(cleanup);
 
 describe("mounted Rerun uses source authority and the ordinary launch host", () => {
-  it("a lost response closes the dialog as started, with one command and one new run", async () => {
+  it("a lost response confirms the saved Start without claiming a queued rerun", async () => {
     const h = await setup();
     const source = await h.completeSource();
     await mount(h, source);
@@ -22,7 +22,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     h.loseResponse();
     await press("Start live run");
     await vi.waitFor(() => assert.equal(document.querySelector('[role="dialog"]') === null, true), { timeout: 10_000 });
-    assert.match(text(), /Rerun queued/u);
+    assert.match(text(), /Start recorded/u);
+    assert.doesNotMatch(text(), /Rerun queued|Run started/iu);
     assert.doesNotMatch(text(), /not confirmed|readback|Replay/iu);
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 2);
@@ -49,7 +50,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     await press("Rerun source");
     await act(async () => release());
     assert.equal(document.querySelector('[role="dialog"]') !== null, true, "the late reply does not close the reopened dialog");
-    assert.doesNotMatch(text(), /Rerun queued|not confirmed|readback|Replay/iu);
+    assert.doesNotMatch(text(), /Rerun queued|Start recorded|not confirmed|readback|Replay/iu);
     assert.equal(window.sessionStorage.length, 0);
     await press("Next");
     await press("Start live run");
@@ -79,7 +80,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     assert.equal(h.authoritySnapshot(), before);
   });
 
-  it("closes as started when the day omits the exact plan origin and the start is recorded", async () => {
+  it("confirms only the saved Start when the day omits the exact plan origin", async () => {
     const h = await setup(); const source = await h.completeSource();
     const client = { ...h.client, dashboardDay: async (day: string) => {
       const snapshot = await h.client.dashboardDay(day);
@@ -91,7 +92,8 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
     await vi.waitFor(() => assert.equal(document.querySelector('[role="dialog"]') === null, true), { timeout: 10_000 });
     assert.equal(h.queueRoots.length, 2);
     assert.equal(h.finalCommands.length, 1);
-    assert.match(text(), /Rerun queued/u);
+    assert.match(text(), /Start recorded/u);
+    assert.doesNotMatch(text(), /Rerun queued|Run started/iu);
   });
   for (const replacement of ["client", "actor", "day ABA"] as const) {
     it(`${replacement === "actor" ? "does not close or toast from" : "closes as started from"} a late Start after ${replacement} replacement`, async () => {
@@ -111,6 +113,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
       if (replacement === "actor") {
         assert.equal(document.querySelector('[role="dialog"]') !== null, true);
         assert.equal(text().includes("Rerun queued"), false);
+        assert.equal(text().includes("Start recorded"), false);
       } else {
         await vi.waitFor(() => assert.equal(document.querySelector('[role="dialog"]') === null, true), { timeout: 10_000 });
         assert.match(text(), /Rerun queued/u);

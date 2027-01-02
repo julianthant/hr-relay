@@ -5,7 +5,7 @@ import type { CommandResult, RunWorkerStartupFailure } from "../../../rules/comm
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import type { CommandAttemptView } from "../../app/commands/command-outcome.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
-import type { LaunchFinalCommand } from "./run-launch-readback.js";
+import type { launchReceipt, LaunchFinalCommand } from "./run-launch-readback.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 
 export type RunStartStage = "Input" | "Steps" | "Start";
@@ -111,7 +111,7 @@ export type RunDialogEffects = Readonly<{
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
   submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean, unanswered: (waiting: boolean) => void) => Promise<CommandOutcome>;
   feedback: (outcome: CommandOutcome) => void;
-  applied: (workflowId: string, count: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
+  applied: (workflowId: string, count: number, runId: string | undefined, receipt: ReturnType<typeof launchReceipt>) => void;
   closeDialog: () => void;
   checkWarnings: () => Promise<RerunWarningWire>;
   autoStart: () => void;

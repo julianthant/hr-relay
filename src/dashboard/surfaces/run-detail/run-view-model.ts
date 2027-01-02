@@ -29,7 +29,7 @@ export function waitingDecisions(steps: readonly LogStep[]): readonly Readonly<{
     ? [{ key: JSON.stringify([step.id, entry.id, entry.decision.writeKey, entry.decision.attempt, entry.decision.served?.type]), stepId: step.id }] : []));
 }
 
-type ViewState = Readonly<{ view: RunView; seen: ReadonlySet<string>; previewed?: boolean; linked?: string; arrival?: DecisionArrival }>;
+type ViewState = Readonly<{ view: RunView; seen: ReadonlySet<string>; openedLogs?: boolean; linked?: string; arrival?: DecisionArrival }>;
 
 const FIRST_VIEW: ViewState = { view: "data", seen: new Set() };
 
@@ -51,13 +51,13 @@ export function useRunViewState(epoch: object, identity: string | undefined) {
   return owner.current;
 }
 
-export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined, previewOnly: boolean, shared?: ReturnType<typeof useRunViewState>) {
+export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined, openOnLogs: boolean, shared?: ReturnType<typeof useRunViewState>) {
   const [held, setHeld] = useState(() => shared?.current ?? FIRST_VIEW);
   const waiting = waitingDecisions(steps);
-  const opened: ViewState = previewOnly && !held.previewed ? { ...held, previewed: true, view: "logs" } : held;
+  const opened: ViewState = openOnLogs && !held.openedLogs ? { ...held, openedLogs: true, view: "logs" } : held;
   const state = nextView(opened, waiting, linkedStepId);
   if (state !== held) setHeld(state);
-  if (shared !== undefined) shared.current = { view: state.view, seen: state.seen, previewed: state.previewed, linked: state.linked };
+  if (shared !== undefined) shared.current = { view: state.view, seen: state.seen, openedLogs: state.openedLogs, linked: state.linked };
   return {
     view: state.view, arrival: state.arrival, waitingStepId: waiting.at(-1)?.stepId,
     show: (view: RunView) => setHeld(current => ({ ...current, view })),

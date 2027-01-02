@@ -32,7 +32,12 @@ function fail(detail: string, state: RunWorkerStartupFailure["state"], cause?: u
     cause === undefined ? undefined : { cause });
 }
 
-type CapacitySource = Pick<CommandRequest, "commandId" | "requestedAt" | "requestedBy" | "source">;
+export type SubmittedStart = Readonly<{
+  request: Extract<CommandRequest, { family: "start" }>;
+  result: Extract<CommandResult, { affectedTargets: unknown }>;
+}>;
+
+type CapacitySource = Pick<CommandRequest, "commandId" | "requestedAt" | "requestedBy" | "source"> & { submitted?: SubmittedStart };
 
 function continuationRun(authority: AuthorityRepositories, runId: string, includeCancelledParents: boolean): RunRecord | undefined {
   const run = authority.runs.get(runId);
@@ -46,7 +51,7 @@ type CapacityDependencies = {
   authority: AuthorityRepositories;
   clock: Pick<Clock, "now">;
   nextRosterSize(workflowId: string): number;
-  ensureRunning(workflowId: string): Promise<void>;
+  ensureRunning(workflowId: string, submitted?: SubmittedStart): Promise<void>;
   own: (work: Promise<void>) => void;
   reportDetachedFailure: (error: Error) => void;
   startupPendingChanged: () => void;
@@ -109,7 +114,7 @@ function capacityStartup(deps: CapacityDependencies) {
         target: { workflowId, expectedVersion: deps.authority.workerPools.get(workflowId)?.version ?? 0 }, payload: { desiredWorkers } }, true);
       if (outcome.state !== "applied" && outcome.state !== "already-applied") fail(`worker plan did not apply: ${JSON.stringify(outcome)}`, "refused");
     }
-    try { await deps.ensureRunning(workflowId); }
+    try { await deps.ensureRunning(workflowId, request.submitted); }
     catch (error) {
       if (error instanceof RunWorkerStartupError) throw error;
       const detail = planned && !(error instanceof WorkerSetupRefusedError) ? "the planned worker did not start"
@@ -156,7 +161,8 @@ export function createRunWorkerCapacity(deps: CapacityDependencies) {
         if (startPlan.shape === "preview" || startPlan.planned.length === 0) return;
       }
       if (result.state === "already-applied" && !queuedWorkflows(result).includes(workflowId)) return;
-      await ensureContinuation(workflowId, request, 1, result.state === "already-applied");
+      const source = request.family === "start" && result.state === "applied" ? { ...request, submitted: { request, result } } : request;
+      await ensureContinuation(workflowId, source, 1, result.state === "already-applied");
     },
   });
 }

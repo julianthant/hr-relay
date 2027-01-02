@@ -7,6 +7,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../state/run-log-adapter.js";
+import { reconcileLaunchRetry } from "../../../state/run-log-notes.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
@@ -24,7 +25,6 @@ type Row = LogSelection["row"];
 type Binding = ReturnType<typeof useDashboardCommandBinding>;
 export const dryRunPreviewShown = (preview: DryRunPreview | undefined): preview is DryRunPreview =>
   preview?.state === "available" || preview?.state === "unavailable" && preview.reason !== "preview-not-completed";
-
 export const reviewSectionAvailable = (snapshot: RunLogSnapshot | undefined): boolean => snapshot?.detail.availableSections.includes("review") === true;
 
 function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
@@ -40,12 +40,13 @@ function withFindings({ steps, ucpathFindings }: RunLogProjection): readonly Log
     entry.kind === "decision" && entry.id === stepId ? { ...entry, decision: { ...entry.decision, findings: presentation } } : entry) });
 }
 
-function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row): RunLogProjection {
+function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row, presentationRow: Row | undefined): RunLogProjection {
   if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
   const timeline = snapshot.detail.outcome.state === "terminal" ? logs.timeline
     : runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status);
-  return { ...logs, steps: withoutRepeatedFacts(withFindings(logs)), timeline };
+  const steps = withoutRepeatedFacts(withFindings(logs));
+  return { ...logs, steps: presentationRow === undefined ? steps : reconcileLaunchRetry(steps, presentationRow), timeline };
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
@@ -69,13 +70,12 @@ function setupProblemOf(row: Row): string | undefined {
 }
 
 export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm | undefined, initialStepId: string | undefined) {
-  const client = useDashboardClient();
-  const { row } = selection;
+  const client = useDashboardClient(), { row } = selection;
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, row.runId), [client, row.runId]);
   const binding = useDashboardCommandBinding();
   const resource = useRunWiring(client, selection, binding, confirm);
-  const { snapshot, projection: logs } = resource;
-  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
+  const { snapshot, projection: logs } = resource, presentationRow = binding?.authority.dayState.day.state === "loaded" ? row : selection.heldLogRow;
+  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row, presentationRow), [snapshot, logs, row, presentationRow]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
   const shown = useMemo((): ClaimedLogView => snapshot === undefined ? projection : currentView(projection, row, snapshot.detail, duoWait),
@@ -123,8 +123,9 @@ function placeCommand(steps: readonly LogStep[], entryId: string | undefined, co
   return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
 }
 
-function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"]): UnconfirmedAnswer | undefined {
-  return command?.state === "uncertain" || command?.replaying ? { replay, replaying: command.replaying } : undefined;
+function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"], failedLaunch: boolean): UnconfirmedAnswer | undefined {
+  if (command === undefined || (command.state !== "uncertain" && !command.replaying)) return undefined;
+  return { replay, replaying: command.replaying, failedLaunchRetry: failedLaunch && command.envelope.type === "retry" };
 }
 
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
@@ -163,7 +164,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId, sample),
     [steps, blocked, writable, sample, rerun, failure?.failureId]);
   const { command, commandEntryId, replay } = resource;
-  const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
+  const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay, row.failedLaunch === true), [command, replay, row.failedLaunch]);
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
     : { state: command.state, feedback: command.feedback }),
     [visibleSteps, commandEntryId, command]);
@@ -189,7 +190,6 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
 }
 
 export type RunCommands = ReturnType<typeof useRunCommands>;
-
 export function useRunLinks(selection: LogSelection, onAction: DashboardActionHandler | undefined, onReview: (() => void) | undefined, snapshot: RunLogSnapshot | undefined) {
   const linkedRuns = useMemo(() => linkedRunEntries(selection.row), [selection.row]);
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);

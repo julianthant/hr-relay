@@ -14,6 +14,11 @@ export function batchMemberRetrySourceMatches(row: QueueSurfaceWire, target: Act
     && row.status === "failed" && lookupBatchId(row) !== undefined;
 }
 
+export function failedLaunchSourceMatches(row: QueueSurfaceWire, target: ActionTarget): boolean {
+  return row.runId === target.runId && row.rowRevision.valueOf() === target.expectedVersion.valueOf()
+    && row.parent === null && row.status === "interrupted" && row.failedLaunch === true;
+}
+
 export function batchMemberRetryAction(row: QueueSurfaceWire): CommandAction | undefined {
   if (!batchMemberRetrySourceMatches(row, { runId: row.runId, expectedVersion: row.rowRevision })) return undefined;
   return row.actions.find((action): action is CommandAction => action.kind === "command" && action.command === "retry"

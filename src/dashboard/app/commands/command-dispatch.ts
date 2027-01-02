@@ -10,7 +10,7 @@ import { composeRename, composeRetry, composeRunLifecycle } from "./command-comp
 import { composeParkedCheck, composeReferenceRowChoice, composeWorkbookRowChoice, composeWriteDecision } from "./command-compose-writes.js";
 
 export { verifyShellCommandEffect } from "./command-effect.js";
-export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches } from "./retry-source.js";
+export { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, failedLaunchSourceMatches } from "./retry-source.js";
 export { composeStopWorkerCommand, composePlanWorkerCountCommand, composeSpawnWorkerCommand } from "./worker-command-dispatch.js";
 
 export type IdentityGatePayload = Extract<RunDetailSectionResponse, { section: "identity-gate" }>["payload"];
@@ -29,7 +29,7 @@ export interface CommandContext {
   readonly parkedWrite?: ParkedWriteDetailWire | undefined;
   readonly childRetry?: RunDetailWire["childRetry"];
   readonly batchMemberRetry?: QueueSurfaceWire;
-  readonly queueMemberRetry?: QueueSurfaceWire | undefined;
+  readonly retryRow?: QueueSurfaceWire | undefined;
   readonly transactionId?: string | undefined;
   readonly workbookWrite?: RunWorkbookWritesWire["operations"][number];
   readonly workbookAnswer?: Extract<CommandRequest, { type: "resolve-workbook-row" }>["payload"];

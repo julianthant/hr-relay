@@ -64,7 +64,7 @@ function warningSource(request: WarningRequest): WarningSource {
 }
 
 function validateSourceState({ repositories, descriptor, source, run }: WarningSource) {
-  if (run.lifecycle.state !== "terminal" || !["done", "failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome)) {
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.launchFailure !== undefined || !["done", "failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome)) {
     throw new RerunRefusedError("invalid-state", "Rerun requires a finished source. Active runs with uncertain writes must wait.");
   }
   const freshStart = run.lifecycle.outcome !== "done" && source.failureCorrection === undefined && source.gateCorrection === undefined;

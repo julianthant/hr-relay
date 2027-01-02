@@ -118,6 +118,14 @@ function assistantCatalogControls(controls: string, enabled: boolean) {
   return { assistantArgs, setAssistantCatalog };
 }
 
+function workerLaunchControls(controls: string) {
+  const unavailable = join(controls, "worker-unavailable");
+  return {
+    breakWorkerLaunch() { writeFileSync(unavailable, ""); },
+    repairWorkerLaunch() { rmSync(unavailable); },
+  };
+}
+
 export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void | Promise<void>;
 
 async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
@@ -180,7 +188,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }));
   let running = await launch();
   const failure = join(controls, "fail-ucpath");
-  return { ...running.session, setAssistantCatalog, contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { ...running.session, setAssistantCatalog, ...workerLaunchControls(controls),
+    contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     restart: async () => {
       await running.close();
       running = await launch();

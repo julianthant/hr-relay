@@ -68,3 +68,40 @@ for (const detailWorkflowMatches of [true, false]) it(detailWorkflowMatches
   assert.equal((await verifyShellCommandEffect(client, f.DAY.day, command, CommandResultSchema.parse({ ...reply,
     affectedTargets: [{ family: "run", runId: row.runId }, { family: "run", runId: f.RUN_2 }, { family: "run", runId: row.itemId }] }))).state, "mismatch");
 });
+
+it("permits only a served Retry for a never-started root and checks the successor after the action disappears", async () => {
+  const root = QueueSurfaceWireSchema.parse({ ...row, status: "interrupted", failedLaunch: true, session: ordinarySession,
+    actions: [{ key: "retry-launch", kind: "command", command: "retry", label: "Retry", expectedVersion: 3,
+      icon: "retry", intent: "primary", placement: ["footer", "menu"] }] });
+  const action = root.actions[0];
+  assert.ok(action?.kind === "command");
+  const target = { runId: root.runId, expectedVersion: root.rowRevision };
+  const scope = { actorId: "local-operator", source: "run-detail", retryRow: root } as const;
+  const composed = composeCommandRequest(action, target, scope);
+  assert.ok(composed.state === "ready");
+  const command = CommandRequestSchema.parse(composed.request);
+  assert.equal(command.type, "retry");
+  for (const change of [{ failedLaunch: undefined }, { actions: [] },
+    { rowRevision: 4, actions: [{ ...action, expectedVersion: 4 }] }, { workflowUnavailable: true }]) {
+    const retryRow = QueueSurfaceWireSchema.parse({ ...root, ...change });
+    assert.equal(composeCommandRequest(action, target, { ...scope, retryRow }).state, "refused");
+  }
+  assert.equal(composeCommandRequest({ ...action, label: "Again" }, target, scope).state, "refused");
+  const original = RunDetailWireSchema.parse({ ...f.DETAIL, runId: root.runId, rowRevision: 3,
+    header: { ...f.DETAIL.header, runId: root.runId, workflowId: root.workflowId, parentRunId: undefined, status: "interrupted", attempt: 1 } });
+  const next = RunDetailWireSchema.parse({ ...original, runId: f.RUN_2, rowRevision: 1,
+    header: { ...original.header, runId: f.RUN_2, retryOf: root.runId, status: "queued", attempt: 2 } });
+  const replacement = QueueSurfaceWireSchema.parse({ ...row, session: ordinarySession, runId: f.RUN_2, rowRevision: 1, attempt: 2,
+    status: "queued", endedAt: { state: "absent", reason: "queued" }, actions: [] });
+  const reply = CommandResultSchema.parse({ state: "applied", commandId: command.commandId,
+    affectedTargets: [root, replacement].map(value => ({ family: "run", runId: value.runId })) });
+  const verify = async (source: typeof root, successor: typeof replacement) => {
+    const client = { ...createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("unexpected read"); } }),
+      runDetail: async (id: string) => id === root.runId ? original : next,
+      dashboardDay: async () => DashboardDayWireSchema.parse({ ...f.DAY, queueSurfaces: [{ ...source, actions: [] }, successor] }) };
+    return (await verifyShellCommandEffect(client, f.DAY.day, command, reply)).state;
+  };
+  assert.equal(await verify(root, replacement), "matched");
+  assert.equal(await verify(QueueSurfaceWireSchema.parse({ ...root, failedLaunch: undefined }), replacement), "mismatch");
+  assert.equal(await verify(root, QueueSurfaceWireSchema.parse({ ...replacement, itemId: f.RUN_2 })), "mismatch");
+});

@@ -100,8 +100,8 @@ function admissionOwnerForSharedPaths(kernel: ts.SourceFile): ts.ArrowFunction |
   if (helpers.length !== 2 || starts.length !== 1 || escapedHelper || helperCalls.length !== 4
     || admissionOwner === undefined || !ts.isArrowFunction(admissionOwner)
     || syncOwner === undefined || !ts.isArrowFunction(syncOwner) || starts[0].body === undefined) return undefined;
-  if (!sharedEntryOrder(compactSource(syncOwner.body), compactSource(starts[0].body))) return undefined;
-  const expectedCalls = ["dependencies,request,parentCommandId,preferenceCurrent", "dependencies,request,undefined,assertEffectCurrent"].sort();
+  if (!sharedEntryOrder(compactSource(syncOwner.body), compactSource(starts[0].body), compactSource(kernel))) return undefined;
+  const expectedCalls = ["dependencies,request,parentCommandId,preferenceCurrent", "dependencies,request,parentCommandId,assertEffectCurrent"].sort();
   for (const name of ["admitCommand", "applyCommand"]) {
     const actual = helperCalls.filter(call => call.expression.getText(kernel) === name).map(argumentsOf).sort();
     if (JSON.stringify(actual) !== JSON.stringify(expectedCalls)) return undefined;
@@ -109,11 +109,13 @@ function admissionOwnerForSharedPaths(kernel: ts.SourceFile): ts.ArrowFunction |
   return admissionOwner;
 }
 
-function sharedEntryOrder(syncText: string, startText: string): boolean {
-  return syncText.includes("constreplayed=admitCommand(dependencies,request,parentCommandId,preferenceCurrent);if(replayed!==undefined)returnreplayed;")
+function sharedEntryOrder(syncText: string, startText: string, kernel: string): boolean {
+  return kernel.includes('executeStart:(input:unknown)=>executeStart(input),executeRetry:(request:RunBasicCommand,parentCommandId?:string)=>executeStart(request,"retry",parentCommandId),')
+    && syncText.includes("constreplayed=admitCommand(dependencies,request,parentCommandId,preferenceCurrent);if(replayed!==undefined)returnreplayed;")
     && syncText.endsWith("returnapplyCommand(dependencies,request,parentCommandId,preferenceCurrent);}")
-    && startText.includes("constreplayed=admitCommand(dependencies,request,undefined,assertEffectCurrent);if(replayed!==undefined)returnreplayed;admitted=true;")
-    && startText.includes("returnapplyCommand(dependencies,request,undefined,assertEffectCurrent);")
+    && startText.includes("constreplayed=admitCommand(dependencies,request,parentCommandId,assertEffectCurrent);if(replayed!==undefined)returnreplayed;admitted=true;")
+    && startText.includes("returnfailCommand(dependencies,error,request,{admitted,parentCommandId});")
+    && startText.includes("returnapplyCommand(dependencies,request,parentCommandId,assertEffectCurrent);")
     && startText.indexOf("awaitdependencies.preflight.prepare(scope,newAbortController().signal)") > startText.indexOf("admitted=true;")
     && startText.indexOf("returnapplyCommand(") > startText.indexOf("awaitdependencies.preflight.prepare(");
 }
