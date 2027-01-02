@@ -562,7 +562,10 @@ unavailable rather than looking like a successful receipt.
 ## Run and Rerun
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
-and current workflow. When a route restores Start for a selected workflow, the initial draft uses that workflow’s defaults. Reopening an edited draft keeps its edits and reports Draft kept. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
+and current workflow. When a route restores Start for a selected workflow, the initial draft uses
+that workflow’s defaults. Reopening an edited Start draft for the same workflow keeps its edits and
+shows **Draft kept**. Rerun loads the earlier run’s inputs and clears the pending Start notice.
+Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
@@ -614,6 +617,7 @@ PDF documents or parent-only delegation.
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. A malformed saved row stays visible with its own
 problem, including when two worksheets share a row label, and the remaining valid rows still start.
+Closing Start or changing the row source cancels a pending saved-row read and its retries. Reopening Start reads the rows again.
 The final Start stage repeats the skipped count with each skipped row's label and reason at the end of the form.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
@@ -797,7 +801,11 @@ When one read of the list fails after a good one, the rows stay with their actio
 the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover. An open failure appears in the panel's status region, with focus and unread state
+closes the popover. When a run opens, the dashboard requests focus on its main region.
+If the main region already has focus when the popover closes, it keeps focus.
+If the operator moves to another control such as Search before the next frame, focus stays there.
+The request leaves focus in an open dialog or menu and cannot move it into a replacement dashboard.
+An open failure appears in the panel's status region, with focus and unread state
 preserved for another attempt. Each refusal updates the same mounted status region, including repeated
 refusals with identical text. An enabled recovery notice without a destination announces a refusal.
 While a row is opening, activating it again does nothing. If Settings
@@ -822,7 +830,7 @@ without opening Settings. Clear all skips the warning while the condition is sti
 People with one displayed name count as different people when the server's `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
 Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. When only the workflow label is known, the same failure folds only within its own run. Unread failures and waits, and every notice still waiting on the operator, sit under
-Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
+Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover. Focus returns to the bell unless it has already moved elsewhere. A ping uses
 the shared toast; the bell opens the inbox.
 
 The mounted inbox reads the canonical notification snapshot and resolves targets through the typed client. Read state is persisted by the notification command owner. The search adapter reads cross-date results.
@@ -883,7 +891,9 @@ Declared requirements stay visible when the open-session list is empty.
 The assistant starts closed and opens through its launcher or keyboard shortcut. Opening focuses
 the available composer, the account action or a panel control. Escape, Close and the shortcut return
 focus from the panel to the launcher. The floating panel leaves the dashboard available. The launcher
-counts unread priority notifications and open Assistant proposals.
+counts unread priority notifications and open Assistant proposals. Its icon shows the current chat's
+running turn, then briefly its success or failure. Hiding the panel or opening History keeps that
+mark. Changing chats clears it, and the next chat shows only its own turns.
 
 The launcher floats over the queue, Logs and Spreadsheets in the same place. Drag it, or move it with
 the arrow keys while it has focus; press Home or drop it near its corner to return it.
@@ -1175,6 +1185,9 @@ failed check with no remedy shows Failed alone. Opening a Fix does not repair an
 off until every check was read and none failed. An Account remedy follows the requested control
 if it loads later and the operator has left focus alone. Returning from Account reads readiness
 again and requires an explicit Start, with the current step selection and Rerun source retained.
+Closing or hiding the dialog, or starting a newer check, cancels the readiness, settings and workflow
+reads still in progress. A check request already sent is not cancelled. If the settings or workflow
+read fails before that request, Relay cancels the other one and shows the first failure.
 
 Test OCR and Clear run history have no dashboard control. Storage repairs itself at startup before
 ordinary runtime admission; Settings rendering performs no repair or backup, and automatic backup

@@ -5,6 +5,8 @@ import { afterEach, it, vi } from "vitest";
 import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../../src/dashboard/app/workflow-sources.js";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_BUDGET_MS, SETTINGS_READ_DEADLINE_MS } from "../../../../src/dashboard/client/read-deadline.js";
 import { useDashboardClient } from "../../../../src/dashboard/state/client-context-model.js";
 import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
@@ -35,13 +37,22 @@ const uncertain = "The run may have started, check the Queue first";
 const savedRows = () => [...dialog()?.querySelectorAll('table[aria-label="Saved spreadsheet rows"] tbody tr') ?? []].map(row => row.textContent);
 const hireRow = `People · Row 2${JOURNEY_HIRE_EMAIL}`;
 
-async function chooseHireRoster(relay: Pick<Session, "press" | "waitFor">, firstRow = hireRow) {
+async function chooseRehire(relay: Pick<Session, "press" | "waitFor">) {
   await relay.press(() => document, /^Start run$/u);
   await relay.press(dialog, /^Onboarding$/u);
   const mode = await relay.waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="radio"][name^="Hire mode-"][value="rehire"]'), "Rehire");
   await act(async () => { mode.click(); });
+  return mode;
+}
+
+async function pickHireRoster(relay: Pick<Session, "waitFor">) {
   await relay.waitFor(() => buttonsIn(document).find(node => node.textContent === "Add spreadsheet" && !node.disabled), "the saved roster picker");
   await chooseReference("Hire roster");
+}
+
+async function chooseHireRoster(relay: Pick<Session, "press" | "waitFor">, firstRow = hireRow) {
+  const mode = await chooseRehire(relay);
+  await pickHireRoster(relay);
   await relay.waitFor(() => savedRows()[0] === firstRow ? true : undefined, "the saved hire row");
   assert.ok(mode.isConnected && mode.checked);
 }
@@ -282,6 +293,89 @@ it("keeps the first default worksheet, its rows and its plan when a newer worksh
 
     await startSavedHire(relay, trace, { roster: { ...roster, expectedVersion }, name: "People", email: JOURNEY_HIRE_EMAIL });
   } finally {
+    await screen.dispose();
+  }
+}, 180_000);
+
+const READ_RETRY_WAITS_MS = BOUNDED_READ_BUDGET_MS - BOUNDED_READ_ATTEMPTS * SETTINGS_READ_DEADLINE_MS;
+
+function holdFirstRowsRead(origin: string, libraryId: string) {
+  const rowsPath = `/api/v1/workbooks/${encodeURIComponent(libraryId)}`;
+  const reads: (AbortSignal | null | undefined)[] = [];
+  const starts: string[] = [];
+  const diagnostics: string[] = [];
+  const release = Promise.withResolvers<void>();
+  const decoded = Promise.withResolvers<void>();
+  const client = createDashboardClient({ baseUrl: origin, surface: () => "queue", fetchImpl: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    if (/^\/api\/v1\/(?:start-plans|commands)(?:\/|$)/u.test(pathname)) {
+      starts.push(pathname);
+      throw new TypeError("This journey never starts a run");
+    }
+    if (pathname === "/api/v1/debug/errors" && typeof init?.body === "string") diagnostics.push(init.body);
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    const rowsRead = pathname === rowsPath && search === "" && (init?.method ?? "GET") === "GET";
+    if (!rowsRead || reads.push(init?.signal) > 1) return fetch(url, { ...init, headers });
+    await release.promise;
+    const busy = Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic busy spreadsheet", retryable: true }, { status: 503 });
+    const json = busy.json.bind(busy);
+    busy.json = () => json().finally(() => decoded.resolve());
+    return busy;
+  } });
+  return { client, reads, starts, decoded: decoded.promise, release: release.resolve,
+    rowDiagnostics: () => diagnostics.filter(body => /workbook/iu.test(body)) };
+}
+
+it("cancels the saved rows read when Start closes before the rows arrive and reads them again on reopen", async () => {
+  const relay = await world.open(undefined, capturedAt);
+  relay.worker.removeDuoSetup();
+  const roster = await relay.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
+    rows: [[JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null]] });
+  const held = holdFirstRowsRead(relay.origin, roster.libraryId);
+  const screen = createDashboardAppMount();
+  try {
+    window.history.replaceState(null, "", `/?day=${queueDay}`);
+    await screen.mountSurface(held.client, createElement(DashboardApp));
+    await loadLazyPages();
+    await chooseRehire(relay);
+    await pickHireRoster(relay);
+    const pending = await relay.waitFor(() => held.reads[0], "the saved rows read");
+    assert.equal(held.reads.length, 1);
+    assert.equal(pending.aborted, false);
+    assert.deepEqual(savedRows(), []);
+
+    await relay.press(dialog, /^Close$/u);
+    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+    assert.equal(pending.aborted, true, "closing Start cancels its pending saved rows read");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      held.release();
+      await held.decoded;
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(READ_RETRY_WAITS_MS); });
+    vi.useRealTimers();
+    assert.equal(held.reads.length, 1);
+    assert.ok(dialog() === null, "Start stays closed after the late saved rows reply");
+    assert.doesNotMatch(document.body.textContent ?? "", /Could not read/u);
+    assert.deepEqual(held.rowDiagnostics(), []);
+
+    const mode = await chooseRehire(relay);
+    await relay.waitFor(() => savedRows()[0] === hireRow ? true : undefined, "the saved hire row after reopening");
+    assert.ok(mode.isConnected && mode.checked);
+    assert.deepEqual(savedRows(), [hireRow]);
+    assert.doesNotMatch(message(), /Could not read/u);
+    assert.equal(held.reads.length, 2);
+    assert.equal(held.reads[1]?.aborted, false);
+    assert.deepEqual(held.rowDiagnostics(), []);
+    assert.deepEqual(held.starts, []);
+    assert.deepEqual([relay.stored.startReceipts(), relay.stored.startOutcomes(), relay.stored.runs()], [[], [], []]);
+    assert.deepEqual([relay.stored.writes(), relay.stored.writeAttempts()], [[], []]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    vi.useRealTimers();
+    held.release();
     await screen.dispose();
   }
 }, 180_000);

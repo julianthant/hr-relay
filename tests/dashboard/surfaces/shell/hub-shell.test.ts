@@ -5,13 +5,16 @@ import { createRoot } from "react-dom/client";
 import { shortcutPlatforms } from "../../../support/fixtures/dashboard/shortcut-platforms.js";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
+import { AssistantPanel } from "../../../../src/dashboard/surfaces/shell/assistant-panel.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { assistantActivity, assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type AssistantQueries } from "../../../../src/dashboard/client/index.js";
+import { useAssistantController } from "../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import type { AssistantTurn } from "../../../../src/dashboard/surfaces/assistant/assistant-model.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
@@ -20,11 +23,15 @@ import { createPersonPreferences } from "../../../../src/dashboard/state/person-
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
+function shellClient() {
+  const { app } = createFixtureBff();
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+}
+
 const withAsk = (shell: ReturnType<typeof createElement>) => createElement(TooltipProvider, null, createElement(ToastProvider, null, shell, createElement(AssistantLauncher)));
 
 it("keeps the served assistant closed until requested and preserves its close and reopen controls", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
@@ -83,8 +90,7 @@ it("displays the total from unread priority notifications and open assistant pro
 });
 
 it("opens the assistant with the saved shortcut and stops opening it after removal", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   assistantOpen.set(false);
   const preferences = createPersonPreferences("preview");
   const host = document.body.appendChild(document.createElement("div"));
@@ -98,9 +104,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
   const resizeListeners = () => added.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener);
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
-      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false,
-      })) }))));
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }))));
     assert.deepEqual(resizeListeners(), []);
     await press("j");
     assert.equal(expanded(), "true");
@@ -133,8 +137,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
 });
 
 it("returns focus to the button when the shortcut closes the panel, and leaves focus that is outside it", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   assistantOpen.set(false);
   const host = document.body.appendChild(document.createElement("div"));
   const outside = document.body.appendChild(document.createElement("input"));
@@ -185,9 +188,7 @@ it("reads the chat history and model preference at load, the history once more o
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const },
-      children: createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false,
-      })) }) })));
+      children: createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
@@ -235,8 +236,7 @@ it("reads the chat history and model preference at load, the history once more o
 
 it("announces rename and delete only after the chat port acknowledges them and keeps the chat and its session on a failure", async () => {
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   let chats: readonly HubChat[] = [{ id: "kept", title: "Kept chat", minutes: 0, group: "Today" }, { id: "other", title: "Other chat", minutes: 0, group: "Today" }];
   const held: { settle: () => void; fail: (error: Error) => void; done: Promise<void> }[] = [];
   const hold = (apply: () => void) => {
@@ -252,9 +252,7 @@ it("announces rename and delete only after the chat port acknowledges them and k
   const button = (label: string) => { const found = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`); assert.ok(found, label); return found; };
   const submit = () => { const found = document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]'); assert.ok(found); return found; };
   try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      chatsPort: port, settingsOpen: false,
-    })) })));
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { chatsPort: port, settingsOpen: false })) })));
     await act(async () => button("History").click());
     assert.equal(document.activeElement === host.querySelector('.hub-slot-title'), true, "opening History keeps the focus in the panel");
     await act(async () => button("Delete chat Kept chat").click());
@@ -281,24 +279,38 @@ it("announces rename and delete only after the chat port acknowledges them and k
 it("shows launcher activity during a turn and briefly after settlement", () => {
   vi.useFakeTimers();
   try {
-    assistantActivity.report("waiting");
+    assistantActivity.report("waiting", undefined);
     assert.equal(assistantActivity.get(), "thinking");
-    assistantActivity.report("confirming");
+    assistantActivity.report("confirming", "waiting");
     assert.equal(assistantActivity.get(), "working");
-    assistantActivity.report("settled");
+    assistantActivity.report("settled", "confirming");
     assert.equal(assistantActivity.get(), "done");
     vi.advanceTimersByTime(2400);
     assert.equal(assistantActivity.get(), undefined);
+
+    const leaveWaiting = assistantActivity.report("waiting", undefined);
+    assistantActivity.report("settled", undefined);
+    assert.equal(assistantActivity.get(), undefined, "another chat's idle report is not a completion");
+    const leaveDone = assistantActivity.report("settled", "waiting");
+    leaveWaiting();
+    assert.equal(assistantActivity.get(), "done", "a stale release keeps the newer mark");
+    vi.advanceTimersByTime(1200);
+    const leaveFailed = assistantActivity.report("failed", "waiting");
+    leaveDone();
+    vi.advanceTimersByTime(1200);
+    assert.equal(assistantActivity.get(), "error", "the replaced timer and release leave the newer mark");
+    leaveFailed();
+    assert.equal(assistantActivity.get(), undefined);
+    assert.equal(vi.getTimerCount(), 0);
   } finally {
-    assistantActivity.report("settled");
+    assistantActivity.report("settled", undefined);
     vi.useRealTimers();
   }
 });
 
 it.each(shortcutPlatforms)("dispatches the default and saved assistant keys on $platform", async ({ platform, modifier, assistant }) => {
   const system = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   const preferences = createPersonPreferences("preview");
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -330,5 +342,58 @@ it.each(shortcutPlatforms)("dispatches the default and saved assistant keys on $
     host.remove();
     assistantOpen.set(false);
     system.mockRestore();
+  }
+});
+
+it("keeps the launcher mark with the chat panel that reported the turn", async () => {
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  vi.useFakeTimers();
+  const client: AssistantQueries = { async assistantRespond() { throw new Error("unexpected send"); } };
+  const toast = () => "toast";
+  function Harness({ chat, turn, shown }: { chat: string; turn: AssistantTurn; shown: boolean }) {
+    const served = useAssistantController(client, "profile", { shellMounted: false, toast });
+    return createElement(AssistantPanel, {
+      key: chat, controls: { shown }, conversationPort: { initial: () => ({ id: chat, title: chat, files: [] }) },
+      served: { ...served, state: { ...served.state, turn } },
+    });
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const mark = () => {
+    const icon = host.querySelector("[data-assistant-launcher] svg");
+    assert.ok(icon, "the launcher shows an icon");
+    return icon.getAttribute("data-state") ?? "idle";
+  };
+  const show = (chat: string, state: AssistantTurn["state"], shown = true) => act(async () => {
+    const turn: AssistantTurn = state === "idle" ? { state } : { state, requestId: 1, prompt: "Check again" };
+    root.render(withAsk(createElement(Harness, { chat, turn, shown })));
+  });
+  try {
+    await show("first", "waiting");
+    await show("first", "waiting", false);
+    assert.equal(mark(), "thinking");
+    await show("first", "idle", false);
+    assert.equal(mark(), "done", "the same chat completes while hidden");
+    await act(async () => { vi.advanceTimersByTime(2400); });
+    assert.equal(mark(), "idle");
+    await show("first", "waiting");
+    await show("second", "idle");
+    assert.equal(mark(), "idle", "an idle chat does not complete the waiting one");
+    await show("second", "waiting");
+    await show("second", "unknown");
+    assert.equal(mark(), "error");
+    await show("first", "idle");
+    assert.equal(mark(), "idle", "leaving a chat clears its finished mark");
+    await show("first", "waiting");
+    await act(async () => assistantNeeds.report(1));
+    assert.equal(mark(), "thinking");
+    await act(async () => root.render(withAsk(createElement("div"))));
+    assert.equal(mark(), "needs-you", "removing a waiting panel returns to Needs you");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    assistantNeeds.report(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

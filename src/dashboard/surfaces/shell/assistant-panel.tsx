@@ -122,7 +122,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
   const loading = historyLoading === true;
-  const [local] = useState(() => draft ?? createSessionDraft(initialText ?? ''));
+  const [{ local, reportActivity }] = useState(() => ({
+    local: draft ?? createSessionDraft(initialText ?? ''),
+    reportActivity: assistantActivity.createReporter(),
+  }));
   const port = draft ?? local;
   const model = useAssistantPanel({ conversationPort, draft: port, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
   const { conversation, transcript, atLatest, busy, closeCount } = model;
@@ -132,9 +135,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const panel = useRef<HTMLElement>(null);
   const newTitle = automaticTitle(title, messages);
   useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
-  const waiting = replyWaits(state), phase = activityOf(state);
+  const waiting = replyWaits(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
-  useEffect(() => { assistantActivity.report(phase); }, [phase]);
+  const phase = activityOf(state);
+  useEffect(() => reportActivity(phase), [reportActivity, phase]);
   const onSend: ComposerSend = async (value, onReceived) => {
     if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
     onSendMessage?.();
