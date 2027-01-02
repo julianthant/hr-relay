@@ -1,7 +1,7 @@
 import { EMPLOYEE_REFERENCE_CHECK } from "../../models/processing/workbooks/reference-fields.js";
 
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
-import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportCanonicalInput, OnbaseImportInputSchema } from "../../models/workflows/onbase-import/input.js";
+import { OnbaseImportCanonicalInput, OnbaseImportInputSchema } from "../../models/workflows/onbase-import/input.js";
 import { usesOcrProvider } from "../../models/workflows/ocr/input.js";
 import { PositiveIntSchema } from "../../rules/identity/ids.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
@@ -11,7 +11,7 @@ import { onbaseImportPagesDefinition } from "./steps/members/step.js";
 const UNNAMED_PDF_TITLE = "Emergency Contact PDF";
 
 export const onbaseImportWorkflow = defineWorkflow({
-  id: ONBASE_IMPORT_WORKFLOW_ID, version: 1, code: "oi", label: "OnBase Import", icon: "Upload", category: "documents",
+  id: "onbase-import", version: 1, code: "oi", label: "OnBase Import", icon: "Upload", category: "documents",
   summary: "Review Emergency Contact PDFs and file approved pages in OnBase without changing contacts in UCPath.",
   requiredWorkbookFields: [], workbookCheck: EMPLOYEE_REFERENCE_CHECK,
   input: OnbaseImportInputSchema, canonicalInput: OnbaseImportCanonicalInput, inputSubject: "document",

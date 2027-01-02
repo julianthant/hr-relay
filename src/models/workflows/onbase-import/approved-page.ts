@@ -4,7 +4,7 @@ import { OnbaseWorkflowInputSchema } from "../onbase/input.js";
 import { subjectName } from "../ocr/review-records.js";
 import type { OcrReviewCheckpoint } from "../ocr/review-seed.js";
 import type { RunRecord } from "../../run/record.js";
-import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportInputSchema, type OnbaseImportInput } from "./input.js";
+import { OnbaseImportInputSchema, type OnbaseImportInput } from "./input.js";
 
 type PageReview = Pick<OcrReviewCheckpoint, "formType"> & {
   readonly records: readonly { recordId: string; sourcePage: number }[];
@@ -25,6 +25,6 @@ export function approvedOnbasePage(document: OnbaseImportInput["document"], reco
 }
 
 export function standaloneFilingDocument(parent: RunRecord): OnbaseImportInput["document"] | undefined {
-  if (parent.envelope.workflow !== ONBASE_IMPORT_WORKFLOW_ID && parent.envelope.workflow !== "onbase-import-members") return undefined;
+  if (parent.envelope.workflow !== "onbase-import" && parent.envelope.workflow !== "onbase-import-members") return undefined;
   return OnbaseImportInputSchema.parse(parent.input.parsed.value).document;
 }
