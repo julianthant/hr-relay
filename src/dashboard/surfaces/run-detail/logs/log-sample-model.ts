@@ -40,12 +40,13 @@ function withFindings({ steps, ucpathFindings }: RunLogProjection): readonly Log
     entry.kind === "decision" && entry.id === stepId ? { ...entry, decision: { ...entry.decision, findings: presentation } } : entry) });
 }
 
-function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row): RunLogProjection {
+function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row, dayLoaded: boolean): RunLogProjection {
   if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
   const timeline = snapshot.detail.outcome.state === "terminal" ? logs.timeline
     : runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status);
-  return { ...logs, steps: reconcileLaunchRetry(withoutRepeatedFacts(withFindings(logs)), row), timeline };
+  const steps = withoutRepeatedFacts(withFindings(logs));
+  return { ...logs, steps: dayLoaded ? reconcileLaunchRetry(steps, row) : steps, timeline };
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
@@ -69,13 +70,12 @@ function setupProblemOf(row: Row): string | undefined {
 }
 
 export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm | undefined, initialStepId: string | undefined) {
-  const client = useDashboardClient();
-  const { row } = selection;
+  const client = useDashboardClient(), { row } = selection;
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, row.runId), [client, row.runId]);
   const binding = useDashboardCommandBinding();
   const resource = useRunWiring(client, selection, binding, confirm);
-  const { snapshot, projection: logs } = resource;
-  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
+  const { snapshot, projection: logs } = resource, dayLoaded = binding?.authority.dayState.day.state === "loaded";
+  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row, dayLoaded), [snapshot, logs, row, dayLoaded]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
   const shown = useMemo((): ClaimedLogView => snapshot === undefined ? projection : currentView(projection, row, snapshot.detail, duoWait),

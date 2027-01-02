@@ -500,8 +500,9 @@ If Relay can confirm only the saved command, Start reports that it was recorded.
 Rerun says it is queued when Relay verifies the queue entry. A saved command alone gets the same
 recorded notice as Start. Until the worker starts, opening the workflow after
 submission leaves the saved selection alone.
-This keeps the reviewed settings current for Retry. When Queue withdraws Retry, Logs shows the reason
-without a confirmation form, even if the original run revision is unchanged and its Logs update is still pending.
+This keeps the reviewed settings current for Retry. During a Queue refresh, the held Retry form
+stays visible and disabled. When a fresh Queue row withdraws Retry, Logs shows the reason without a
+confirmation form, even if the original run revision is unchanged and its Logs update is still pending.
 
 When Logs shows an earlier attempt, the Queue band and mark follow the latest attempt. The
 Queue row and its open button name the latest state and the attempt on screen. The row labels

@@ -5,10 +5,14 @@ import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
+import { WORKFLOW_SOURCES } from "../../../src/dashboard/app/workflow-sources.js";
+import { useDashboardCommandBinding } from "../../../src/dashboard/state/client-context-model.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
 import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
+import { systemClock } from "../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
+import { loadLazyPages } from "../../support/helpers/dashboard/lazy-pages.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
@@ -220,26 +224,67 @@ function holdPanelUpdates(response: Response, runId: string, held: () => boolean
   })), response);
 }
 
+function QueueRefreshControl() {
+  const binding = useDashboardCommandBinding();
+  return createElement("button", { onClick: () => binding?.authority.dayState.refresh() }, "Refresh Queue fixture");
+}
+
 it("retires failed-launch Retry from cached Logs when Queue withdraws it at the same revision", async () => {
   const relay = await world.open();
   relay.breakWorkerLaunch();
   const id = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
   await relay.ends(id, "interrupted");
-  const send = globalThis.fetch;
-  let hold = false;
+  const send = globalThis.fetch.bind(globalThis);
+  const freshQueue = Promise.withResolvers<void>();
+  let hold = false, pauseQueue = false, refreshRequested = false;
   const stream = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-    const response = await send(url, init);
     const route = new URL(url instanceof Request ? url.url : url);
-    return route.pathname === "/events/v1" && route.origin === relay.origin && response.ok
-      ? holdPanelUpdates(response, id, () => hold) : response;
+    const servesDay = route.pathname === "/events/v1" && route.origin === relay.origin;
+    if (servesDay && pauseQueue) {
+      refreshRequested = true;
+      await freshQueue.promise;
+    }
+    const response = await send(url, init);
+    return servesDay && response.ok ? holdPanelUpdates(response, id, () => hold) : response;
   });
   try {
-    await relay.show(id);
+    const day = systemClock.todayLocal();
+    const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", relay.origin);
+      return fetch(url, { ...init, headers });
+    } });
+    const queueRow = async () => {
+      const row = (await client.dashboardDay(day)).queueSurfaces.find(candidate => candidate.runId === id);
+      assert.ok(row);
+      return row;
+    };
+    window.history.replaceState(null, "", `/?day=${day}&run=${id}`);
+    await screen.mountSurface(client, createElement(DashboardApp, {
+      workflowComposition: () => ({ sources: WORKFLOW_SOURCES, harness: { Host: QueueRefreshControl } }),
+    }));
+    await loadLazyPages();
     const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+    const form = () => logs()?.querySelector('form[aria-label="The worker could not start"]');
     const retry = () => [...(logs()?.querySelectorAll("button") ?? [])].find(button =>
       button.textContent === "Retry" || button.getAttribute("aria-label") === "Retry");
     await relay.waitFor(() => retry()?.disabled === false || undefined, "the original Retry in Logs");
-    const source = await relay.queueRow(id);
+    const originalForm = form(), originalRetry = retry();
+    assert.ok(originalForm && originalRetry);
+    const source = await queueRow();
+    pauseQueue = true;
+    await relay.press(() => document.body, /^Refresh Queue fixture$/u);
+    await relay.waitFor(() => refreshRequested || undefined, "the held Queue refresh");
+    assert.equal(document.querySelector(".dashboard-queue-column")?.getAttribute("aria-busy"), "true");
+    assert.ok(form() === originalForm);
+    assert.ok(retry() === originalRetry);
+    assert.ok(originalForm.closest('.invisible, .sr-only, [hidden], [aria-hidden="true"], [inert]') === null);
+    assert.equal(originalRetry.disabled, true);
+    assert.deepEqual(relay.stored.runCommands(id, "retry"), []);
+    pauseQueue = false;
+    freshQueue.resolve();
+    await relay.waitFor(() => retry()?.disabled === false || undefined, "Retry after fresh Queue confirms it");
+    assert.ok(form() === originalForm);
     const action = source.actions.find(candidate => candidate.key === "retry-launch");
     assert.ok(action?.kind === "command" && action.command === "retry");
     const target = { runId: id, expectedVersion: source.rowRevision };
@@ -251,7 +296,7 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
     assert.equal((await relay.client.executeCommand(command.request)).state, "applied");
     const next = await relay.waitFor(() => relay.stored.runs().find(candidate => candidate.runId !== id), "the other client's replacement");
     await relay.ends(next.runId, "done");
-    const updated = await relay.queueRow(id);
+    const updated = await queueRow();
     assert.equal(updated.rowRevision, source.rowRevision);
     assert.equal(updated.actions.some(candidate => candidate.key === "retry-launch"), false);
     await relay.waitFor(() => historicalQueueRow(id, "done"), "Queue to show the replacement while Logs keeps the original panel");
@@ -265,7 +310,13 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
     assert.equal(relay.stored.writeIntents(), 0);
     assert.deepEqual(relay.stored.writeAttempts(), []);
   } finally {
-    stream.mockRestore();
+    pauseQueue = false;
+    freshQueue.resolve();
+    try {
+      await screen.dispose();
+    } finally {
+      stream.mockRestore();
+    }
   }
 }, 180_000);
 
