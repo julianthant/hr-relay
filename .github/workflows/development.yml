@@ -514,9 +514,14 @@ jobs:
 
   windows:
     needs: [changes, checks]
+    name: windows ${{ matrix.slice }}/2
     if: needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2]
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -530,10 +535,12 @@ jobs:
         run: node --import tsx scripts/test/test-settings.ts "$GITHUB_ENV"
       - name: Run Windows native and serial proofs
         shell: bash
+        env:
+          SLICE: ${{ matrix.slice }}/2
         run: |
           temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")
           export TEMP="$temp" TMP="$temp" TMPDIR="$temp"
-          scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
+          scripts/test/ci-run.sh integration windows "$SLICE" --maxWorkers=1 --no-file-parallelism
 
   development:
     name: development

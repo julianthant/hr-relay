@@ -335,10 +335,14 @@ Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
-storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
-`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
-registration or a registered proof is missing from Vitest. The gate requires success for matching
-changes and a skipped job otherwise.
+storage, native picker, Windows fixtures or runner inputs select a Windows job with two slices that run side by side.
+`balance()` splits the registered `.windows-native.integration.test.ts` files from `NATIVE_FILES` and
+`SERIAL_FILES` across the slices by their Windows times in `ci-durations.json`, so the custody file runs alone.
+Each slice runs its files one at a time, and every registered file runs in exactly one slice. Selection fails
+if a listed Windows proof has no registration or a registered proof is missing from Vitest. The Windows job
+uploads no timings. A timing refresh keeps Windows proof times only from Windows reports, and macOS
+balancing counts those skipped files at the minimum weight. The gate requires success of both slices for
+matching changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
@@ -462,8 +466,8 @@ integration shards publish no timing map.
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
 `tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
-Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
-and rejects a Windows proof without an eligible runner.
+Ubuntu and macOS both select the forced shutdown test. It verifies that the two Windows slices together select every native and serial Windows proof once,
+that the custody file has a slice to itself, and that a Windows proof without an eligible runner is rejected.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
 `tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { balance, durationsFromReports, LINUX_NATIVE_FILES, NATIVE_FILES, SERIAL_FILES, SERIAL_STORAGE_FILES, selectCiFiles } from "../../../scripts/test/ci-files.js";
 import { namedNativeRefusal, nativeRunExcludes } from "../../../vitest.config.js";
 
@@ -51,10 +52,18 @@ describe("CI file selection", () => {
     const orphan = "tests/backend/unassigned.windows-native.integration.test.ts";
     expect(() => selectCiFiles([...integration, orphan], "integration", "windows", { job: 1, jobs: 1, durations }))
       .toThrow(`No eligible Windows runner for ${orphan}`);
+    for (const job of [1, 2]) {
+      expect(() => selectCiFiles([...integration, orphan], "integration", "windows", { job, jobs: 2, durations }))
+        .toThrow(`No eligible Windows runner for ${orphan}`);
+    }
   });
 
   it("selects the Windows native and serial proofs together on Windows", () => {
     const listed = integration.map(file => file.replaceAll("/", "\\"));
+    const measured = z.record(z.string(), z.number()).parse(JSON.parse(readFileSync(new URL("../../../scripts/test/ci-durations.json", import.meta.url), "utf8")));
+    const [first, second] = [1, 2].map(job => selectCiFiles(listed, "integration", "windows", { job, jobs: 2, durations: measured }));
+    expect(first).toEqual(["tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts"]);
+    expect([...(first ?? []), ...(second ?? [])].sort()).toEqual(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort());
     expect(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort()).toEqual([
       "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
       "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
@@ -129,6 +138,14 @@ describe("CI file selection", () => {
   it("uses the same file keys for Windows reports", () => {
     expect(durationsFromReports([{ testResults: [{ name: "D:\\a\\relay\\tests\\x.test.ts", startTime: 0, endTime: 2_000 }] }]))
       .toEqual({ "tests/x.test.ts": 2 });
+  });
+
+  it("keeps Windows proof timings only from Windows reports", () => {
+    const proof = "tests/backend/runtime/windows-job.windows-native.integration.test.ts";
+    const macos = { testResults: [{ name: `/repo/${proof}`, startTime: 0, endTime: 500 }] };
+    const windows = { testResults: [{ name: `D:/a/relay/${proof}`, startTime: 0, endTime: 53_300 }] };
+    expect(durationsFromReports([macos])).toEqual({});
+    expect(durationsFromReports([macos, windows])).toEqual({ [proof]: 53.3 });
   });
 
   it("uses the slower platform timing regardless of report order", () => {

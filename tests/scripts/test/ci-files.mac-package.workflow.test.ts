@@ -43,7 +43,10 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
   expect(windows).not.toContain("${{ runner.temp }}");
   expect(windows).toContain(`temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")`);
   expect(windows).toContain('export TEMP="$temp" TMP="$temp" TMPDIR="$temp"');
-  expect(windows).toContain("scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism");
+  expect(windows).toContain("timeout-minutes: 30");
+  expect(windows).toContain("    strategy:\n      fail-fast: false\n      matrix:\n        slice: [1, 2]\n");
+  expect(windows).toContain("SLICE: ${{ matrix.slice }}/2");
+  expect(windows).toContain('scripts/test/ci-run.sh integration windows "$SLICE" --maxWorkers=1 --no-file-parallelism');
   const condition = windows.match(/^ {4}if: (.+)$/mu)?.[1];
   assert.ok(condition);
   const starts = (file: string) => expression(condition, {
