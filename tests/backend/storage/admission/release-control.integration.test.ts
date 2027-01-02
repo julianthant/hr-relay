@@ -12,7 +12,7 @@ import * as closure from "../../../../src/backend/storage/maintenance/process-cl
 import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { mainInstallation } from "../../../support/fixtures/release/main-installation.js";
+import { mainInstallation, queueMissingWorkbookVersion } from "../../../support/fixtures/release/main-installation.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -67,3 +67,14 @@ it.each(["interrupted conversion", "partial enrollment", "damaged authority", "i
     assert.deepEqual(snapshot(), before);
   },
 );
+
+it("refuses marker 9 before publication when a run needs an unavailable workbook version", async () => {
+  const { workspace, lifetime, database, snapshot } = await mainInstallation();
+  vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
+  queueMissingWorkbookVersion(database);
+  const before = snapshot();
+  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
+    error instanceof Error && error.name === "ProductionStoragePreflightError"
+    && error.cause instanceof Error && error.cause.message.includes("workbook-no-versions-historical-reference-unresolvable"));
+  assert.deepEqual(snapshot(), before);
+});

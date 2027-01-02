@@ -7,9 +7,13 @@ import { onTestFinished } from "vitest";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { PROFILE_LOG_FILES } from "../../../../src/backend/storage/events/log-mutations.js";
 import { AUTHORITY_APPLICATION_ID, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { runRecordColumns, runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
+import { workbookFormats } from "../../helpers/storage/ready-bound-upgrade.js";
+import { canonicalJsonStringify, JsonValueSchema } from "../../../../src/rules/validation/canonical-json.js";
 import { BOUND_FIXTURE_SIGN_IN, prepareUnenrolledPredecessor } from "../../helpers/admission-fixture.js";
 import { createProfileSessionWorld } from "../../helpers/backend/profile-session-world.js";
+import { restorePreRunsNotificationsSettingsRows } from "../storage/person-preferences-predecessor.js";
 import { retainedHistoricalData } from "../storage/retained-historical-data.js";
 import { stoppedLoginFiles } from "../storage/stopped-login.js";
 
@@ -29,6 +33,8 @@ function mainAuthority(profileRoot: string, installationId: string, profileId: s
     database.exec(`PRAGMA user_version=30; PRAGMA application_id=${AUTHORITY_APPLICATION_ID}; PRAGMA journal_mode=WAL`);
   }
   retainedHistoricalData({ databasePath, profileRoot }, false, 30);
+  using prior = new DatabaseSync(databasePath);
+  restorePreRunsNotificationsSettingsRows(prior);
   return databasePath;
 }
 
@@ -61,4 +67,14 @@ export async function mainInstallation() {
     return [path, entry.isFile() ? createHash("sha256").update(readFileSync(path)).digest("hex") : entry.name];
   }).sort();
   return { workspace, lifetime, control, machine, profileRoot, profileId, database, snapshot };
+}
+
+export function queueMissingWorkbookVersion(path: string) {
+  using database = new DatabaseSync(path);
+  const run = runRecordFromRow(database.prepare("SELECT *, NULL AS pause_state FROM runs").get());
+  const reference = workbookFormats.find(row => row.format === "named-keyed");
+  assert.ok(reference);
+  const bound = { schemaHash: deriveSchemaHash(reference.schema, "output"), value: JsonValueSchema.parse(reference.schema.parse(reference.value)) };
+  const queued = runRecordColumns({ ...run, lifecycle: { state: "queued" }, input: { ...run.input, workbookReferences: [bound] } });
+  database.prepare("UPDATE runs SET state='queued', outcome=NULL, lifecycle_json=? WHERE id=?").run(queued.lifecycle_json, run.envelope.runId);
 }
