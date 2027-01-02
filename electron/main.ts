@@ -161,7 +161,8 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     const cleanupFailure = reconcileBackendExit(child, job);
     if (cleanupFailure) failure = cleanupFailure;
     for (const failure of closureFailures) log.write(`${JSON.stringify(failure)}\n`);
-    log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
+    log.write(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
+    child.once("close", () => { log.end(); });
     backend = undefined;
     unpin();
     if (code === 0 && signal === null && receipt !== undefined && cleanupFailure === undefined && (!job || !job.wasForced())) {

@@ -133,6 +133,20 @@ it("starts the checkout sidecar from the locked selection and releases its pin o
   expect(remove).toHaveBeenCalledExactlyOnceWith("shell-pin", { force: true });
 });
 
+it("reports a crash immediately and logs trailing output until the backend pipes close", async () => {
+  const { child, log, loadURL } = await shell();
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  child.emit("exit", 1, null);
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend stopped unexpectedly.");
+  expect(log.writableEnded).toBe(false);
+  child.stdout.write("last output\n");
+  child.stderr.write("last diagnostic\n");
+  child.emit("close", 1, null);
+  expect(log.writableEnded).toBe(true);
+  expect(log.read().toString()).toBe("backend exited with code 1\nlast output\nlast diagnostic\n");
+  expect(loadURL).toHaveBeenCalledTimes(2);
+});
+
 it("replays a spawn failure raised before the backend watcher attaches", async () => {
   const { loadURL } = await shell(true);
   expect(loadURL).toHaveBeenCalledTimes(2);
