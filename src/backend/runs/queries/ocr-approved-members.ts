@@ -82,7 +82,13 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   return { snapshot, review: review.revision.seed.review };
 }
 
-function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
+function declaredMemberWorkflow(resolve: WorkflowResolver, parent: RunRecord, nodeId: string): string | undefined {
+  const descriptor = resolve(parent.envelope.workflow);
+  const node = descriptor === undefined ? undefined : descriptorRuntimeNodes(descriptor).find(node => node.id === nodeId);
+  return node?.kind === "child-run" ? node.target.id : undefined;
+}
+
+function approvalBindings({ repositories, resolve }: ApprovalContext, parent: RunRecord,
   { snapshot, review }: ReturnType<typeof approvalSnapshot>, approval: unknown) {
   const document = standaloneFilingDocument(parent);
   const groups = repositories.dependencies.groups(parent.envelope.runId)
@@ -101,7 +107,7 @@ function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
         || sourceIds !== undefined && canonicalJsonStringify(sourceIds) !== canonicalJsonStringify([record.recordId])) throw new OcrReviewRefusedError();
       if (document !== undefined) {
         const expected = approvedOnbasePage(document, record, review, snapshot.records);
-        if (member.child.envelope.workflow !== "onbase" || expected === undefined
+        if (member.child.envelope.workflow !== declaredMemberWorkflow(resolve, parent, group.invocation.nodeId) || expected === undefined
           || canonicalJsonStringify(expected) !== canonicalJsonStringify(input)) throw new OcrReviewRefusedError();
       } else if (canonicalJsonStringify(retainedField(input, "approval")) !== canonicalJsonStringify(approval)
         || canonicalJsonStringify(memberRecord) !== canonicalJsonStringify(record)) throw new OcrReviewRefusedError();
