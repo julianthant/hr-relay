@@ -3,7 +3,7 @@ import type { DraftEntry } from './assistant-history-drafts.js';
 import type { HistoryStore } from './assistant-history-store.js';
 
 type Summary = AssistantHistoryView['chats'][number];
-export type ShownEdit = Readonly<{ row: Summary; detail?: AssistantM1ConversationWire }>;
+export type ShownEdit = Readonly<{ row: Summary; detail?: AssistantM1ConversationWire; turn?: AssistantM1ConversationWire }>;
 
 export function withAcknowledgedDraft(shown: ShownEdit, draft: DraftEntry | undefined, revision: number): ShownEdit {
   const saved = draft?.state === 'saved' ? draft.acknowledged : undefined;
@@ -30,6 +30,38 @@ function emptyQueue(queue: AssistantM1ConversationWire['turnQueue']): boolean {
 export function sameConversation(before: AssistantM1ConversationWire | undefined, after: AssistantM1ConversationWire | undefined): boolean {
   return before !== undefined && after !== undefined && before.id === after.id && before.revision === after.revision && before.title === after.title
     && sameContent(before, after);
+}
+
+type LocalMessages = Pick<ReadonlySet<string>, 'has'>;
+
+function hasPeerWork(queue: AssistantM1ConversationWire['turnQueue'], local: LocalMessages): boolean {
+  return (queue?.activeId != null && !local.has(queue.activeId)) || (queue?.items.some(item => !local.has(item.messageId)) ?? false);
+}
+
+function extendsLocalTranscript(before: AssistantM1ConversationWire, view: AssistantM1ConversationWire, local: LocalMessages): boolean {
+  if (before.importTotal !== view.importTotal || before.importNotice !== view.importNotice
+    || JSON.stringify(before.messages) !== JSON.stringify(view.messages.slice(0, before.messages.length))) return false;
+  const added = view.messages.slice(before.messages.length);
+  return added.some(({ payload: { recording } }) => recording.kind === 'reply' && local.has(recording.acceptedMessageId)) && added.every(message => {
+    const record = message.payload.recording;
+    return message.kind === 'turn' ? local.has(message.id) : record.kind === 'reply' && local.has(record.acceptedMessageId);
+  });
+}
+
+export function rememberTurn(store: HistoryStore, view: AssistantM1ConversationWire, local: LocalMessages): void {
+  const prior = store.shownEdits.get(view.id);
+  const before = prior?.detail;
+  if (prior === undefined || before === undefined || view.revision <= prior.row.revision || view.title !== prior.row.title) return;
+  if (hasPeerWork(before.turnQueue, local) || hasPeerWork(view.turnQueue, local) || !extendsLocalTranscript(before, view, local)) return;
+  const draft = store.drafts.get(view.id);
+  const knownText = [before, draft?.previous, draft?.latest].some(text => text?.draft === view.draft && text.composer === view.composer);
+  if (knownText) store.shownEdits.set(view.id, { ...prior, turn: view });
+}
+
+export function reviewedTurn(shown: ShownEdit | undefined, draft: DraftEntry | undefined, revision: number): AssistantM1ConversationWire | undefined {
+  if (shown?.turn?.revision !== revision) return undefined;
+  const reviewed = withAcknowledgedDraft(shown, draft, revision).detail;
+  return reviewed && { ...shown.turn, draft: reviewed.draft, composer: reviewed.composer };
 }
 
 export function rememberSummaries(store: HistoryStore): void {

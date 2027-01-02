@@ -100,7 +100,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     async rename(id, name, captured) {
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await consent.write(id, captured, { operation: 'rename', title });
+      await consent.write(id, captured ?? null, { operation: 'rename', title });
     },
     async remove(id, captured) {
       await consent.write(id, captured ?? null, { operation: 'clear' });

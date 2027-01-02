@@ -969,6 +969,8 @@ If the draft changed, Relay checks the saved chat against the displayed chat bef
 revision and opaque edit token. A failed save leaves the dialog closed. Other chats can still be
 edited. The dialog keeps its captured values through submission. Automatic naming also waits for
 the first send’s composer clear and captures the pair before it attempts the rename once.
+The displayed reply to this window’s turn can advance the reviewed transcript. Relay checks the
+transcript and waiting messages against the current summary before opening either dialog.
 Draft saves can settle at the same conversation revision. An earlier detail read preserves the
 text from a newer confirmed local save. Failed saves keep the latest local text. A served list
 must confirm a chat's removal before Relay releases its failed draft.

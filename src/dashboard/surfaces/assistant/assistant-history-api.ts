@@ -3,7 +3,7 @@ import {
   changed, flagNotice, inTurn, observe, pruneChats, readServedChat, readServedList, refresh, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 import { flagUnsaved, saveDraft } from './assistant-history-drafts.js';
-import { rememberDetail, rememberSummaries } from './assistant-history-edit-evidence.js';
+import { rememberDetail, rememberSummaries, rememberTurn } from './assistant-history-edit-evidence.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
@@ -91,6 +91,7 @@ export function historyApi(store: HistoryStore) {
       return conversation && restoredState(conversation);
     },
     revision: (id: string) => requireRevision(store, id),
+    displayedTurn: (view: AssistantM1ConversationWire, origins: ReadonlyMap<string, unknown>) => rememberTurn(store, view, origins),
     detailVersion: () => store.detailVersion,
     reconciled: (id: string) => store.reconciled.get(id),
     observe: (conversation: AssistantM1ConversationWire, started?: number) => observe(store, conversation, started),

@@ -265,7 +265,6 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       const row = actual[index];
       return row.id === message.messageId && row.ordinal === start + index && row.role === message.role && canonicalJsonStringify(row.payload) === canonicalJsonStringify(convertAssistantHistoryPayloadToM1({ text: message.text })) && row.kind === "inert";
     });
-
   function apply(operation: AssistantHistoryOperation, now: string): AssistantHistoryResult {
     operation = AssistantHistoryOperationSchema.parse(operation);
     switch (operation.operation) {
@@ -299,6 +298,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
       case "draft": return ports.mutate("assistant_conversations", () => {
         const record = requireOwned(operation.conversationId, now);
+        if (record.draft !== (operation.previous?.draft ?? "") || record.composer !== (operation.previous?.composer ?? "")) refuse("ASSISTANT_CONVERSATION_STALE");
         database.prepare("UPDATE assistant_conversations SET draft=?,composer=? WHERE id=?").run(operation.draft, operation.composer, operation.conversationId);
         return withinBudget(now, { result: saved(record.id, record.revision), changes: 1 });
       });

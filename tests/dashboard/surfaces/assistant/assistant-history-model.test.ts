@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { afterEach, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { ASSISTANT_FAILURES, ASSISTANT_HISTORY_BODY_MAX_BYTES, ASSISTANT_HISTORY_METADATA_MAX_UNITS, type AssistantHistoryOperation } from '../../../../src/models/dashboard/assistant.js';
 import { historyChats } from '../../../../src/dashboard/surfaces/assistant/assistant-history-chats.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
@@ -8,7 +8,7 @@ import { createHistoryStore, observe, reload } from '../../../../src/dashboard/s
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { importBatches } from '../../../../src/dashboard/surfaces/assistant/assistant-history-convert.js';
 import { ASSISTANT_PROPOSAL_CAPTION } from '../../../../src/dashboard/surfaces/assistant/assistant-transcript-model.js';
-import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import { assistantHistoryServer, captureHistoryEdit } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 const servers: ReturnType<typeof assistantHistoryServer>[] = [];
 afterEach(() => { for (const server of servers.splice(0)) server.close(); });
@@ -30,7 +30,7 @@ it('creates one chat for an empty profile and keeps rename, select, drafts and c
   const w = world(), store = await w.open();
   const [first] = store.chats.read(); assert.ok(first); assert.equal(first.title, 'New chat'); assert.equal(store.blocked(), false);
   const second = await store.chats.create();
-  await store.chats.rename(first.id, '  Useful chat  ');
+  await store.chats.rename(first.id, '  Useful chat  ', await captureHistoryEdit(store, first.id));
   await store.chats.select?.(first.id);
   await assert.rejects(store.chats.rename(first.id, ' '), /HUB_CHAT_TITLE_INVALID/u);
   store.draft(first.id).retain('unsent composer');
@@ -39,13 +39,31 @@ it('creates one chat for an empty profile and keeps rename, select, drafts and c
   assert.equal(reopened.chats.selectedId?.(), first.id);
   assert.deepEqual(reopened.chats.read().map(chat => [chat.id, chat.title]).sort(), [[first.id, 'Useful chat'], [second.id, 'New chat']].sort());
   assert.equal(reopened.draft(first.id).read(), 'unsent composer');
-  await reopened.chats.remove(second.id, reopened.chats.read().find(chat => chat.id === second.id)?.edit);
+  await reopened.chats.remove(second.id, await captureHistoryEdit(reopened, second.id));
   assert.equal(reopened.has(second.id), false);
   assert.equal(w.server.repository.conversation(second.id, w.server.now()), undefined);
-  await reopened.chats.rename(first.id, 'Renamed elsewhere');
-  await assert.rejects(store.chats.rename(first.id, 'Stale revision'), (error: unknown) => error instanceof Error && error.message === ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
-  await store.chats.rename(first.id, 'Saved after the re-read');
+  const stale = await captureHistoryEdit(store, first.id);
+  await reopened.chats.rename(first.id, 'Renamed elsewhere', await captureHistoryEdit(reopened, first.id));
+  await assert.rejects(store.chats.rename(first.id, 'Stale revision', stale), (error: unknown) => error instanceof Error && error.message === ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+  await store.chats.rename(first.id, 'Saved after the re-read', await captureHistoryEdit(store, first.id));
   assert.equal(w.server.repository.conversation(first.id, w.server.now())?.title, 'Saved after the re-read', 'a refused revision re-reads the served chats');
+});
+
+it.each([undefined, null])('refreshes history without submitting a confirmation with %s evidence', async missing => {
+  const { server, storage } = world();
+  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
+  const history = await createAssistantHistory({ ...server.client, assistantHistory }, storage, server.profileId, new AbortController().signal);
+  const own = history.chats.selectedId?.();
+  assert.ok(own);
+  const start = server.writes.length;
+  assistantHistory.mockClear();
+  await expect(history.chats.rename(own, 'Unreviewed', missing)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+  expect(assistantHistory).toHaveBeenCalledTimes(1);
+  assistantHistory.mockClear();
+  await expect(history.chats.remove(own, missing)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+  expect(assistantHistory).toHaveBeenCalledTimes(1);
+  expect(server.writes.slice(start)).toEqual([]);
+  expect(history.has(own)).toBe(true);
 });
 
 it('restores served rows: an old card reads as an inert line, a reply keeps its parts, and every turn delivery is stated', async () => {
@@ -212,7 +230,7 @@ it('reads only the new chat after New chat, and a known chat again only when it 
   assert.ok(known.every(id => store.has(id)));
   const other = await open();
   await other.chats.select?.(known[0]);
-  await other.chats.rename(known[0], 'Renamed elsewhere');
+  await other.chats.rename(known[0], 'Renamed elsewhere', await captureHistoryEdit(other, known[0]));
   read.splice(0);
   await store.chats.create();
   assert.ok(read.includes(known[0]));

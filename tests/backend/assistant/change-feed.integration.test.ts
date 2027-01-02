@@ -59,7 +59,7 @@ it("reports a created, renamed and deleted chat and stays quiet for a draft", ()
     history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "" }, server.now());
     const draftToken = historyEditToken(history, conversationId, server.now());
     expect(draftToken).not.toBe(initialToken);
-    history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "typing" }, server.now());
+    history.apply({ operation: "draft", conversationId, previous: { draft: "unsent", composer: "" }, draft: "unsent", composer: "typing" }, server.now());
     const expectedEditToken = historyEditToken(history, conversationId, server.now());
     expect(expectedEditToken).not.toBe(draftToken);
     expect(changed).toHaveBeenCalledTimes(1);

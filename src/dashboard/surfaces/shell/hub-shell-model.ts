@@ -102,7 +102,7 @@ export function useHubChats(supplied?: HubChatsPort) {
       if (chat?.title !== 'New chat' || currentId !== id) return;
       const result = await attempt(async () => {
         const edit = await prepare(chat, true);
-        if (selected.current === selection) await port.rename(id, title, edit ?? undefined);
+        if (selected.current === selection) await port.rename(id, title, edit);
       });
       if (selected.current === selection && !result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
       if (selected.current === selection) setSettled(count => count + 1);

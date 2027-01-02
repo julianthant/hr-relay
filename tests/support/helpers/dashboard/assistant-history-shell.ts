@@ -48,6 +48,7 @@ async function settleShell(): Promise<void> {
 }
 
 type ShellOptions = Readonly<{
+  answerSend?: boolean;
   answeredOther?: boolean;
   title?: string;
   detail?: (id: string, response: Response) => Promise<Response>;
@@ -85,7 +86,7 @@ function historyClient(
     if (path === "turns" && init?.method === "POST") {
       assert.ok(typeof init.body === "string");
       const operation = AssistantTurnOperationSchema.parse(JSON.parse(init.body));
-      if (operation.operation === "enqueue" && options?.title === "New chat") {
+      if (operation.operation === "enqueue" && (options?.answerSend || options?.title === "New chat")) {
         const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
         assert.equal(server.repository.changeQueue(operation, server.now(), preference), true);
         answerQueued(server, operation);

@@ -220,7 +220,7 @@ it("imports literal/empty inert rows once and keeps CAS, drafts, selection, limi
   const view = w.history.conversation(id, NOW); assert.ok(view);
   assert.deepEqual(view.messages.map(row => row.payload.parts), [[], parts(rows[1].text)]);
   assert.ok(view.messages.every(row => row.payload.recording.kind === "unrecorded")); assert.deepEqual(w.history.replay(id, 9, NOW), []);
-  w.history.apply({ operation: "draft", conversationId: id, draft: "new", composer: "composer" }, NOW); assert.equal(w.revision(id), 2);
+  w.history.apply({ operation: "draft", conversationId: id, previous: { draft: batch.draft, composer: batch.composer }, draft: "new", composer: "composer" }, NOW); assert.equal(w.revision(id), 2);
   w.history.apply({ operation: "rename", conversationId: id, expectedRevision: 2, expectedEditToken: historyEditToken(w.history, id, NOW), title: "Renamed" }, NOW);
   assert.throws(() => w.history.apply({ operation: "select", conversationId: id, expectedRevision: 2 }, NOW));
   w.history.apply({ operation: "select", conversationId: id, expectedRevision: 3 }, NOW); assert.equal(w.history.list(NOW).selectedId, id);

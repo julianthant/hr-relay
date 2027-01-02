@@ -174,6 +174,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     if (queueViewChanged(shown, view)) {
       restoreQueueView(ctx, view, tracking.origins);
       shown = view;
+      history.displayedTurn?.(view, tracking.origins);
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
     settleRefusals(tracking, view, owner);

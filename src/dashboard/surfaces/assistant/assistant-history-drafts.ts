@@ -3,6 +3,7 @@ import { flagNotice, write, type HistoryStore } from './assistant-history-store.
 
 type DraftText = Readonly<{ draft: string; composer: string }>;
 export type DraftEntry = {
+  previous: DraftText;
   latest: DraftText;
   next: DraftText | undefined;
   drain: Promise<boolean>;
@@ -19,9 +20,12 @@ async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): P
     while (store.drafts.get(id) === entry && entry.next !== undefined) {
       const next = entry.next;
       entry.next = undefined;
-      const result = await write(store, { operation: 'draft', conversationId: id, ...next });
+      const { draft, composer } = entry.previous;
+      const previous = draft === '' && composer === '' ? {} : { previous: { draft, composer } };
+      const result = await write(store, { operation: 'draft', conversationId: id, ...previous, ...next });
       if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
       if (store.drafts.get(id) !== entry) return false;
+      entry.previous = next;
       entry.acknowledged = { ...next, revision: result.revision };
       store.detailVersions.set(id, ++store.detailVersion);
     }
@@ -48,7 +52,8 @@ export function saveDraft(store: HistoryStore, id: string, draft: string, compos
     return;
   }
   const { promise: drain, resolve, reject } = Promise.withResolvers<boolean>();
-  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain };
+  const previous = saving?.previous ?? store.shownEdits.get(id)?.detail ?? conversation;
+  const entry: DraftEntry = { previous: { draft: previous.draft, composer: previous.composer }, latest, next: latest, state: 'saving', drain };
   drafts.set(id, entry);
   void flushDraft(store, id, entry).then(resolve, reject);
 }

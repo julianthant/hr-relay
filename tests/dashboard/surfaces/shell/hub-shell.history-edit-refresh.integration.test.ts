@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import assert from "node:assert/strict";
 import { act } from "react";
 import { expect, it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
@@ -33,7 +34,7 @@ it.each([
     const start = writes.length;
     await click(`[aria-label="${action} chat ${title}"]`);
     expect(writes.slice(start)).toEqual([]);
-    expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+    assert.ok(document.querySelector(".hub-history [role=alert]") === null);
     await confirmEdit(action, title, "Reviewed chat");
     const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
     expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...selected }]);
@@ -62,7 +63,7 @@ it.each(["Rename", "Delete"] as const)("opens %s on the first click after switch
     const start = writes.length;
     await click(`[aria-label="${action} chat Saved chat"]`);
     expect(writes.slice(start)).toEqual([]);
-    expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+    assert.ok(document.querySelector(".hub-history [role=alert]") === null);
     await confirmEdit(action, "Saved chat", "Reviewed chat");
     const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
     expect(writes.slice(start)).toEqual([{ ...request, conversationId: CHAT, ...after }]);
@@ -85,7 +86,7 @@ it.each(["loaded", "unopened"] as const)("opens Rename on the first click after 
     const after = await editEvidence(client), start = writes.length;
     await click('[aria-label="Rename chat Peer title"]');
     expect(writes.slice(start)).toEqual([]);
-    expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+    assert.ok(document.querySelector(".hub-history [role=alert]") === null);
     await confirmEdit("Rename", "Peer title", "Reviewed chat");
     expect(writes.slice(start)).toEqual([{ operation: "rename", conversationId: OTHER, title: "Reviewed chat", ...after }]);
     expect((await client.assistantConversation(OTHER)).title).toBe("Reviewed chat");
@@ -114,7 +115,7 @@ it.each(["draft", "queue"] as const)("requires fresh confirmation when a display
     const detail = await client.assistantConversation(OTHER), queue = repository.queueView(OTHER, now());
     const after = await editEvidence(client), start = writes.length;
     await click('[aria-label="Delete chat Peer title"]');
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    assert.ok(document.querySelector('[role="dialog"]') === null);
     expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
     expect(writes.slice(start)).toEqual([]);
     expect(await client.assistantConversation(OTHER)).toEqual(detail);
@@ -152,7 +153,8 @@ it.each(["draft", "queue", "title only"] as const)("checks a peer %s change afte
     expect(await peer.assistantHistoryWrite?.({ operation: "rename", conversationId: OTHER, title: "Peer title", ...before }))
       .toMatchObject({ state: "saved" });
     if (changed === "draft") {
-      expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: OTHER, draft: "Peer draft", composer: "Peer draft" }))
+      expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: OTHER, draft: "Peer draft", composer: "Peer draft",
+        previous: { draft: "Local saved draft", composer: "Local saved draft" } }))
         .toMatchObject({ state: "saved" });
     } else if (changed === "queue") {
       seedWaiting(view.server, OTHER);
@@ -169,9 +171,9 @@ it.each(["draft", "queue", "title only"] as const)("checks a peer %s change afte
     await click('[aria-label="Delete chat Peer title"]');
     expect(writes.slice(start)).toEqual([]);
     if (changed === "title only") {
-      expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+      assert.ok(document.querySelector(".hub-history [role=alert]") === null);
     } else {
-      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      assert.ok(document.querySelector('[role="dialog"]') === null);
       expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
       expect(await client.assistantConversation(OTHER)).toEqual(detail);
       expect(repository.queueView(OTHER, now())).toEqual(queue);
@@ -199,7 +201,7 @@ it.each([
     await click(`[aria-label="${action} chat Other chat"]`);
     await confirmEdit(action, "Other chat", "Reviewed chat");
     expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ERROR_CATALOG.ASSISTANT_OUTCOME_UNKNOWN.text);
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    assert.ok(document.querySelector('[role="dialog"]') === null);
     expect(document.querySelector('#hub-shell-assistant + [role="status"]')?.textContent).toBe("");
     const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
     expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...fresh }]);

@@ -299,7 +299,8 @@ function filled() {
   const rows = (count: number) => Array.from({ length: count }, () => ({ messageId: randomUUID(), role: "assistant" as const, text: "x".repeat(8000) }));
   w.history.apply({ ...base, conversationId: full, title: "A", total: 200, messages: rows(200) }, NOW);
   w.history.apply({ ...base, conversationId: rest, title: "B", total: 49, messages: rows(49) }, NOW);
-  return { w, rest, save: (draft: string, composer: string) => w.history.apply({ operation: "draft", conversationId: rest, draft, composer }, NOW) };
+  return { w, rest, save: (draft: string, composer: string, previous = { draft: "", composer: "" }) =>
+    w.history.apply({ operation: "draft", conversationId: rest, previous, draft, composer }, NOW) };
 }
 
 it("saves a draft without holding every stored message, and counts text to the exact limit", () => {
@@ -310,7 +311,7 @@ it("saves a draft without holding every stored message, and counts text to the e
   assert.equal(read.mock.calls.length, 0);
   read.mockRestore();
   const generation = w.generation();
-  assert.throws(() => save(exact[0], `${exact[1]}x`), /ASSISTANT_HISTORY_FULL/u);
+  assert.throws(() => save(exact[0], `${exact[1]}x`, { draft: exact[0], composer: exact[1] }), /ASSISTANT_HISTORY_FULL/u);
   assert.equal(w.generation(), generation);
   const { draft, composer } = w.history.conversation(rest, NOW) ?? assert.fail();
   assert.deepEqual([draft, composer], exact);

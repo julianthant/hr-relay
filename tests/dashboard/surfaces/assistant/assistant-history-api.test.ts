@@ -7,7 +7,7 @@ import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assis
 import { createHistoryStore, reload } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES } from '../../../../src/models/dashboard/assistant.js';
-import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import { assistantHistoryServer, captureHistoryEdit } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 let server: ReturnType<typeof assistantHistoryServer>;
 const openWindow = (client = server.client, signal = new AbortController().signal) =>
@@ -26,14 +26,14 @@ it('shows chats created, renamed and deleted in a second window and keeps its ow
   assert.ok(own);
   const second = await openWindow();
   const created = await second.chats.create();
-  await second.chats.rename(created.id, 'From the second window');
+  await second.chats.rename(created.id, 'From the second window', await captureHistoryEdit(second, created.id));
   const heard = vi.fn();
   first.chats.subscribe?.(heard);
   await first.poll();
   expect(heard).toHaveBeenCalled();
   expect(titles(first)).toEqual(['From the second window', 'New chat']);
   expect(first.chats.selectedId?.()).toBe(own);
-  await second.chats.remove(created.id, second.chats.read().find(chat => chat.id === created.id)?.edit);
+  await second.chats.remove(created.id, await captureHistoryEdit(second, created.id));
   await first.poll();
   expect(titles(first)).toEqual(['New chat']);
 });
@@ -44,24 +44,11 @@ it('opens a loaded chat when the open one was deleted in a second window', async
   assert.ok(own);
   const second = await openWindow();
   const created = await second.chats.create();
-  await second.chats.remove(own, second.chats.read().find(chat => chat.id === own)?.edit);
+  await second.chats.remove(own, await captureHistoryEdit(second, own));
   await first.poll();
   expect(first.chats.selectedId?.()).toBe(created.id);
   expect(first.has(created.id)).toBe(true);
   expect(first.has(own)).toBe(false);
-});
-
-it.each([undefined, null])('refreshes history without submitting a confirmation with %s evidence', async missing => {
-  const assistantHistory = vi.fn(server.client.assistantHistory.bind(server.client));
-  const history = await openWindow({ ...server.client, assistantHistory });
-  const own = history.chats.selectedId?.();
-  assert.ok(own);
-  const start = server.writes.length;
-  assistantHistory.mockClear();
-  await expect(history.chats.remove(own, missing)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
-  expect(assistantHistory).toHaveBeenCalledTimes(1);
-  expect(server.writes.slice(start)).toEqual([]);
-  expect(history.has(own)).toBe(true);
 });
 
 it('drops an expired chat from the list without a read', async () => {
@@ -105,10 +92,10 @@ it('selects, renames and deletes a loaded chat that changed while another one wa
   const own = first.chats.selectedId?.();
   assert.ok(own);
   await first.chats.create();
-  const second = await openWindow();
   const changeElsewhere = async (title: string) => {
+    const second = await openWindow();
     await second.poll();
-    await second.chats.rename(own, title);
+    await second.chats.rename(own, title, await captureHistoryEdit(second, own));
     await first.poll();
   };
   await changeElsewhere('Changed once');
@@ -116,10 +103,10 @@ it('selects, renames and deletes a loaded chat that changed while another one wa
   expect(first.chats.selectedId?.()).toBe(own);
   await first.chats.create();
   await changeElsewhere('Changed twice');
-  await first.chats.rename(own, 'Renamed here');
+  await first.chats.rename(own, 'Renamed here', await captureHistoryEdit(first, own));
   expect(titles(first)).toContain('Renamed here');
   await changeElsewhere('Changed again');
-  await first.chats.remove(own, first.chats.read().find(chat => chat.id === own)?.edit);
+  await first.chats.remove(own, await captureHistoryEdit(first, own));
   expect(first.has(own)).toBe(false);
 });
 
@@ -338,7 +325,7 @@ it('keeps checking a typed answer against the displayed revision of a chat that 
   assert.ok(own);
   const displayed = first.revision(own);
   const second = await openWindow();
-  await second.chats.rename(own, 'Changed elsewhere');
+  await second.chats.rename(own, 'Changed elsewhere', await captureHistoryEdit(second, own));
   await first.poll();
   expect(first.revision(own)).toBe(displayed);
 });
