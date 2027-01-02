@@ -30,7 +30,9 @@ export function rememberSummaries(store: HistoryStore): void {
   }
 }
 
-export function rememberDetail(store: HistoryStore, row: Summary | undefined, detail: AssistantM1ConversationWire, started: number): void {
+export function rememberDetail(
+  store: HistoryStore, row: Summary | undefined, detail: AssistantM1ConversationWire, { started, selected }: { started: number; selected?: true },
+): void {
   if (!matchesSummary(row, detail) || started < (store.detailVersions.get(row.id) ?? 0)) return;
   const prior = store.shownEdits.get(row.id), draft = store.drafts.get(row.id);
   if (draft?.state === 'saving' || draft?.state === 'failed') return;
@@ -38,11 +40,12 @@ export function rememberDetail(store: HistoryStore, row: Summary | undefined, de
     if (prior.detail === undefined && matchesSummary(prior.row, detail)) store.shownEdits.set(row.id, { row: prior.row, detail });
     return;
   }
-  if (prior !== undefined && !canAdvance(prior, row, detail)) return;
+  const firstSelection = selected === true && prior?.detail === undefined && draft === undefined;
+  if (prior !== undefined && !canAdvance(prior, row, detail, firstSelection)) return;
   store.shownEdits.set(row.id, { row, detail });
 }
 
-export function canAdvance(prior: ShownEdit, row: Summary, detail: AssistantM1ConversationWire): boolean {
+export function canAdvance(prior: ShownEdit, row: Summary, detail: AssistantM1ConversationWire, firstSelection = false): boolean {
   return prior.row.createdAt === row.createdAt && prior.row.expiresAt === row.expiresAt
-    && row.revision > prior.row.revision && sameContent(prior.detail, detail);
+    && row.revision > prior.row.revision && (firstSelection || sameContent(prior.detail, detail));
 }

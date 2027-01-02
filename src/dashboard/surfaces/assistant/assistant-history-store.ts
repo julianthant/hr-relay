@@ -157,7 +157,7 @@ async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal)
     const row = chats.find(chat => chat.id === conversation.id);
     if (observe(store, conversation, started) && conversations.get(conversation.id) === conversation
       && row !== undefined && store.view.chats.includes(row)) {
-      rememberDetail(store, row, conversation, started);
+      rememberDetail(store, row, conversation, { started });
     }
   }
   reportServed(store, list);

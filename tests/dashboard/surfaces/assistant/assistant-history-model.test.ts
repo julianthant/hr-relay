@@ -219,6 +219,11 @@ it('reads only the new chat after New chat, and a known chat again only when it 
   assert.equal(read.includes(known[1]), false);
 });
 
+async function editEvidence(client: ReturnType<typeof assistantHistoryServer>['client'], id: string) {
+  const { revision, editToken } = (await client.assistantHistory()).chats.find(chat => chat.id === id) ?? assert.fail();
+  return { expectedRevision: revision, expectedEditToken: editToken };
+}
+
 it.each(['New chat', 'a refused selection'])('publishes nothing from the reload after %s when it is replaced while a conversation is held', async earlier => {
   const { server, storage } = world(), { client } = server;
   const assistantHistory = vi.fn(client.assistantHistory.bind(client));
@@ -226,7 +231,7 @@ it.each(['New chat', 'a refused selection'])('publishes nothing from the reload 
   const store = await createAssistantHistory({ ...client, assistantHistory, assistantConversation }, storage, server.profileId, new AbortController().signal);
   const own = store.chats.selectedId?.() ?? assert.fail();
   const view = store.chats.version?.(), revision = store.revision(own), needs = assistantNeeds.get(), choice = new AbortController();
-  await client.assistantHistoryWrite({ operation: 'rename', conversationId: own, expectedRevision: revision, title: 'Renamed elsewhere' });
+  await client.assistantHistoryWrite({ operation: 'rename', conversationId: own, ...await editEvidence(client, own), title: 'Renamed elsewhere' });
   assistantHistory.mockImplementationOnce(async () => ({ ...await client.assistantHistory(), needsYou: 3 }));
   assistantConversation.mockClear();
   assistantConversation.mockReturnValueOnce(Promise.withResolvers<never>().promise);
@@ -265,7 +270,7 @@ it('rejects a transcript behind the served list before publishing a reload', asy
   const { server } = world(), { client } = server, conversationId = randomUUID();
   await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });
   const previous = await client.assistantConversation(conversationId);
-  await client.assistantHistoryWrite({ operation: 'rename', conversationId, expectedRevision: previous.revision, title: 'Updated chat' });
+  await client.assistantHistoryWrite({ operation: 'rename', conversationId, ...await editEvidence(client, conversationId), title: 'Updated chat' });
   const assistantConversation = vi.fn(client.assistantConversation.bind(client)).mockResolvedValueOnce(previous);
   const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
   const view = store.view, needs = assistantNeeds.get();
@@ -286,8 +291,7 @@ it('keeps a newer title and choice that arrive while a reload waits for a conver
   const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
   await reload(store);
   const rename = async (title: string) => {
-    const { revision } = await client.assistantConversation(open);
-    await client.assistantHistoryWrite({ operation: 'rename', conversationId: open, expectedRevision: revision, title });
+    await client.assistantHistoryWrite({ operation: 'rename', conversationId: open, ...await editEvidence(client, open), title });
     return client.assistantConversation(open);
   };
   const older = await rename('Older title'), arrival = Promise.withResolvers<typeof older>();

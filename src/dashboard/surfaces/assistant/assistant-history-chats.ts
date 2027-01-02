@@ -68,7 +68,7 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   const chats = matchesSummary(row, conversation) ? store.view.chats.map(chat => chat.id === id ? row : chat) : store.view.chats;
   store.view = { ...store.view, chats, selectedId: id };
   unverified.delete(id);
-  if (store.conversations.get(id) === conversation) rememberDetail(store, row, conversation, started);
+  if (store.conversations.get(id) === conversation) rememberDetail(store, row, conversation, { started, selected: true });
   if (!newerReport) reportServed(store, list);
   changed(store);
 }

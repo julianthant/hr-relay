@@ -8,6 +8,37 @@ setupHistoryShell();
 
 const history = '#hub-panel-assistant [aria-label="History"]';
 
+it.each([
+  ["Rename", "selected"], ["Delete", "selected"], ["Rename", "away"], ["Delete", "away"],
+] as const)("opens %s immediately for a previously unopened conversation with messages (%s)", async (action, state) => {
+  const view = await shell(true, undefined, undefined, { answeredOther: true });
+  const { client, writes } = view.server;
+  try {
+    expect(view.created()).toBe(CHAT);
+    const before = await editEvidence(client);
+    await click(history);
+    await click(".hub-chat-open:not([aria-current])");
+    expect(document.querySelector('[role="log"]')?.textContent).toContain("Ready to help.");
+    const selected = await editEvidence(client);
+    expect(selected.expectedRevision).toBe(before.expectedRevision + 1);
+    expect(selected.expectedEditToken).not.toBe(before.expectedEditToken);
+    await click(history);
+    if (state === "away") {
+      await click(".hub-chat-open:not([aria-current])");
+      expect(view.created()).toBe(CHAT);
+      await click(history);
+    }
+    const title = (await client.assistantConversation(OTHER)).title;
+    const start = writes.length;
+    await click(`[aria-label="${action} chat ${title}"]`);
+    expect(writes.slice(start)).toEqual([]);
+    expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+    await confirmEdit(action, title, "Reviewed chat");
+    const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
+    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...selected }]);
+  } finally { await view.close(); }
+});
+
 async function switchChats(): Promise<void> {
   await click(history);
   await click(".hub-chat-open:not([aria-current])");

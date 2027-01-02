@@ -27,7 +27,7 @@ async function followList(store: HistoryStore): Promise<void> {
   rememberSummaries(store);
   if (missing !== undefined && !conversations.has(missing.id)) {
     conversations.set(missing.id, missing);
-    rememberDetail(store, list.chats.find(row => row.id === missing.id), missing, started);
+    rememberDetail(store, list.chats.find(row => row.id === missing.id), missing, { started });
   }
   changed(store);
 }

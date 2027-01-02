@@ -48,6 +48,7 @@ async function settleShell(): Promise<void> {
 }
 
 type ShellOptions = Readonly<{
+  answeredOther?: boolean;
   title?: string;
   detail?: (id: string, response: Response) => Promise<Response>;
   draft?: (input: Extract<AssistantHistoryOperation, { operation: "draft" }>, write: () => Promise<Response>) => Promise<Response>;
@@ -104,6 +105,14 @@ export async function shell(openAtOnce: boolean, commands?: DashboardCommandBind
   const server = assistantHistoryServer(), { app } = createFixtureBff();
   for (const [conversationId, title] of [[OTHER, "Other chat"], [CHAT, options?.title ?? "Saved chat"]] as const) {
     await server.client.assistantHistoryWrite({ operation: "create", conversationId, title });
+  }
+  if (options?.answeredOther) {
+    const other = await server.client.assistantConversation(OTHER);
+    const operation = { operation: "enqueue", expectedQueueRevision: 0, request: {
+      conversationId: OTHER, expectedRevision: other.revision, messageId: randomUUID(), message: "Previous question",
+    } } as const;
+    assert.equal(server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT }), true);
+    answerQueued(server, operation);
   }
   const list = await server.client.assistantHistory();
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
