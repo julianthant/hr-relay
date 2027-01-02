@@ -60,7 +60,10 @@ describe('assistant composer send shortcut', () => {
 });
 
 let mounted: Root | undefined;
-afterEach(async () => { await act(async () => mounted?.unmount()); document.body.replaceChildren(); });
+afterEach(async () => {
+  await act(async () => mounted?.unmount());
+  document.body.replaceChildren();
+});
 
 const servedPreference = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 async function mount(props: { connected?: boolean; accountNoticeShown?: boolean; initialText?: string;
