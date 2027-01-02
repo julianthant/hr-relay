@@ -19,11 +19,18 @@ After either stopped path verifies shutdown, the release checks installation con
 
 For marker 9, the release verifies the original version 4 registry and its continuity record, the login files and closed browser records. It requires a schema 30 database without later enrollment files or separate logs. Before merging, the release requires a verified shutdown backup for that installation and workspace. It checks the private file against its manifest and compares the database generation and contents with the stopped store. Earlier backups can remain alongside the matching copy. The release runs the database migrations on a disposable copy outside the installation, state and artifact folders. This leaves the installation unchanged.
 
-If no shutdown backup matches, keep the existing copies. When it is safe to reopen the installed version, use **Quit Relay** and confirm backup completion before retrying. If shutdown or data integrity is uncertain, keep Relay stopped for recovery. For an already stopped marker 10 or 11 installation, confirm the shutdown backup separately. The release checks the store witness but does not verify an earlier shutdown copy for these markers.
+If no shutdown backup matches marker 9, keep the existing copies. Open the installed version, resolve unfinished work, press Control+Q and choose **Pause all and quit**. Run the release command again to check the backup. Relay skips a workspace held at startup. If the check still refuses after a clean quit, keep production stopped for recovery and give support the refusal codes. If shutdown or data integrity is uncertain, keep production stopped for recovery.
+
+For an already stopped marker 10 or 11 installation, confirm the shutdown backup separately. The release checks the store witness but does not verify an earlier shutdown copy for these markers.
 
 ## Quit an older dashboard
 
-If the running version cannot prove a current workspace, the command stops before promotion. Leave the process and data intact. In that version’s dashboard, finish or resolve every run and parked write. Once idle, open **Quit Relay?** with Control+Q and choose **Quit**. Confirm shutdown and the [stopped backup](../../docs/reference/clock-config-secrets.md#current-authority-schema-and-boot-states) before retrying the approved release. If the dashboard is unreachable, quit was interrupted or custody is uncertain, keep the release on hold for operator recovery. Never force quit, replay an uncertain command or remove a lock.
+If the running version cannot prove a current workspace, the command stops before promotion. Leave the process and data intact. In that version’s dashboard, finish or resolve every run and parked write. Resolve any open browser session, unfinished sign-out or missing workbook version reported by the command.
+
+- For marker 9, press Control+Q and choose **Pause all and quit**. After shutdown, run the release command again to verify the [stopped backup](../../docs/reference/clock-config-secrets.md#current-authority-schema-and-boot-states).
+- For markers 10 and 11, press Control+Q to open **Quit Relay?** and choose **Quit**. Confirm shutdown and the backup separately before retrying.
+
+If the dashboard is unreachable, quit was interrupted or custody is uncertain, keep the release on hold for operator recovery. Never force quit, replay an uncertain command or remove a lock.
 
 For a scripted release, propagate the failure and stop. After the operator confirms the older version has shut down safely and there is no outstanding release quit hold, retry the same approved PR from the release tooling checkout.
 

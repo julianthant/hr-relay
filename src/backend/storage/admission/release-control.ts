@@ -126,7 +126,11 @@ function assertPredecessorRelease(paths: ReleasePaths, document: z.infer<typeof 
   if (lstatMaybe(join(machine, "authority-seal-key"))) fail("profile-login-upgrade-key-ambiguous");
   privateFile(verifiers);
   assertLoginMembership(document, readProfileEvidence(verifiers, ProfileVerifierDocumentSchema));
-  assertReleaseWorkspaceEligible(document, stoppedOperations(locator.stateRoot));
+  const operations = stoppedOperations(locator.stateRoot);
+  if (paths.initialWorkspace !== undefined && operations.every(row => row.kind === "logout") && hasUnfinishedOperation(operations)) {
+    fail("release-sign-out-unfinished");
+  }
+  assertReleaseWorkspaceEligible(document, operations);
   observeLoginArchive({ control, ports: { fail, privateDirectory } }, locator.installationId);
   assertReleaseStores(paths, document, join(machine, "profile-pepper"));
 }
@@ -140,7 +144,8 @@ function assertStoppedRegistry(workspace: string, control: string, locator: Inst
   const { schemaVersion } = readProfileEvidence(join(machine, "profile-registry-version.json"), marker);
   const browsers = assertBrowserFormats({ control, machine, resolvedLocator: locator }, false, undefined);
   if (schemaVersion === 9) {
-    if (browsers.roots.some(row => row.launch.state !== "closed" || row.native !== undefined)) fail("release-browser-custody-unproved");
+    if (browsers.roots.some(row => row.native !== undefined || !["closed", "open"].includes(row.launch.state))) fail("release-browser-closure-uncertain");
+    if (browsers.roots.some(row => row.launch.state === "open")) fail("release-browser-custody-unproved");
     const operations = join(machine, "operations");
     const document = stoppedPublicationSource(control, locator, schemaVersion);
     if (lstatMaybe(operations) && readdirSync(operations).some(name => !name.endsWith(".json"))) fail("release-profile-control-interrupted");
@@ -154,6 +159,23 @@ function assertStoppedRegistry(workspace: string, control: string, locator: Inst
   const source = stoppedPublicationSource(control, locator);
   assertRegistryContinuity(locator, source);
   assertPredecessorRelease({ control, machine, locator }, source.document);
+}
+
+function releaseRecovery(cause: unknown): string {
+  const stopped = "Keep production stopped for recovery.";
+  const quit = "Press Control+Q, choose Pause all and quit, then run the release command again.";
+  if (cause instanceof ShutdownBackupRequired) {
+    return "No verified shutdown backup matches the stopped workspace. Open the installed version and resolve any unfinished work. "
+      + quit + " A workspace held at startup gets no shutdown backup. If this check fails again after a clean quit, give support the refusal codes. "
+      + "Keep production stopped for recovery in that case.";
+  }
+  if (!(cause instanceof Error)) return stopped;
+  if (cause.message === "runtime-control: release-browser-custody-unproved") return "Open the installed version and close the browser session. " + quit;
+  if (cause.message === "runtime-control: release-sign-out-unfinished") return "Open the installed version and finish signing out. " + quit;
+  if (cause.message.startsWith("workbook-no-versions-historical-reference-unresolvable: ")) {
+    return "Open the installed version and resolve the run that needs the missing workbook version. " + quit;
+  }
+  return stopped;
 }
 
 export function assertStoppedReleaseControl(workspace: string, lifetime: RuntimeLifetimeLock): void {
@@ -177,10 +199,7 @@ export function assertStoppedReleaseControl(workspace: string, lifetime: Runtime
     proveProfileRootsUnused([locator.stateRoot, locator.artifactRoot]);
   } catch (cause) {
     lifetime.retainSourceClosure(cause);
-    const message = cause instanceof ShutdownBackupRequired
-      ? "No verified shutdown backup matches the stopped workspace. If the installed version is safe to reopen, use Quit Relay and confirm backup completion before retrying. Otherwise keep Relay stopped for recovery."
-      : "Release storage preflight refused. Keep production stopped for recovery.";
-    throw Object.assign(new Error(message, { cause }),
+    throw Object.assign(new Error(releaseRecovery(cause), { cause }),
       { name: "ProductionStoragePreflightError" });
   }
 }

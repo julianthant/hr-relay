@@ -43,8 +43,8 @@ function refusal(reason: string) {
     if (!(error instanceof Error) || error.name !== "ProductionStoragePreflightError"
       || !(error.cause instanceof Error) || !error.cause.message.includes(reason)) return false;
     const line = releaseFailureLine(error);
-    if (reason === "release-profile-control-interrupted") {
-      assert.equal(line, "Release stopped. release-profile-control-interrupted. Keep production stopped for recovery.\n");
+    if (reason === "profile-control-upgrade-verifier-membership") {
+      assert.equal(line, "Release stopped. profile-control-upgrade-verifier-membership. Keep production stopped for recovery.\n");
     }
     if (["release-browser-custody-unproved", "release-sign-out-unfinished", "workbook-no-versions-historical-reference-unresolvable"].includes(reason)) {
       assert.ok(line.includes(reason));
@@ -154,7 +154,9 @@ it("refuses stopped marker 9 with interrupted conversion and preserves the sourc
   vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
   writeFileSync(join(control, "security-key-only-upgrade.json"), "{}", { mode: 0o600 });
   const before = snapshot();
-  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal("release-profile-control-interrupted"));
+  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
+    error instanceof Error && error.name === "ProductionStoragePreflightError"
+    && error.cause instanceof Error && error.cause.message === "runtime-control: release-profile-control-interrupted");
   assert.deepEqual(snapshot(), before);
 });
 
