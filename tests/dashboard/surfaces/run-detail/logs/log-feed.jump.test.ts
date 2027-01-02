@@ -89,6 +89,7 @@ it("offers Jump to latest once a windowed log has its height, before any scroll"
     await act(async () => root.unmount());
     host.remove();
   }
+  expect(observe).toHaveBeenCalledTimes(1);
   expect(disconnect).toHaveBeenCalledTimes(1);
   assert.ok(disconnect.mock.contexts[0] === observe.mock.contexts[0]);
 });
