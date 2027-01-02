@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
+import { DashboardReadModelError } from "../../../src/backend/storage/sqlite/authority-errors.js";
+import { refusalCauseOf } from "../../../src/backend/storage/sqlite/read-model/refusal-cause.js";
+import { ReadLaneReadError } from "../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
 import { authenticateStoredWriteResolution } from "../../../src/backend/storage/sqlite/authority-run-evidence.js";
 import { I9_SEARCH_READ, I9_SEARCH_RESULTS } from "../../../src/models/ui/i9-creation.js";
 import { sha256Hex } from "../../../src/rules/validation/sha256.js";
@@ -93,6 +96,15 @@ function restoreQueuedAbsence(store: DatabaseSync, writeIntentId: string) {
 }
 
 if (fault === "journey") {
+  const detailOf = ReadLaneReadError.causeDetail.bind(ReadLaneReadError);
+  mock.method(ReadLaneReadError, "causeDetail", (error: unknown) => {
+    const detail = detailOf(error);
+    if (detail !== undefined || error instanceof DashboardReadModelError) {
+      const journeyReadRefusal = detail ?? refusalCauseOf(error).detail;
+      writeSync(2, `${JSON.stringify({ journeyReadRefusal })}\n`);
+    }
+    return detail;
+  });
   const damage = join(barrier, "damage-ending");
   const queuedAbsence = join(barrier, "queued-absence");
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
@@ -178,7 +190,7 @@ if (fault === "stream-close" || fault === "stream-close-unproved" || fault === "
     }
   });
 }
-function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopLevelRejection", error: unknown): void {
+function reportJourneyRejection(label: "journeyDetachedRejection" | "journeyTopLevelRejection" | "journeyStopFailure" | "journeyUncaughtException", error: unknown): void {
   const diagnostic = JSON.stringify({ [label]: dashboardStopCauses(error) });
   try {
     writeSync(2, `${diagnostic}\n`);
@@ -212,7 +224,7 @@ try {
       reportJourneyRejection("journeyDetachedRejection", error);
     });
     process.once("uncaughtExceptionMonitor", (error, origin) => {
-      if (origin === "unhandledRejection") reportJourneyRejection("journeyTopLevelRejection", error);
+      reportJourneyRejection(origin === "unhandledRejection" ? "journeyTopLevelRejection" : "journeyUncaughtException", error);
     });
   }
   process.stdout.write(`LIFETIME LOCK ${String(lifetime.port)}\n`);
@@ -233,13 +245,20 @@ try {
   };
   const spawnUnclaimed = scriptedWorkerSpawner([]);
   await startRebuildRuntime({ isolation: rebuildRuntimeIsolation, args: ["dashboard"],
-    dashboard: () => composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
-      backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier), spawn: fault === "unclaimed-worker" ? request => {
-        const child = spawnUnclaimed(request);
-        process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
-        return child;
-      } : observeStop } }) }).catch((error: unknown) => {
+    dashboard: async () => {
+      const dashboard = await composeDashboardApplication({ admission, isolation: rebuildRuntimeIsolation, repoRoot: workspace, lifetimeLock: lifetime,
+        backendPortOverride: 0, frontendPortOverride: 0, clock, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
+        workerProcess: { launch: fixtureWorkerLaunch(lifetime, barrier), spawn: fault === "unclaimed-worker" ? request => {
+          const child = spawnUnclaimed(request);
+          process.stdout.write("UNCLAIMED FIXTURE WORKER\n");
+          return child;
+        } : observeStop } });
+      if (fault !== "journey") return dashboard;
+      return { ...dashboard, async stop() {
+        try { await dashboard.stop(); }
+        catch (error) { reportJourneyRejection("journeyStopFailure", error); throw error; }
+      } };
+    } }).catch((error: unknown) => {
     if (fault === "witness-admission-silent" && isWitnessAdmissionRefusal(error)) {
       admission.assertLive();
       lifetime.assertHeld();

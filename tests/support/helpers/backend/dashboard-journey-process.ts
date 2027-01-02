@@ -211,7 +211,12 @@ async function launchDashboard(cleanups: (() => Promise<void> | void)[], nodeArg
         assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
       });
     } finally {
-      await stop();
+      try { await stop(); }
+      catch (error) {
+        const diagnostics = output.join("").split("\n").filter(line => line.startsWith('{"journey'));
+        if (diagnostics.length === 0) throw error;
+        throw new Error([...new Set(diagnostics)].join("\n"), { cause: error });
+      }
     }
   };
   let closing: Promise<void> | undefined;
