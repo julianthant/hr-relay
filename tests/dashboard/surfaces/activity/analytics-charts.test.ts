@@ -39,11 +39,15 @@ it("measures the Runs card again for each inspection and keeps the day details i
   for (const { left, top, ...next } of [
     { width: 600, height: 300, cellLeft: 180, left: "114px", top: "40px" },
     { width: 360, height: 150, cellLeft: 180, left: "8px", top: "22px" },
-    { width: 600, height: 100, cellLeft: 480, left: "130px", top: "8px" },
+    { width: 600, height: 136, cellLeft: 480, left: "130px", top: "8px" },
   ]) {
     Object.assign(size, next);
     await enter();
     assert.deepEqual([tip()?.style.left, tip()?.style.top], [left, top]);
+    const box = tip();
+    assert.ok(box);
+    assert.ok(Number.parseInt(box.style.left, 10) + box.offsetWidth <= size.width - 8);
+    assert.ok(Number.parseInt(box.style.top, 10) + box.offsetHeight <= size.height - 8);
     await leave();
     assert.ok(tip() === null);
   }
@@ -60,6 +64,12 @@ it("stops listening for dismissal when the Runs chart unmounts during an inspect
   assert.equal(checked.mock.calls.length, 1);
   assert.ok(tip() === shown);
 
+  const dismiss = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  await act(async () => document.body.dispatchEvent(dismiss));
+  assert.equal(dismiss.defaultPrevented, true);
+  assert.ok(tip() === null);
+  await enter();
+  assert.ok(tip());
   await screen.dispose();
   checked.mockClear();
   await press(document.body);
