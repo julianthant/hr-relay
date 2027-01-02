@@ -16,7 +16,7 @@ async function verifyFinishFocus(step: "ready" | "duo") {
     profileId: "00000000-0000-4000-8000-000000000002", step: "ready" as const, methods: { key: method } };
   let completed = 0, navigated = 0, uncertain = false;
   const unused = async (): Promise<never> => { throw new Error("unexpected call"); };
-  const port: ServedOnboardingPort = { reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
+  const port: ServedOnboardingPort = { readRevision: 1, reopenBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
     showBrowser: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }),
     openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding,
     cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
@@ -38,8 +38,19 @@ async function verifyFinishFocus(step: "ready" | "duo") {
     finish().focus();
     await act(async () => finish().click());
     assert.equal(completed, 2); assert.equal(navigated, 0); assert.equal(finish().disabled, true);
-    assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true);
+    assert.ok(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'));
     await act(async () => finish().click()); assert.equal(completed, 2);
+    const skip = host.querySelector<HTMLAnchorElement>("a.skip");
+    assert.ok(skip);
+    skip.focus();
+    assert.ok(document.activeElement === skip);
+    const refreshed = { ...port, onboarding: { ...onboarding }, complete: port.complete.bind(port) };
+    await act(async () => root.render(createElement(Onboarding, { ...props, port: refreshed })));
+    assert.ok(document.activeElement === skip);
+    assert.equal(finish().disabled, true);
+    await act(async () => finish().click());
+    assert.equal(completed, 2);
+    assert.equal(navigated, 0);
   } finally { await act(async () => root.unmount()); host.remove(); }
 }
 
@@ -68,7 +79,7 @@ it("Finish navigates only after the matching active completion settles", async (
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("a late Finish result cannot navigate a replacement draft", async () => {
+it.each(["success", "rejection"])("a late Finish %s leaves the replacement draft ready and focused", async outcome => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const method = { state: "complete" as const, ceremonyObserved: true, portalAccepted: true, operatorConfirmed: true, exactCredentialRequestObserved: false };
   const draft = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001",
@@ -81,12 +92,27 @@ it("a late Finish result cannot navigate a replacement draft", async () => {
     cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
   let navigated = 0;
   const props = { step: "ready" as const, onDashboard() { navigated++; } };
+  const finish = () => host.querySelector<HTMLButtonElement>("main button:not(ol button)");
   try {
     await act(async () => root.render(createElement(Onboarding, { ...props, port })));
-    await act(async () => host.querySelector<HTMLButtonElement>("main button:not(ol button)")!.click());
+    const button = finish();
+    assert.ok(button);
+    await act(async () => button.click());
+    assert.equal(finish()?.disabled, true);
     await act(async () => root.render(createElement(Onboarding, { ...props, port: { ...port, onboarding: { ...draft, operationId: "00000000-0000-4000-8000-000000000003" } } })));
-    await act(async () => { reply.resolve({ state: "active", profileId: draft.profileId, epoch: 1, duoState: "ready" }); });
+    assert.equal(finish()?.disabled, false);
+    const skip = host.querySelector<HTMLAnchorElement>("a.skip");
+    assert.ok(skip);
+    skip.focus();
+    assert.ok(document.activeElement === skip);
+    await act(async () => {
+      if (outcome === "success") reply.resolve({ state: "active", profileId: draft.profileId, epoch: 1, duoState: "ready" });
+      else reply.reject(new Error("lost response"));
+    });
     assert.equal(navigated, 0);
+    assert.ok(document.activeElement === skip);
+    assert.ok(host.querySelector('[role="alert"]') === null);
+    assert.equal(finish()?.disabled, false);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
