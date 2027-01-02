@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createPrivateDirectory } from "../private-path.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
+import { lstatMaybe } from "../admission/process-root.js";
 import { assertWindowsBackupSelfContained } from "../sqlite/backup-manifests.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
@@ -23,32 +24,41 @@ function reportCustodyStage(error: unknown, pending = false) {
   if (stage && (!pending || stage.startsWith("process-query "))) channel("relay.windows.backup-refusal").publish(stage);
 }
 
-const refusals = new Map([
+const diagnostics = new Map([
   ["windows-backup-pending", "Backup could not be confirmed. Relay will try again."],
   ["windows-backup-published", "Backup made. Clean-up is not finished."],
+  ["windows-root-unproved", "Backup not made. Windows could not confirm that the files were closed."],
+]);
+const refusals = new Map([
   ["windows-root-busy", "Backup not made. A file is busy."],
   ["windows-root-command", "Backup not made. A file is busy."],
-  ["windows-root-unproved", "Backup not made. Windows could not confirm that the files were closed."],
   ["authority-readonly-source-journal-unsettled", "Backup not made. A database journal is unfinished."],
   ["authority-readonly-source-changed", "Backup not made. A database file changed during the copy."],
   ["windows-root-changed", "Backup not made. A database file changed during the copy."],
   ["windows-backup-stage-changed", "Backup not made. An unfinished backup file could not be identified."],
 ]);
 
+class PublicationFailure extends Error {}
 export function isBackupRefusal(error: unknown) {
-  return error instanceof Error && error.name !== "AbortError" && refusals.has(error.message) && !hasUnprovedSourceClosure(error);
+  if (!(error instanceof Error) || hasUnprovedSourceClosure(error)) return false;
+  const seen = new Set<Error>();
+  for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
+    if (seen.has(cause) || cause instanceof AggregateError || cause.name === "AbortError" || cause.message === "windows-root-unproved") return false;
+    seen.add(cause);
+  }
+  if (!(error instanceof PublicationFailure)) return refusals.has(error.message);
+  if (error.message === "windows-backup-published") return true;
+  return error.cause instanceof Error && (error.cause.message === "windows-backup-publication-changed" || refusals.has(error.cause.message));
 }
 
 export function backupRefusalMessage(error: unknown) {
   const seen = new Set<unknown>();
   while (error instanceof Error && !seen.has(error)) {
     seen.add(error);
-    const message = refusals.get(error.message);
-    if (message) {
-      if (error.message === "windows-backup-pending") reportCustodyStage(error.cause, true);
-      else if (error.message === "windows-root-unproved") reportCustodyStage(error);
-      return message;
-    }
+    if (error.message === "windows-backup-pending") reportCustodyStage(error.cause, true);
+    else if (error.message === "windows-root-unproved") reportCustodyStage(error);
+    const message = refusals.get(error.message) ?? diagnostics.get(error.message);
+    if (message) return message;
     error = error.cause;
   }
   return "Backup not made. Relay could not verify the backup files.";
@@ -96,8 +106,8 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   try {
     return await backup.run(scope, work);
   } catch (error) {
-    if (scope.published) throw new Error("windows-backup-published", { cause: error });
-    if (scope.moved) throw new Error("windows-backup-pending", { cause: error });
+    if (scope.published) throw new PublicationFailure("windows-backup-published", { cause: error });
+    if (scope.moved) throw new PublicationFailure("windows-backup-pending", { cause: error });
     throw error;
   } finally {
     scope.active = false;
@@ -277,7 +287,7 @@ export function backupPublication() {
       if (!expected) throw new Error("windows-backup-publication-changed");
       owned.delete(stage);
       owned.set(path, expected);
-      if (backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
+      if (!lstatMaybe(path) || backupIdentity(path) !== expected) throw new Error("windows-backup-publication-changed");
       if (path.endsWith(".manifest.json")) deferCompletion(path, attempt, check);
     },
     remove,
