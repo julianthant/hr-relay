@@ -127,7 +127,8 @@ function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBack
 function endsAtNextClaim(facts: Pick<CredentialMembershipCustody, "recordedEndingWriteAttempts">,
   { lifecycle, pause }: CredentialMembershipCustody["runs"][number], intent: CredentialMembershipCustody["writeIntents"][number]): boolean {
   return lifecycle.state === "queued" && pause?.state === "paused" && intent.status === "parked" && intent.recheck !== undefined
-    && facts.recordedEndingWriteAttempts?.includes(intent.currentAttemptId) === true;
+    && facts.recordedEndingWriteAttempts?.some(proof => proof.runId === intent.runId && proof.writeIntentId === intent.writeIntentId
+      && proof.currentAttemptId === intent.currentAttemptId) === true;
 }
 
 function cancelledWithProof(authority: AuthorityDatabase["authority"] | undefined, run: CredentialMembershipCustody["runs"][number],

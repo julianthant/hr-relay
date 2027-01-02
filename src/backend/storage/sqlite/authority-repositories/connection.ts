@@ -217,9 +217,9 @@ export interface AuthorityConnection {
   readProjectedAudit(key: string, read: () => JournalAudit): JournalAudit;
   saveDecisionScope(): object | undefined;
   saveDecisionRows(select: (where: string, columns?: string) => string, runId: string, attemptId: string | undefined): readonly unknown[];
-  hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   revisionRows(read: RunResultRead, runId: string, version: number): Iterable<unknown>;
   runRevisions(read: RunResultRead, historyOwned: boolean, connection: SettlementConnection): ReturnType<LifecycleJournal["runRevisions"]>;
+  hasCompetingWriteTransition: LifecycleJournal["hasCompetingWriteTransition"];
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];

@@ -717,8 +717,16 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
-command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+claim, a clean close accepts a paused run with Mark as failed, Saved or Not saved only when the command,
+its audit, the queued transition and the original attempt prove the exact answer on the current save.
+To close or automatically resume a run paused for shutdown, Relay checks the latest answer for that
+run and attempt. A competing answer at the same or a later run version blocks that check unless its
+audit matches the stored command outcome and proves a refusal or conflict. A same-version, later or
+unversioned competing save transition blocks close and startup resume even when its answer
+command and audit are missing. Check again supersedes earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
+the same attempt, Relay refuses to close and leaves the answered run paused at startup.
+These checks do not cover manual Resume or a run that was still queued when Relay stopped.
+Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
 If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
 run only when the audit's request and its saved write name the same run. When the damage appears while the store
 is open, the close checks refuse shutdown, sign-out and account deletion. Quit, also with a Mac update waiting,
@@ -731,7 +739,7 @@ for that run, write attempt and generation. The Queue shows the damaged record u
 without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
 resuming its batch leaves it paused. If startup finds this damage while resuming runs after the store
 opens, Relay leaves that run paused and resumes the other eligible runs.
-Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
+Anything missing or different refuses the close. Once Mark as failed ends the run, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,

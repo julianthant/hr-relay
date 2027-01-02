@@ -77,6 +77,7 @@ type CommandRepository = Readonly<{
   insert(input: unknown, parentCommandId?: string): ImmutableInsertResult<z.infer<typeof CommandRequestSchema>>;
   acceptBulk(input: unknown): ImmutableInsertResult<z.infer<typeof BulkRunCommandAcceptanceRecordSchema>>;
   getBulk(commandId: string): z.infer<typeof BulkRunCommandAcceptanceRecordSchema> | undefined;
+  matchesOutcome(commandId: string, audit: z.infer<typeof CommandAuditRecordSchema>, state: "refused" | "succeeded"): boolean;
   matchesGateApproval(gate: OperatorGateResultRecord): boolean;
   readForNotice(commandId: string): CommandNoticeRead | undefined;
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
@@ -108,12 +109,12 @@ type RunLifecycleJournalRepository = Readonly<{
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
   readRunReceipts(ids: readonly string[], sourceCommandId?: string): ReadonlyMap<string, z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
-  matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
-  hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   claimVersions(runId: string): readonly number[]; runRevisions(runId: string): readonly { commandId: string; operation: string; state: string | null; version: number; position: number | null }[];
+  matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
+  hasCompetingWriteTransition(runId: string, current: Readonly<{ commandId: string; version: number }>): boolean;
   findRunRevision(runId: string, version: number, pausedBefore?: boolean): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findRunOrigin(runId: string): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
   findGatePark(runId: string, gateId: string, throughVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -184,6 +185,7 @@ type WriteIntentRepository = Readonly<{
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listOwned(runId: string): readonly WriteIntentRecord[];
+  listForShutdown(): readonly WriteIntentRecord[];
   listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
@@ -467,7 +469,6 @@ export type AuthorityRepositories = Readonly<{
     listByParentRun(parentRunId: string): readonly z.infer<typeof DelegationManifestSchema>[];
   }>;
   gateResults: ImmutableRepository<z.infer<typeof GateResultRecordSchema>> & Readonly<{
-
     listByRun(runId: string): readonly z.infer<typeof GateResultRecordSchema>[];
   }>;
   runCheckpoints: RunCheckpointRepository;
@@ -488,7 +489,6 @@ export type AuthorityRepositories = Readonly<{
   artifactOutbox: ArtifactOutboxRepository;
   artifactSinkHeads: ArtifactSinkHeadRepository;
 }>;
-
 export type EarlierRunEvents = (runId: string, beforeCursor: number, each: (record: TimelineEventRecord) => void) => void;
 
 export type RunSearchAuthorityPage = ReturnType<ReturnType<typeof createRunSearchIndex>["search"]>;

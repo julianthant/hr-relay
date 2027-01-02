@@ -1,14 +1,15 @@
 import { isStoredRecordIntegrityFailure } from "./authority-errors.js";
 import { UnreadableWrite } from "./subject-writes.js";
 import { waitingSave } from "./cancelled-save.js";
-import type { CommandAuditRecord, CommandRequest } from "../../../rules/commands/commands.js";
+import { latestSaveDecision } from "./save-decision-order.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck, isCurrentWriteAttempt, isRunningParkedCheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, confirmsSavedWrite, isCurrentWriteAttempt, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
+type Answers = ReturnType<AuthorityRepositories["commands"]["listRunWriteAnswers"]>;
 type Parked = Extract<WriteIntentRecord, { status: "parked" }>;
 type Answered = Parked & { recheck: NonNullable<Parked["recheck"]> };
 
@@ -20,7 +21,7 @@ function answerTransitionVersion(repositories: AuthorityRepositories, run: RunRe
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.request.operation !== "transition"
     || audit.result.kind !== "run" || audit.result.runId !== runId || audit.result.appliedVersion !== expectedRunVersion + 1
     || audit.result.appliedVersion > run.version || audit.request.commandId !== commandId
-    || !repositories.lifecycleJournal.matchesOutcome(audit)) return;
+    || String(audit.auditId) !== commandId || !repositories.lifecycleJournal.matchesOutcome(audit)) return;
   const transition = repositories.lifecycleJournal.getCommand(commandId);
   if (transition === undefined || canonicalJsonStringify(transition) !== canonicalJsonStringify(audit.request)) return;
   const request = { commandId, runId, startAt, expectedVersion: expectedRunVersion, lifecycle: { state: "queued" },
@@ -97,84 +98,12 @@ function soleOwner(repositories: AuthorityRepositories, intent: Answered): boole
     .every(key => owners.get(key) === intent.writeIntentId);
 }
 
-type Check = Extract<CommandRequest, { type: "check-parked-write" }>;
-
-function checkMatches(run: RunRecord, intent: Answered, command: Check, audit: CommandAuditRecord | undefined): boolean {
-  const { target, requestedBy, source } = command;
-  const { runId, workflowId, itemId, runAttempt, writeIntentId, generation, currentAttemptId, bindingProofDigest } = intent;
-  const expected = { ...target, runId, workflowId, itemId, runAttempt, traceId: run.envelope.traceId, nodeId: intent.recheck.nodeId,
-    writeIntentId, intentGeneration: generation, writeAttemptId: currentAttemptId, bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest };
-  const affected = [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId }];
-  if (requestedBy !== "local-operator" || source !== "run-detail" || canonicalJsonStringify(target) !== canonicalJsonStringify(expected)
-    || target.runVersion > intent.recheck.expectedRunVersion || target.intentVersion >= intent.version) return false;
-  if (audit === undefined) return !isRunningParkedCheck(command, currentAttemptId, intent.recheck.requestedAt);
-  return audit.parkedWriteCheck !== undefined && audit.versionChanges.length === 0
-    && audit.result.state === "applied" && audit.result.commandId === command.commandId
-    && canonicalJsonStringify(audit.result.affectedTargets) === canonicalJsonStringify(affected);
-}
-
-function checkOrder(run: RunRecord, intent: Answered, command: Check, audit: CommandAuditRecord | undefined) {
-  const { writeAttemptId, writeIntentId, intentGeneration, occurrenceKeyDigest, intentVersion } = command.target;
-  if (writeAttemptId !== intent.currentAttemptId && writeIntentId !== intent.writeIntentId) return "other";
-  if (intentGeneration < intent.generation && writeAttemptId !== intent.currentAttemptId
-    && occurrenceKeyDigest === intent.idempotencyKeyDigest && intentVersion < intent.version) return command;
-  return checkMatches(run, intent, command, audit) ? "check" : "invalid";
-}
-
-function answerOrder(run: RunRecord, intent: Answered, command: CommandRequest, audit: CommandAuditRecord | undefined) {
-  if (command.type === "check-parked-write") return checkOrder(run, intent, command, audit);
-  if (command.family !== "run" || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")) return "invalid";
-  if (command.target.runId !== intent.runId) return "invalid";
-  if (command.commandId === intent.recheck.commandId) return "current";
-  if (command.target.expectedVersion >= intent.recheck.expectedRunVersion) return "invalid";
-  return command.target.writeAttemptId === intent.currentAttemptId ? "earlier" : "other";
-}
-
-type PriorChecks = Map<string, { command: Check; audit: CommandAuditRecord | undefined }[]>;
-
-function closePriorChecks(repositories: AuthorityRepositories, run: RunRecord, prior: PriorChecks, command: CommandRequest) {
-  if (command.type !== "resolve-write-absent") return true;
-  const checks = prior.get(command.target.writeAttemptId);
-  if (checks === undefined) return true;
-  const proof = writeAnswerVersion(repositories, run, command.commandId);
-  if (proof === false || !checks.every(check => checkMatches(run, proof.intent, check.command, check.audit))) return false;
-  prior.delete(command.target.writeAttemptId);
-  return true;
-}
-
-function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Answered) {
-  const prior: PriorChecks = new Map();
-  let found = false;
-  for (const { command, audit } of repositories.commands.listSaveDecisions(intent.runId, intent.currentAttemptId)) {
-    if (audit === undefined) {
-      if (found || command.type !== "check-parked-write") return false;
-    } else {
-      if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
-      if (audit.result.state !== "applied") continue;
-    }
-    const order = answerOrder(run, intent, command, audit);
-    if (order === "other") {
-      if (!closePriorChecks(repositories, run, prior, command)) return false;
-      continue;
-    }
-    if (found || order === "invalid") return false;
-    if (typeof order === "object") {
-      const checks = prior.get(order.target.writeAttemptId) ?? [];
-      checks.push({ command: order, audit });
-      prior.set(order.target.writeAttemptId, checks);
-    }
-    found = order === "current";
-    if (found && prior.size !== 0) return false;
-  }
-  return found;
-}
-
 function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked) {
   if (intent.recheck === undefined || run.claimGeneration === 0) return false;
   const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
   return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent)
-    && !repositories.lifecycleJournal.hasCompetingWriteTransition(intent.runId, lifecycleCommandId("write-recheck", intent.recheck.commandId), answer.version)
-    && soleOwner(repositories, answer.intent) && latestAnswer(repositories, run, answer.intent);
+    && !repositories.lifecycleJournal.hasCompetingWriteTransition(intent.runId, { commandId: lifecycleCommandId("write-recheck", intent.recheck.commandId), version: answer.version })
+    && soleOwner(repositories, answer.intent) && latestSaveDecision(repositories, run, answer.intent, id => writeAnswerVersion(repositories, run, id));
 }
 
 export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, replay?: "claim-replay"): boolean {
@@ -220,8 +149,8 @@ export function linkedFailure(repositories: AuthorityRepositories, intent: Write
   return command?.family === "run" && command.type === "fail-read-back" ? command : undefined;
 }
 
-function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): void {
-  for (const command of repositories.commands.listRunWriteAnswers(intent.runId)) {
+function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRecord, intent: Parked, answers: Answers): void {
+  for (const command of answers) {
     if (command.family === "run" && command.type === "fail-read-back" && command.target.writeIntentId === intent.writeIntentId
       && command.target.intentGeneration === intent.generation && command.target.writeAttemptId === intent.currentAttemptId) {
       writeAnswerVersion(repositories, run, command.commandId, "missing");
@@ -229,14 +158,16 @@ function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRe
   }
 }
 
-export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord) {
+export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord, answers?: Answers) {
   const { state } = run.lifecycle;
   if ((state !== "queued" && state !== "claimed") || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
   const parked = ownedSaves(repositories, run.envelope.runId).filter(intent => intent.status === "parked");
   const [intent] = parked;
   const command = intent === undefined ? undefined : linkedFailure(repositories, intent);
   if (parked.length !== 1 || command === undefined) {
-    for (const save of parked) assertNoUnlinkedFailure(repositories, run, save);
+    if (parked.length === 0) return undefined;
+    const commands = answers ?? repositories.commands.listRunWriteAnswers(run.envelope.runId);
+    for (const save of parked) assertNoUnlinkedFailure(repositories, run, save, commands);
     return undefined;
   }
   const answer = writeAnswerVersion(repositories, run, command.commandId);
@@ -261,17 +192,81 @@ export function hasUnreadableEnding(repositories: AuthorityRepositories, run: Ru
   return readWriteAudit(() => recordedFailure(repositories, run)).state === "audit-mismatch";
 }
 
-export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>): string[] {
+function linkedShutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, answers: Answers) {
+  const failure = recordedFailure(repositories, run, answers);
+  if (failure !== undefined) return failure.intent;
+  if (run.lifecycle.state !== "queued" || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
+  const unresolved = repositories.writeIntents.listByRun(run.envelope.runId)
+    .filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+  const [intent] = unresolved;
+  if (unresolved.length !== 1 || intent?.status !== "parked" || intent.recheck === undefined) return undefined;
+  const command = repositories.commands.get(intent.recheck.commandId);
+  if (command?.family !== "run" || !(command.type === "resolve-write-absent" || confirmsSavedWrite(command))) return undefined;
+  const answer = writeAnswerVersion(repositories, run, command.commandId);
+  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) ? answer.intent : undefined;
+}
+
+function latestAnswer(repositories: AuthorityRepositories, intent: Answered, answers: Answers): boolean {
+  const { commandId, expectedRunVersion } = intent.recheck;
+  for (const command of answers) {
+    if (command.family !== "run" || !("writeAttemptId" in command.target) || command.target.writeAttemptId !== intent.currentAttemptId
+      || command.commandId === commandId || command.target.expectedVersion < expectedRunVersion) continue;
+    const audit = repositories.commandAudits.findByCommand(command.commandId);
+    if (audit === undefined || (audit.result.state !== "rejected" && audit.result.state !== "conflict")
+      || audit.result.commandId !== command.commandId || audit.versionChanges.length !== 0 || audit.affectedDependencyIds.length !== 0
+      || !repositories.commands.matchesOutcome(command.commandId, audit, "refused")) return false;
+  }
+  return true;
+}
+
+export function unresolvedAttemptCounts(writes: readonly WriteIntentRecord[]): ReadonlyMap<string, number> {
+  const counts = new Map<string, number>();
+  for (const intent of writes) {
+    if (intent.status === "committed" || intent.status === "observed-present") continue;
+    const id = intent.currentAttemptId;
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function hasSettledShutdownAnswer(repositories: AuthorityRepositories, commandId: string): boolean {
+  const selectedAudit = repositories.commandAudits.findByCommand(commandId);
+  if (selectedAudit?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selectedAudit, "succeeded")) return false;
+  return true;
+}
+
+export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, counts: ReadonlyMap<string, number>) {
+  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
+  if (holdsWriteAnswer(repositories, run)) return undefined;
+  const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
+  const answer = linkedShutdownAnswer(repositories, run, answers);
+  if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  return hasShutdownTransition(repositories, answer) ? answer : undefined;
+}
+
+function hasShutdownTransition(repositories: AuthorityRepositories, answer: Answered): boolean {
+  const { commandId, expectedRunVersion } = answer.recheck;
+  if (!hasSettledShutdownAnswer(repositories, commandId)) return false;
+  const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
+  const { lifecycleJournal } = repositories;
+  const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);
+  return owner?.commandId === transition.commandId;
+}
+
+export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>) {
+  const counts = unresolvedAttemptCounts(writeIntents);
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked") return [];
     const run = repositories.runs.get(intent.runId);
     if (run === undefined) return [];
-    const proof = readWriteAudit(() => recordedFailure(repositories, run));
+    const proof = readWriteAudit(() => shutdownAnswer(repositories, run, counts));
     if (proof.state === "audit-mismatch") {
       unreadable.add(intent.runId);
       return [];
     }
-    return proof.value?.intent.currentAttemptId === intent.currentAttemptId ? [intent.currentAttemptId] : [];
+    if (proof.value?.currentAttemptId !== intent.currentAttemptId || proof.value.writeIntentId !== intent.writeIntentId) return [];
+    const { runId, writeIntentId, currentAttemptId } = proof.value;
+    return [{ runId, writeIntentId, currentAttemptId }];
   });
 }
 

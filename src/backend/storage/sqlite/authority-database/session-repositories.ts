@@ -89,7 +89,7 @@ function bindSaveDecisionReads(session: SessionReader<"historyLanes" | "rowAcces
   return {
     saveDecisionScope: () => session().delegationReads.saveDecisionScope(),
     saveDecisionRows: (select, runId, attemptId) => saveDecisionRows(session().rowAccess, order(), select, { runId, attemptId }),
-    hasCompetingWriteTransition: (runId, commandId, version) => hasCompetingWriteTransition(session().rowAccess, order(), runId, { commandId, version }),
+    hasCompetingWriteTransition: (runId, current) => hasCompetingWriteTransition(session().rowAccess, order(), runId, current),
   };
 }
 
@@ -107,6 +107,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       ...bindSaveDecisionReads(session),
       revisionRows,
       runRevisions,
+
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),
       readDelegationGroup: (manifest) => session().delegationReads.group(manifest),

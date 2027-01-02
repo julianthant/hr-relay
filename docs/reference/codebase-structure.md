@@ -100,8 +100,11 @@ For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks 
 `src/backend/runs/trust/cancelled-save-receipt.ts` verifies the original receipt after settlement from the cancelled-save audit reader.
 
 `src/backend/storage/sqlite/write-answer-authority.ts` distinguishes an audit mismatch from other read errors and authenticates a parked write answer, including Cancel of a waiting save, against its
-run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair and a recorded Mark as failed, which the clean-close proof also reads.
+run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair and a recorded Mark as failed.
 Before a worker claim or Resume, it verifies the latest answer against the newest attempt and the recorded outcome of the command that queued the run.
+`save-decision-order.ts` checks the order of answers and Check again requests across runs and attempts.
+`shutdownAnswer` verifies the latest Saved, Not saved or Mark as failed answer for a clean close
+and for automatic startup resume of runs paused for shutdown. The lifecycle journal checks for competing save transitions independently of the answer commands.
 `src/backend/runs/lifecycle/queued-cancellation.ts` settles queued Stops and recorded Mark as failed endings when a worker claims.
 `authenticateDescendantHome` in `src/backend/storage/sqlite/delegation-authority.ts` keeps a run whose recorded ending fails authentication out of claims and worker demand.
 
