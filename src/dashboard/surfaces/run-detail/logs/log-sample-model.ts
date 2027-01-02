@@ -7,6 +7,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
 import type { RunLogProjection, RunLogSnapshot } from "../../../state/run-log-adapter.js";
+import { reconcileLaunchRetry } from "../../../state/run-log-notes.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
@@ -24,7 +25,6 @@ type Row = LogSelection["row"];
 type Binding = ReturnType<typeof useDashboardCommandBinding>;
 export const dryRunPreviewShown = (preview: DryRunPreview | undefined): preview is DryRunPreview =>
   preview?.state === "available" || preview?.state === "unavailable" && preview.reason !== "preview-not-completed";
-
 export const reviewSectionAvailable = (snapshot: RunLogSnapshot | undefined): boolean => snapshot?.detail.availableSections.includes("review") === true;
 
 function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
@@ -45,7 +45,7 @@ function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" |
   const { pauseControl, interrupt, status } = row;
   const timeline = snapshot.detail.outcome.state === "terminal" ? logs.timeline
     : runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status);
-  return { ...logs, steps: withoutRepeatedFacts(withFindings(logs)), timeline };
+  return { ...logs, steps: reconcileLaunchRetry(withoutRepeatedFacts(withFindings(logs)), row), timeline };
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
@@ -190,7 +190,6 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
 }
 
 export type RunCommands = ReturnType<typeof useRunCommands>;
-
 export function useRunLinks(selection: LogSelection, onAction: DashboardActionHandler | undefined, onReview: (() => void) | undefined, snapshot: RunLogSnapshot | undefined) {
   const linkedRuns = useMemo(() => linkedRunEntries(selection.row), [selection.row]);
   const rerun = useMemo(() => rerunAction(selection, onAction), [selection, onAction]);

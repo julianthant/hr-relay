@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { webcrypto } from "node:crypto";
+import { randomUUID, webcrypto } from "node:crypto";
 import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
 import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
+import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
@@ -193,6 +195,78 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.equal((await relay.queueRow(id)).actions.some(action => action.kind === "command" && action.command === "retry"), false);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+function holdPanelUpdates(response: Response, runId: string, held: () => boolean): Response {
+  assert.ok(response.body);
+  const decoder = new TextDecoder(), encoder = new TextEncoder();
+  let rest = "";
+  return new Response(response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, output) {
+      const frames = (rest + decoder.decode(chunk, { stream: true })).split("\n\n");
+      rest = frames.pop() ?? "";
+      for (const frame of frames) {
+        const start = frame.indexOf("data: ");
+        if (!held() || start === -1) {
+          output.enqueue(encoder.encode(`${frame}\n\n`));
+          continue;
+        }
+        const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(frame.slice(start + 6)));
+        const next = "rows" in envelope
+          ? { ...envelope, rows: envelope.rows.filter(row => row.model !== "run-panel" || row.key !== runId) } : envelope;
+        output.enqueue(encoder.encode(`${frame.slice(0, start)}data: ${JSON.stringify(next)}\n\n`));
+      }
+    },
+  })), response);
+}
+
+it("retires failed-launch Retry from cached Logs when Queue withdraws it at the same revision", async () => {
+  const relay = await world.open();
+  relay.breakWorkerLaunch();
+  const id = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
+  await relay.ends(id, "interrupted");
+  const send = globalThis.fetch;
+  let hold = false;
+  const stream = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const response = await send(url, init);
+    const route = new URL(url instanceof Request ? url.url : url);
+    return route.pathname === "/events/v1" && route.origin === relay.origin && response.ok
+      ? holdPanelUpdates(response, id, () => hold) : response;
+  });
+  try {
+    await relay.show(id);
+    const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+    const retry = () => [...(logs()?.querySelectorAll("button") ?? [])].find(button =>
+      button.textContent === "Retry" || button.getAttribute("aria-label") === "Retry");
+    await relay.waitFor(() => retry()?.disabled === false || undefined, "the original Retry in Logs");
+    const source = await relay.queueRow(id);
+    const action = source.actions.find(candidate => candidate.key === "retry-launch");
+    assert.ok(action?.kind === "command" && action.command === "retry");
+    const target = { runId: id, expectedVersion: source.rowRevision };
+    const command = composeCommandRequest(action, target, { actorId: "local-operator", source: "queue", retryRow: source, commandId: randomUUID() });
+    assert.ok(command.state === "ready");
+    assert.equal((await relay.client.readProfileSession()).state, "active");
+    hold = true;
+    relay.repairWorkerLaunch();
+    assert.equal((await relay.client.executeCommand(command.request)).state, "applied");
+    const next = await relay.waitFor(() => relay.stored.runs().find(candidate => candidate.runId !== id), "the other client's replacement");
+    await relay.ends(next.runId, "done");
+    const updated = await relay.queueRow(id);
+    assert.equal(updated.rowRevision, source.rowRevision);
+    assert.equal(updated.actions.some(candidate => candidate.key === "retry-launch"), false);
+    await relay.waitFor(() => historicalQueueRow(id, "done"), "Queue to show the replacement while Logs keeps the original panel");
+    const pane = logs();
+    assert.ok(pane);
+    assert.ok(retry() === undefined);
+    assert.ok(pane.querySelector('form[aria-label="The worker could not start"]') === null);
+    assert.match(pane.textContent ?? "", /The worker could not start\. This run never began\./u);
+    assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["interrupted", "done"]);
+    assert.deepEqual(relay.stored.runCommands(id, "retry").map(command => command.state), ["applied"]);
+    assert.equal(relay.stored.writeIntents(), 0);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+  } finally {
+    stream.mockRestore();
+  }
 }, 180_000);
 
 it("reconciles a lost failed-launch Retry with the same command after its replacement completes", async () => {
