@@ -969,10 +969,14 @@ If the draft changed, Relay checks the saved chat against the displayed chat bef
 revision and opaque edit token. A failed save leaves the dialog closed. Other chats can still be
 edited. The dialog keeps its captured values through submission. Automatic naming also waits for
 the first send’s composer clear and captures the pair before it attempts the rename once.
+Draft saves can settle at the same conversation revision. An earlier detail read preserves the
+text from a newer confirmed local save. Failed saves keep the latest local text. A served list
+must confirm a chat's removal before Relay releases its failed draft.
 A change to the saved draft, composer or waiting messages can invalidate the token at the same
-conversation revision. If the service refuses the
-edit as stale, the dialog closes and History reloads with a conflict message. The operator must
-reopen the dialog to act on the updated chat.
+conversation revision. If opening or submitting an edit finds stale evidence, confirmation stays
+unavailable while Relay reads the chat detail between matching History summaries. Relay refreshes
+the composer and waiting messages without saving them again. A local edit during that read
+takes precedence. The operator opens a fresh dialog to act on the updated chat.
 
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and

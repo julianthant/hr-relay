@@ -1,64 +1,33 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantReceipt } from '../../../models/dashboard/assistant.js';
 import {
-  changed, flagNotice, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
+  changed, flagNotice, inTurn, observe, pruneChats, readServedChat, readServedList, refresh, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
+import { flagUnsaved, saveDraft } from './assistant-history-drafts.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
-const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
 const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
 async function followList(store: HistoryStore): Promise<void> {
-  const { client, signal, conversations } = store;
+  const { signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
   const listed = (id: string | null) => list.chats.some(chat => chat.id === id);
   const kept = store.view.selectedId;
   const selectedId = listed(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
-    : await readBounded(store, current => client.assistantConversation(selectedId, current));
+    : await readServedChat(store, selectedId);
+  if (missing !== undefined && missing.id !== selectedId) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   signal.throwIfAborted();
   reportServed(store, list);
-  if (missing !== undefined) conversations.set(missing.id, missing);
-  for (const id of conversations.keys()) if (!listed(id)) conversations.delete(id);
+  if (missing !== undefined) {
+    conversations.set(missing.id, missing);
+    const row = list.chats.find(chat => chat.id === missing.id);
+    if (row?.revision === missing.revision) store.editTokens.set(row.id, row.editToken);
+  }
+  pruneChats(store, list.chats);
   store.view = { ...list, selectedId: listed(store.view.selectedId) ? store.view.selectedId : selectedId };
-  if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE && !store.blocked) store.notice = '';
   changed(store);
-}
-
-async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): Promise<boolean> {
-  try {
-    while (entry.next !== undefined) {
-      const next = entry.next;
-      entry.next = undefined;
-      const result = await write(store, { operation: 'draft', conversationId: id, ...next });
-      if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
-    }
-    entry.state = 'saved';
-    if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED && !store.blocked
-      && ![...store.drafts.values()].some(draft => draft.state === 'failed')) flagNotice(store, '');
-    return true;
-  } catch {
-    entry.state = 'failed';
-    entry.next = undefined;
-    flagUnsaved(store);
-    return false;
-  }
-}
-
-function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {
-  const { blocked, conversations, drafts } = store;
-  const conversation = conversations.get(id);
-  if (store.readOnlyReason !== undefined || blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
-  conversations.set(id, { ...conversation, draft, composer });
-  const latest = { draft, composer };
-  const saving = drafts.get(id);
-  if (saving?.state === 'saving') {
-    saving.latest = saving.next = latest;
-    return;
-  }
-  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain: Promise.resolve().then(() => flushDraft(store, id, entry)) };
-  drafts.set(id, entry);
 }
 
 function replyIdOf(rows: AssistantM1ConversationWire['messages'], turn: AssistantM1ConversationWire['messages'][number]): string | undefined {
@@ -120,7 +89,9 @@ export function historyApi(store: HistoryStore) {
       return conversation && restoredState(conversation);
     },
     revision: (id: string) => requireRevision(store, id),
-    observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
+    detailVersion: () => store.detailVersion,
+    reconciled: (id: string) => store.reconciled.get(id),
+    observe: (conversation: AssistantM1ConversationWire, started?: number) => observe(store, conversation, started),
     refresh: (id: string) => refresh(store, id),
     receipt: (served: AssistantReceipt) => receipt(store, served),
     outcome: (id: string, messageId: string) => outcome(store, id, messageId),
@@ -128,6 +99,7 @@ export function historyApi(store: HistoryStore) {
     retain: (id: string, state: AssistantState) => saveDraft(store, id, state.draft, conversations.get(id)?.composer ?? ''),
     draft: (id: string) => ({
       read: () => conversations.get(id)?.composer ?? '',
+      reconciled: () => store.reconciled.get(id),
       retain: (text: string, settled = false) => saveDraft(store, id, settled ? conversations.get(id)?.draft ?? '' : text, text),
     }),
     unsaved: () => flagUnsaved(store),

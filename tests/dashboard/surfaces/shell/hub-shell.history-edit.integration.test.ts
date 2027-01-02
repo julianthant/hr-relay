@@ -49,6 +49,7 @@ async function settleShell(): Promise<void> {
 
 type ShellOptions = Readonly<{
   title?: string;
+  detail?: (id: string, response: Response) => Promise<Response>;
   draft?: (input: Extract<AssistantHistoryOperation, { operation: "draft" }>, write: () => Promise<Response>) => Promise<Response>;
 }>;
 
@@ -101,7 +102,8 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding, wa
     if (path === "history") return Response.json(await server.client.assistantHistory());
     const id = path.split("/")[1];
     if (id === undefined) return app.request(url, init);
-    return Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
+    const response = Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
+    return options?.detail ? options.detail(id, response) : response;
   } });
   const client = connect();
   const host = document.body.appendChild(document.createElement("div")), root = createRoot(host);
@@ -318,15 +320,21 @@ it.each(["Rename", "Delete"] as const)("waits for the current chat's autosave be
   }
 });
 
-it.each(["save fails", "peer updates", "operator types again"] as const)("leaves confirmation closed when the pending draft %s", async outcome => {
-  const hold = Promise.withResolvers<void>();
-  let started = false;
+it.each(["save fails", "peer updates", "operator types again", "save fails after newer typing"] as const)("leaves confirmation closed when the pending draft %s", async outcome => {
+  const hold = Promise.withResolvers<void>(), checking = Promise.withResolvers<void>();
+  const failed = outcome === "save fails" || outcome === "save fails after newer typing";
+  const typedAgain = outcome === "operator types again" || outcome === "save fails after newer typing";
+  let started = false, delayDetail = false;
   const view = await shell(true, undefined, undefined, {
+    detail: async (id, response) => {
+      if (delayDetail && id === CHAT) await checking.promise;
+      return response;
+    },
     draft: async (_input, write) => {
       const response = await write();
       started = true;
       await hold.promise;
-      if (outcome === "save fails") throw Error("Synthetic lost draft response");
+      if (failed) throw Error("Synthetic lost draft response");
       return response;
     },
   });
@@ -339,24 +347,40 @@ it.each(["save fails", "peer updates", "operator types again"] as const)("leaves
     if (outcome === "peer updates") {
       const result = await client.assistantHistoryWrite({ operation: "draft", conversationId: CHAT, draft: "Peer text", composer: "Peer text" });
       expect(result.state).toBe("saved");
+      delayDetail = true;
     }
-    if (outcome === "operator types again") await typeDraft("Later draft");
+    if (typedAgain) await typeDraft("Later draft");
     const requestCount = writes.length;
     await act(async () => hold.resolve());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const next = outcome === "operator types again" ? "Later draft" : "First draft";
+    const next = typedAgain ? "Later draft" : "First draft";
     expect(field.value).toBe(next);
-    expect((await client.assistantConversation(CHAT)).composer).toBe(outcome === "peer updates" ? "Peer text" : next);
+    expect((await client.assistantConversation(CHAT)).composer).toBe(outcome === "peer updates" ? "Peer text" : failed ? "First draft" : next);
     expect(writes.slice(requestCount)).toEqual(outcome === "operator types again"
       ? [{ operation: "draft", conversationId: CHAT, draft: next, composer: next }] : []);
-    if (outcome === "save fails") {
+    if (failed) {
       expect(document.querySelector("#hub-panel-assistant")?.textContent).toContain("Chat not saved");
       await click("#hub-panel-assistant .hub-chat-title");
       expect(document.querySelector('[role="dialog"]')).toBeNull();
       expect(writes.slice(requestCount)).toEqual([]);
+      if (typedAgain) {
+        await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+        expect(field.value).toBe("Later draft");
+        expect(writes.slice(requestCount)).toEqual([]);
+      }
+    }
+    if (outcome === "peer updates") {
+      await act(async () => checking.resolve());
+      expect(field.value).toBe("Peer text");
+      expect(writes.slice(requestCount)).toEqual([]);
+      const fresh = await editEvidence(client, CHAT);
+      await click("#hub-panel-assistant .hub-chat-title");
+      await confirmEdit("Rename", "Saved chat", "Reviewed chat");
+      expect(writes.slice(requestCount)).toEqual([{ operation: "rename", conversationId: CHAT, title: "Reviewed chat", ...fresh }]);
     }
   } finally {
     hold.resolve();
+    checking.resolve();
     await view.close();
   }
 });
@@ -413,6 +437,134 @@ it.each(["saved", "uncertain"] as const)("requires a saved coalesced composer cl
   } finally {
     holdDraft.resolve();
     holdClear.resolve();
+    await view.close();
+  }
+});
+
+it("keeps a saved composer when an equal-revision detail read settles late", async () => {
+  const release = Promise.withResolvers<void>();
+  let armed = false, held = false;
+  const view = await shell(true, undefined, CHAT, {
+    detail: async (id, response) => {
+      if (id === CHAT && armed) {
+        armed = false;
+        held = true;
+        await release.promise;
+      }
+      return response;
+    },
+  });
+  const { client, writes } = view.server;
+  try {
+    armed = true;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(held).toBe(true);
+    const original = await editEvidence(client, CHAT);
+    const field = await typeDraft("Saved while the read waited");
+    const saved = await editEvidence(client, CHAT);
+    expect(saved.expectedRevision).toBe(original.expectedRevision);
+    expect(saved.expectedEditToken).not.toBe(original.expectedEditToken);
+    await act(async () => release.resolve());
+    expect(field.value).toBe("Saved while the read waited");
+    const count = writes.length;
+    await click("#hub-panel-assistant .hub-chat-title");
+    await confirmEdit("Rename", "Saved chat", "Reviewed chat");
+    expect(writes.slice(count)).toEqual([{ operation: "rename", conversationId: CHAT, title: "Reviewed chat", ...saved }]);
+    expect((await client.assistantConversation(CHAT)).composer).toBe("Saved while the read waited");
+  } finally {
+    release.resolve();
+    await view.close();
+  }
+});
+
+it("releases the failed draft notice only after the list verifies a peer deletion", async () => {
+  const view = await shell(true, undefined, undefined, {
+    draft: async (input, write) => {
+      const response = await write();
+      if (input.conversationId === CHAT) throw Error("Synthetic lost draft response");
+      return response;
+    },
+  });
+  const { client, writes } = view.server;
+  const panel = () => document.querySelector("#hub-panel-assistant");
+  try {
+    await typeDraft("Draft with a lost response");
+    expect(panel()?.textContent).toContain("Chat not saved");
+    await click('#hub-panel-assistant [aria-label="History"]');
+    await click(".hub-chat-open:not([aria-current])");
+    await typeDraft("A different chat saved");
+    expect(panel()?.textContent).toContain("Chat not saved");
+    expect((await client.assistantConversation(OTHER)).composer).toBe("A different chat saved");
+    const peer = view.connect(), at = await editEvidence(client, CHAT);
+    expect(await peer.assistantHistoryWrite?.({ operation: "clear", conversationId: CHAT, ...at })).toMatchObject({ state: "cleared" });
+    expect(panel()?.textContent).toContain("Chat not saved");
+    const count = writes.length;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await view.settle();
+    expect(panel()?.textContent).not.toContain("Chat not saved");
+    expect(writes.slice(count)).toEqual([]);
+    await click('#hub-panel-assistant [aria-label="History"]');
+    expect(document.querySelector(".hub-history")?.textContent).not.toContain("Saved chat");
+  } finally { await view.close(); }
+});
+
+it.each(["peer draft", "local typing"] as const)("requires coherent detail and a fresh confirmation after %s during refresh", async source => {
+  const release = Promise.withResolvers<void>();
+  let armed = false, held = false;
+  const view = await shell(true, undefined, CHAT, {
+    detail: async (id, response) => {
+      if (id === CHAT && armed) {
+        armed = false;
+        held = true;
+        await release.promise;
+      }
+      return response;
+    },
+  });
+  const { client, repository, now, writes } = view.server, peer = view.connect();
+  try {
+    const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    assert.ok(field);
+    const original = await editEvidence(client, CHAT);
+    await click('#hub-panel-assistant [aria-label="History"]');
+    const remove = '[aria-label="Delete chat Saved chat"]';
+    await click(remove);
+    const queue = repository.queueView(CHAT, now()), waiting = queue?.items[0];
+    assert.ok(queue && waiting);
+    expect(await peer.assistantChangeTurn?.({ operation: "edit", conversationId: CHAT, expectedQueueRevision: queue.revision,
+      messageId: waiting.messageId, message: "Peer waiting message" })).toEqual({ state: "updated" });
+    armed = true;
+    const count = writes.length;
+    await click('[role="dialog"] button[type="submit"]');
+    expect(held).toBe(true);
+    await click('[role="dialog"] button[type="button"]');
+    await click(remove);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const text = source === "local typing" ? "Local follow-up" : "Peer composer";
+    const draft = { operation: "draft", conversationId: CHAT, draft: text, composer: text } as const;
+    if (source === "local typing") {
+      await click('#hub-shell-assistant > header [aria-label="History"]');
+      await typeDraft(text);
+      await click('#hub-panel-assistant [aria-label="History"]');
+    } else {
+      expect(await peer.assistantHistoryWrite?.(draft)).toMatchObject({ state: "saved" });
+    }
+    const fresh = await editEvidence(client, CHAT);
+    await act(async () => release.resolve());
+    expect(field.value).toBe(source === "local typing" ? text : "");
+    expect(writes.slice(count)).toEqual([{ operation: "clear", conversationId: CHAT, ...original }, draft]);
+
+    await click(remove);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(field.value).toBe(text);
+    expect(document.querySelector('[data-assistant-queued]')?.textContent).toContain("Peer waiting message");
+    expect(writes.slice(count + 2)).toEqual([]);
+    await click(remove);
+    await confirmEdit("Delete", "Saved chat", "");
+    expect(writes.slice(count + 2)).toEqual([{ operation: "clear", conversationId: CHAT, ...fresh }]);
+    expect(repository.conversation(CHAT, now())).toBeUndefined();
+  } finally {
+    release.resolve();
     await view.close();
   }
 });

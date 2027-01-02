@@ -1,0 +1,50 @@
+import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { flagNotice, write, type HistoryStore } from './assistant-history-store.js';
+
+type DraftText = Readonly<{ draft: string; composer: string }>;
+export type DraftEntry = {
+  latest: DraftText;
+  next: DraftText | undefined;
+  drain: Promise<boolean>;
+  state: 'saving' | 'saved' | 'failed';
+};
+
+const hasFailedDraft = (store: HistoryStore) => [...store.drafts.values()].some(draft => draft.state === 'failed');
+
+export const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
+
+async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): Promise<boolean> {
+  try {
+    while (store.drafts.get(id) === entry && entry.next !== undefined) {
+      const next = entry.next;
+      entry.next = undefined;
+      const result = await write(store, { operation: 'draft', conversationId: id, ...next });
+      if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
+      if (store.drafts.get(id) !== entry) return false;
+      store.detailVersions.set(id, ++store.detailVersion);
+    }
+    if (store.drafts.get(id) !== entry) return false;
+    entry.state = 'saved';
+    if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED && !hasFailedDraft(store) && !store.blocked) flagNotice(store, '');
+    return true;
+  } catch {
+    entry.state = 'failed';
+    if (store.drafts.get(id) === entry && !store.signal.aborted) flagUnsaved(store);
+    return false;
+  }
+}
+
+export function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {
+  const { blocked, conversations, drafts } = store;
+  const conversation = conversations.get(id);
+  if (store.readOnlyReason !== undefined || blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
+  conversations.set(id, { ...conversation, draft, composer });
+  const latest = { draft, composer };
+  const saving = drafts.get(id);
+  if (saving?.state === 'saving') {
+    saving.latest = saving.next = latest;
+    return;
+  }
+  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain: Promise.resolve().then(() => flushDraft(store, id, entry)) };
+  drafts.set(id, entry);
+}

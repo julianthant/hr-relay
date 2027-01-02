@@ -41,13 +41,18 @@ function useChatController(client: AssistantQueries, history: AssistantHistory |
 }
 
 function useControllerBinding(controller: Controller, controllers: Map<string, Controller>, binding: Binding,
-  { accountPort, panelOpen }: Pick<AccountAccess, 'accountPort'> & { panelOpen: boolean }): void {
+  { accountPort, panelOpen, history }: Pick<AccountAccess, 'accountPort'> & { panelOpen: boolean; history: AssistantHistory | undefined }): void {
   useLayoutEffect(() => {
     for (const current of controllers.values()) {
       current.bind(binding);
       current.showProgress(current === controller && panelOpen);
     }
-  }, [controller, controllers, binding, accountPort, panelOpen]);
+    const reconcile = () => {
+      for (const current of controllers.values()) current.reconcile();
+    };
+    reconcile();
+    return history?.subscribe(reconcile);
+  }, [controller, controllers, binding, accountPort, panelOpen, history]);
 }
 
 function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>,
@@ -145,7 +150,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   const conversationOpen = options.conversationOpen ?? options.panelOpen ?? true;
-  useControllerBinding(controller, controllers, binding, { accountPort, panelOpen: conversationOpen });
+  useControllerBinding(controller, controllers, binding, { accountPort, panelOpen: conversationOpen, history: liveHistory });
   useControllerLifecycle(controller, controllers, { history: liveHistory, writable, panelOpen: conversationOpen });
   const open = opensChat(options);
   useListReads(liveHistory, toast, open, servedRows(commands));

@@ -7,7 +7,30 @@ import { createSessionDraft } from './composer-model.js';
 import { readAssistantAttachment, type AssistantConversation, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import type { AssistantHistory } from '../assistant/assistant-history-model.js';
 
-type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain: (text: string, settled: boolean) => void } }>;
+type RetainedDraft = Pick<ReturnType<AssistantHistory['draft']>, 'read' | 'retain'> & {
+  reconciled?: ReturnType<AssistantHistory['draft']>['reconciled'];
+  subscribe?: AssistantHistory['subscribe'];
+};
+type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: RetainedDraft }>;
+
+function sessionDraft(retainedDraft: RetainedDraft | undefined) {
+  const draft = createSessionDraft(retainedDraft?.read() ?? '', retainedDraft?.retain);
+  let applied = retainedDraft?.reconciled?.();
+  const reconcile = () => {
+    const view = retainedDraft?.reconciled?.();
+    if (view === undefined || view === applied) return;
+    applied = view;
+    draft.restore(view.composer);
+  };
+  return {
+    ...draft,
+    subscribe(listener: () => void) {
+      const stopDraft = draft.subscribe(listener), stopHistory = retainedDraft?.subscribe?.(reconcile);
+      reconcile();
+      return () => { stopDraft(); stopHistory?.(); };
+    },
+  };
+}
 
 export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
@@ -15,7 +38,7 @@ export function createHubAssistantSession(id: string, adapter: ReturnType<typeof
   const registry = spreadsheetChatRegistrationPort(adapter);
   const references = new Map<string, SpreadsheetFileReference>();
   return {
-    draft: createSessionDraft(retainedDraft?.read() ?? '', retainedDraft?.retain),
+    draft: sessionDraft(retainedDraft),
     autoTitle(title: string) {
       if (conversation.title !== 'New chat') return;
       renamedTitle = title.trim(); conversation = { ...conversation, title: renamedTitle }; onTitle?.(conversation.title);
@@ -55,7 +78,8 @@ export function useHubAssistant(onTitle: (id: string, title: string) => void, hi
   const session = (id: string, initialTitle?: string) => {
     let value = sessions.values.get(id);
     if (!value) {
-      value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft: history?.draft(id) });
+      const retainedDraft = history === undefined ? undefined : { ...history.draft(id), subscribe: history.subscribe };
+      value = createHubAssistantSession(id, sessions.adapter, { onTitle: title => titleChanged.current(id, title), initialTitle, retainedDraft });
       sessions.values.set(id, value);
     }
     return value;

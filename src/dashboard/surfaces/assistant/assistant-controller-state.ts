@@ -29,7 +29,9 @@ export interface AssistantControllerHistory {
   local(text: string): Promise<void>;
   refresh(): Promise<void>;
   outcome(messageId: string): Promise<AssistantMessage | undefined>;
-  observe?(view: AssistantM1ConversationWire): boolean;
+  observe?(view: AssistantM1ConversationWire, started?: number): boolean;
+  detailVersion?(): number;
+  reconciled?(): AssistantM1ConversationWire | undefined;
   unsaved(): void;
 }
 
@@ -38,7 +40,7 @@ export function historyFor(history: AssistantHistory, chatId: string): Assistant
     conversationId: chatId, read: () => history.read(chatId), retain: state => history.retain(chatId, state),
     revision: () => history.revision(chatId), receipt: history.receipt, local: text => history.local(chatId, text),
     outcome: messageId => history.outcome(chatId, messageId), refresh: () => history.refresh(chatId),
-    observe: history.observe, unsaved: history.unsaved,
+    observe: history.observe, detailVersion: history.detailVersion, reconciled: () => history.reconciled(chatId), unsaved: history.unsaved,
   };
 }
 
@@ -81,10 +83,10 @@ export function retainEdit(ctx: ControllerContext, next: AssistantState): void {
   ctx.history?.retain(next);
 }
 
-export function publish(ctx: ControllerContext, next: AssistantState): void {
+export function publish(ctx: ControllerContext, next: AssistantState, retain = true): void {
   if (ctx.retired) return;
   ctx.state = next === ctx.state ? next : keepShown(ctx.state, next);
-  ctx.history?.retain(next);
+  if (retain) ctx.history?.retain(next);
   notify(ctx);
 }
 
