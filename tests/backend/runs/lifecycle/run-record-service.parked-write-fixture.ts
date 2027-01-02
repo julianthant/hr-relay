@@ -73,7 +73,7 @@ export async function closeParkedWriteFixtures() {
 }
 function seedParkedRun(db: AuthorityDatabase, path: string) {
   db.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-  const run=RunRecordSchema.parse({...QUEUED_RUN,envelope:{...QUEUED_RUN.envelope,workflow:WRITE_INTENT_ATTEMPTING.workflowId,
+  const run=RunRecordSchema.parse({...QUEUED_RUN,envelope:{...QUEUED_RUN.envelope,workflow:WRITE_INTENT_ATTEMPTING.workflowId,traceId:LEDGER_PAYLOAD.traceId,
     configSnapshotId:CONFIG_SNAPSHOT.configSnapshotId,configFingerprint:CONFIG_SNAPSHOT.fingerprint},version:5,claimGeneration:1,
     lifecycle:{state:"parked-write",writeIntentId:WRITE_INTENT_ATTEMPTING.writeIntentId,intentGeneration:1,
       parkedAt:NOW,code:"unknown",message:"offline indeterminate probe"}});
@@ -124,6 +124,7 @@ function absenceRecords({ run, parked }: SeededParkedRun) {
   const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,...base}=parked;
   const historical=WriteIntentRecordSchema.parse({...base,status:"retryable",settlement:historicalSettlement,resolvedAt:LATER,updatedAt:LATER,version:3,resolution});
   const recheck={commandId:command.commandId,auditId:resolution.auditId,expectedRunVersion:5,requestedAt:LATER,nodeId:"termination"};
+  expect(parked.bindingProof.afterPrepareSpanPath).toBe(`${run.envelope.traceId}/${recheck.nodeId}/prepare`);
   const requested=WriteIntentRecordSchema.parse({...parked,recheck,version:3,updatedAt:LATER});
   const audit={auditId:UUID_6,request:command,result:{state:"applied",commandId:UUID_5,affectedTargets:[{family:"run",runId:run.envelope.runId}]},
     completedAt:LATER,versionChanges:[{target:{family:"run",runId:run.envelope.runId},before:5,after:6}],affectedDependencyIds:[],writeResolution:requested};

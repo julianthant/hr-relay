@@ -10,7 +10,7 @@ import { checkEvidence, type ClaimPark } from "./held-check-replays.js";
 import { authenticatedPark } from "./held-check-park.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
-import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
+import { holdsWriteAnswer, readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
@@ -346,7 +346,7 @@ function heldRecheck(source: AuthorityRepositories, run: RunRecord, descriptor: 
   if (!restingQueued(run, paused) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
   const repositories = checkEvidence(source, run.envelope.runId);
   const intent = requestedIntent(repositories, run);
-  if (intent === undefined) return undefined;
+  if (intent === undefined || holdsWriteAnswer(source, run)) return undefined;
   const queued = continuationQueuedRun(repositories, run, intent, { descriptor, version: run.version, continuation: run.envelope.continuation, generation: run.claimGeneration,
     recovery: run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery", pause: run.pause });
   if (queued === undefined) return undefined;

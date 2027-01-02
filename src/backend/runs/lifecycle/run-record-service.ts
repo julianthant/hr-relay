@@ -10,7 +10,7 @@ import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js"
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
-import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
+import { hasUnreadableEnding, holdsWriteAnswer } from "../../storage/sqlite/write-answer-authority.js";
 import {
   CanonicalClaimNextRequestSchema, CanonicalCreateRunRequestSchema, type CanonicalFailureTerminalizeRequestSchema,
   type CanonicalPauseRequestSchema, CanonicalRenewClaimRequestSchema, type CanonicalSuccessTerminalizeRequestSchema,
@@ -26,7 +26,6 @@ import { ownerLostRefusal } from "./run-interrupts.js";
 import type { LifecycleOperation, LifecycleFence, LifecycleJournalInspection } from "./run-journal.js";
 import { cancellationOrigin, cascadeMembers, transitionRefusal, verifyResolution, TERMINAL_SELF_EDGE_REFUSAL,
   type StateChange, type Transition } from "./run-transition-policy.js";
-
 export const coldPreflightRecheckPort = RunDelegation.coldPreflightRecheckPort.bind(RunDelegation);
 export const CreateRunRequestSchema = CanonicalCreateRunRequestSchema;
 export type CreateRunRequest = z.input<typeof CreateRunRequestSchema>;
@@ -153,7 +152,7 @@ export class RunRecordService extends RunDelegation {
       if (!this.runtimeMatches(runtimeConfig)) return refused({ reason: "runtime-stale" });
       const slot = repositories.workerSlots.get(workerId);
       if (slot === undefined || slot.retiredAt !== null || slot.workflow !== workflow || slot.paused) return refused({ reason: "none-eligible" });
-      if (journal.state === "replay") return this.#replayClaim(journal, workerId);
+      if (journal.state === "replay") return this.#replayClaim(journal, workerId, repositories);
       const held = repositories.runs.listByWorker(workerId).find((run) => runClaim(run) !== undefined);
       if (held !== undefined) return refused({ reason: "worker-busy", runId: held.envelope.runId });
       const claim = { workflow, workerId, runtimeConfig, configFingerprint: runtimeConfig.configFingerprint, now: this.dependencies.clock.now().toISOString() };
@@ -174,10 +173,11 @@ export class RunRecordService extends RunDelegation {
     });
   }
 
-  #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string) {
+  #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string, repositories: AuthorityRepositories) {
     const replayed = this.replayRun(journal.result);
-    if (replayed.state !== "refused" && "run" in replayed && "workerId" in replayed.run.lifecycle
-      && replayed.run.lifecycle.workerId !== workerId) return refused({ reason: "none-eligible" });
+    if (replayed.state !== "refused" && "run" in replayed
+      && (("workerId" in replayed.run.lifecycle && replayed.run.lifecycle.workerId !== workerId)
+        || holdsWriteAnswer(repositories, replayed.run, "claim-replay"))) return refused({ reason: "none-eligible" });
     return replayed;
   }
 
@@ -227,7 +227,7 @@ export class RunRecordService extends RunDelegation {
   #updatePresentation({ repositories, current, journal }: Context,
     request: Exclude<Transition, StateChange | { ocrReviewRevision: unknown }>): RunMutationOutcome {
     if (runClaim(current.run) !== undefined) return refused({ reason: "owned-by-worker" });
-    if (queuedWriteRecheck(repositories, current.run)
+    if ((queuedWriteRecheck(repositories, current.run) || holdsWriteAnswer(repositories, current.run))
       && !("displayName" in request && hasUnreadableEnding(repositories, current.run))) return refused({ reason: "policy-refused" });
     if (current.run.lifecycle.state === "terminal" && !("displayName" in request)) {
       return refused({ reason: "illegal-transition", from: "terminal", to: "terminal", message: TERMINAL_SELF_EDGE_REFUSAL });

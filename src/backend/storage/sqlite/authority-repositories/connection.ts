@@ -48,6 +48,12 @@ type WriteExpectation = Readonly<{ generation?: number; version?: number }>;
 type Runs = AuthorityRepositories["runs"];
 
 export type RunResultRead = (query: Readonly<{ columns: string; clause: string; values?: readonly (string | number)[] }>) => readonly unknown[];
+export type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
+  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readCommandRow" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
+  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
+  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
+}>;
+
 export type SettlementConnection = Pick<AuthorityConnection, "parseNativeRow"> & Readonly<{
   delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
   nativeOperations: Pick<AuthorityNativeOperations, "readRunSettlementRow">;
@@ -123,6 +129,7 @@ export interface AuthorityDelegationOperations {
 export interface AuthorityWriteReads {
   readRun(runId: string): RunRecord | undefined;
   readonly workerSlot: AuthorityRepositories["workerSlots"]["get"];
+  holdsWriteAnswer(run: RunRecord): boolean;
   authenticDescendantHome(run: RunRecord, homeWorkflow: string): ReturnType<typeof authenticateDescendantHome>;
   assertCurrentExecution(runId: string, claim: RunClaimToken): void;
   readonly getCommand: AuthorityRepositories["commands"]["get"];
@@ -208,6 +215,9 @@ export interface AuthorityConnection {
   readProjectedSettlement(key: string, read: () => RunSettlement | undefined): RunSettlement | undefined;
   readProjectedCommand(key: string, read: () => JournalCommand): JournalCommand;
   readProjectedAudit(key: string, read: () => JournalAudit): JournalAudit;
+  saveDecisionScope(): object | undefined;
+  saveDecisionRows(select: (where: string, columns?: string) => string, runId: string, attemptId: string | undefined): readonly unknown[];
+  hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   revisionRows(read: RunResultRead, runId: string, version: number): Iterable<unknown>;
   runRevisions(read: RunResultRead, historyOwned: boolean, connection: SettlementConnection): ReturnType<LifecycleJournal["runRevisions"]>;
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;

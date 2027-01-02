@@ -59,18 +59,14 @@ import type { AtomicWriteCommitStorageStep, PermanentWriteResolution } from "./w
 import type { AuthorityDatabase } from "./authority-database.js";
 export const ImmutableInsertDispositionSchema = z.enum(["inserted", "existing"]);
 export const DiagnosticPurgeDispositionSchema = z.enum(["purged", "absent"]);
-
 export type ImmutableInsertResult<RecordValue> = Readonly<{
   state: z.infer<typeof ImmutableInsertDispositionSchema>;
   record: RecordValue;
 }>;
-
 type ImmutableRepository<RecordValue> = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RecordValue>;
   get(recordKey: string): RecordValue | undefined;
 }>;
-
-type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState;
@@ -93,6 +89,8 @@ type CommandRepository = Readonly<{
   listRunRenames(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunResumes(runId: string, expectedVersion: number, appliedOnly?: boolean): readonly z.infer<typeof CommandRequestSchema>[];
   listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string, version?: number, appliedOnly?: boolean): readonly CommandNoticeRead["request"][];
+  saveDecisionScope(repositories: AuthorityRepositories): object | undefined;
+  listSaveDecisions(runId: string, attemptId?: string): readonly { command: z.infer<typeof CommandRequestSchema>; audit: z.infer<typeof CommandAuditRecordSchema> | undefined }[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
 }>;
 type CommandAuditRepository = Readonly<{
@@ -110,6 +108,8 @@ type RunLifecycleJournalRepository = Readonly<{
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
   readRunReceipts(ids: readonly string[], sourceCommandId?: string): ReadonlyMap<string, z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
+  matchesOutcome(audit: z.infer<typeof RunLifecycleCommandAuditRecordSchema>): boolean;
+  hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findDelegationParentHold(runId: string, sourceCommandId: string, appliedVersion: number): z.infer<typeof RunLifecycleCommandRecordSchema> | undefined;
@@ -142,7 +142,6 @@ type SettingsCurrentRepository = Readonly<{
   hasAuditHistory(): boolean;
   advance(input: unknown): SettingsCurrentRecord;
 }>;
-
 type DependencyRepository = Readonly<{
   authenticateGroup(manifest: DelegationManifest): ReturnType<typeof authenticateDelegationGroup>;
   snapshotMemo(repositories: AuthorityRepositories): DelegationAuthenticationMemo | undefined;
@@ -184,6 +183,7 @@ type WriteIntentRepository = Readonly<{
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listOwned(runId: string): readonly WriteIntentRecord[];
   listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
@@ -388,13 +388,11 @@ type ArtifactSinkHeadRepository = Readonly<{
   record(input: unknown): ArtifactSinkHeadRecord;
 }>;
 
-
 type IntakeManifestRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<z.infer<typeof IntakePlanManifestSchema>>;
   get(manifestId: string): z.infer<typeof IntakePlanManifestSchema> | undefined;
   findBySource(sourceSha256: string): readonly z.infer<typeof IntakePlanManifestSchema>[];
 }>;
-
 
 type IntakeSessionRepository = Readonly<{
   create(input: unknown): z.infer<typeof IntakeSessionSchema>;
@@ -480,7 +478,9 @@ export type AuthorityRepositories = Readonly<{
   settingsCurrent: SettingsCurrentRepository;
   runtimeConfig: RuntimeConfigRepository;
   writeIntents: WriteIntentRepository;
-  writeAttempts: ReadRepository<z.infer<typeof WriteAttemptRecordSchema>> & Readonly<{
+  writeAttempts: Readonly<{
+    get(recordKey: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
+    latestForIntent(writeIntentId: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;

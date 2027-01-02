@@ -3,23 +3,18 @@ import { AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, Comman
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { GateIdSchema, PositiveIntSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { authorityIntegrityError } from "../authority-errors.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { bindRunReceipts, lifecycleCommandFromRow, onlyLifecycleCommand, pauseAcknowledgment } from "../lifecycle-receipt-rows.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
-import type { AuthorityConnection, AuthorityDelegationOperations, AuthorityNativeOperations, LifecycleLookupRow, RunResultRead } from "./connection.js";
-type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
-  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord" | "revisionRows" | "runRevisions"> & Readonly<{
-  runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">; delegation: Pick<AuthorityDelegationOperations, "authenticateDelegationDependency" | "lifecycleJournal">;
-  nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "readRunSettlementRow" | "settleNativeCommand">;
-}>;
+import type { JournalConnection, LifecycleLookupRow, RunResultRead } from "./connection.js";
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
 const InvocationMatchRowSchema = z.looseObject({ ambiguous: z.literal([0, 1]) });
 const lifecycleCommandOrder = (left: LifecycleLookupRow, right: LifecycleLookupRow) => left.commandId < right.commandId ? -1 : left.commandId > right.commandId ? 1 : 0;
 const lifecycleVersionOrder = (left: LifecycleLookupRow, right: LifecycleLookupRow) => (right.version ?? 0) - (left.version ?? 0);
-function getCommand(connection: JournalConnection, commandId: string) {
-  return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
+function getCommand(connection: JournalConnection, commandId: string) { return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
 function commandAuditRows(connection: JournalConnection, scope: "point" | "batch", value: string) {
   const index = connection.runQueries.historyOwned() ? "" : " INDEXED BY command_audits_command_idx", predicate = scope === "point" ? "command_id = ?" : "command_id IN (SELECT value FROM json_each(?))";
@@ -35,7 +30,7 @@ function commandReceiptRows(connection: JournalConnection, selection: "ids" | "s
 function findAuditByCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedAudit(commandId, () => {
     const rows = commandAuditRows(connection, "point", commandId);
-    if (rows.length > 1) throw new Error(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
+    if (rows.length > 1) throw authorityIntegrityError(`command ${commandId} has ${String(rows.length)} recorded audits; exactly one outcome may exist`);
     const row = rows[0];
     return row === undefined ? undefined : connection.parseNativeRow("command_audits", row, AuthorityCommandAuditRecordSchema);
   });
@@ -46,29 +41,29 @@ function auditOfCommand(connection: JournalConnection, command: LifecycleCommand
     || canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return undefined;
   return audit;
 }
+const outcomeJson = (row: unknown) => z.object({ outcome_json: z.string() }).parse(row).outcome_json;
+const interruptResult = (row: unknown) => RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(outcomeJson(row))).result;
+function tiedInterrupts(left: LifecycleAudit["result"], right: LifecycleAudit["result"]) {
+  return left.kind === "run" && right.kind === "run" && left.appliedVersion === right.appliedVersion;
+}
 function assertInterruptUnambiguous(connection: JournalConnection, audit: LifecycleAudit, previousRow: unknown): void {
   const other = findAuditByCommand(connection, lifecycleCommandFromRow(previousRow).commandId);
-  if (other !== undefined && "kind" in other && other.kind === "run-lifecycle" && other.result.kind === "run" && audit.result.kind === "run"
-    && other.result.appliedVersion === audit.result.appliedVersion) throw new Error(`run-${audit.request.operation}-audit-ambiguous`);
+  if (other !== undefined && "kind" in other && other.kind === "run-lifecycle"
+    && tiedInterrupts(other.result, audit.result)) throw new Error(`run-${audit.request.operation}-audit-ambiguous`);
 }
 function findInterrupt(connection: JournalConnection, operation: "pause" | "resume", runId: string, throughVersion = Number.MAX_SAFE_INTEGER) {
   const id = RunIdSchema.parse(runId), projected = operation === "pause" ? undefined : connection.projectedLifecycleRows(id);
-  const rows = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
-            AND json_extract(request_json,'$.operation')=?
+  const [row, previous] = projected === undefined ? connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')=?
             AND (?='resume' OR json_extract(request_json,'$.request.expectedVersion')=json_extract(outcome_json,'$.result.appliedVersion')-1)
-            AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=?
-            AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-            ORDER BY CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER) DESC LIMIT 2`)
-    .all(operation, operation, id, throughVersion)
+            AND json_extract(outcome_json,'$.result.kind')='run' AND json_extract(outcome_json,'$.result.runId')=? AND json_extract(outcome_json,'$.result.appliedVersion')<=?
+            ORDER BY CAST(json_extract(outcome_json,'$.result.appliedVersion') AS INTEGER) DESC LIMIT 2`).all(operation, operation, id, throughVersion)
     : projected.filter(entry => entry.operation === operation && entry.resultKind === "run" && entry.resultRunId === id
-      && entry.version !== null && entry.version <= throughVersion)
-      .sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
-  const row = rows[0];
+      && entry.version !== null && entry.version <= throughVersion).sort(lifecycleVersionOrder).slice(0, 2).map(entry => entry.row);
   if (row === undefined) return undefined;
+  if (previous !== undefined && tiedInterrupts(interruptResult(row), interruptResult(previous))) throw new Error(`run-${operation}-audit-ambiguous`);
   const audit = auditOfCommand(connection, lifecycleCommandFromRow(row));
-  if (audit === undefined
-    || z.object({ outcome_json: z.string() }).parse(row).outcome_json !== canonicalJsonStringify(audit)) throw new Error(`run-${operation}-audit-unavailable`);
-  if (rows[1] !== undefined) assertInterruptUnambiguous(connection, audit, rows[1]);
+  if (audit === undefined || outcomeJson(row) !== canonicalJsonStringify(audit)) throw new Error(`run-${operation}-audit-unavailable`);
+  if (previous !== undefined) assertInterruptUnambiguous(connection, audit, previous);
   return audit;
 }
 function findContinuationIssue(connection: JournalConnection, runId: string, appliedVersion?: number) {
@@ -276,6 +271,11 @@ export function createLifecycleJournalRepository(connection: JournalConnection):
       audits: ids => commandAuditRows(connection, "batch", JSON.stringify(ids)).map(row =>
         connection.parseNativeRow("command_audits", row, RunLifecycleCommandAuditRecordSchema)),
     }),
+    matchesOutcome: (audit: LifecycleAudit) => {
+      const row = z.object({ state: z.string(), outcome_json: z.string().nullable() }).optional().parse(connection.readCommandRow(audit.request.commandId));
+      return row?.state === "succeeded" && row.outcome_json === canonicalJsonStringify(audit);
+    },
+    hasCompetingWriteTransition: connection.hasCompetingWriteTransition,
     findRunPause: (runId: string, version: number) => findInterrupt(connection, "pause", runId, version),
     findRunResume: (runId: string, throughVersion?: number) => findInterrupt(connection, "resume", runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),

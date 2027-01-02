@@ -119,7 +119,7 @@ export abstract class RunInterrupts extends RunHistory {
     lock.assertHeld();
     const { runId } = run.envelope;
     return this.dependencies.database.withAuthorityTransaction(repositories => {
-      const unresolved = repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
+      const unresolved = repositories.writeIntents.listOwned(runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
       const [intent] = unresolved;
       if (unresolved.length !== 1 || intent?.status !== "parked" || intent.recheck === undefined || !canRestoreQueuedWrite(repositories, run, intent)) return false;
       const { writeIntentId, generation: intentGeneration } = intent;

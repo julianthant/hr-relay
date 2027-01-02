@@ -260,7 +260,12 @@ const SCHEMA_38_QUERY_INDEXES = deepFreeze({
     serves: "the command kernel's active-run check, including state drift" },
 });
 
-export const QUERY_INDEXES = deepFreeze({ ...SCHEMA_37_QUERY_INDEXES, ...SCHEMA_38_QUERY_INDEXES });
+const SCHEMA_66_QUERY_INDEXES = deepFreeze({
+  commands_target_write_attempt_idx: { on: "commands(family,json_extract(request_json,'$.target.writeAttemptId'))",
+    serves: "commands.listSaveDecisions" },
+});
+
+export const QUERY_INDEXES = deepFreeze({ ...SCHEMA_37_QUERY_INDEXES, ...SCHEMA_38_QUERY_INDEXES, ...SCHEMA_66_QUERY_INDEXES });
 
 export const ACTIVITY_CONFIRMATION_TIME_SQL = "julianday(json_extract(publication_json,'$.ledger.confirmedAt'))";
 
@@ -1333,6 +1338,9 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
   { version: QUEUE_FACTS_SCHEMA_VERSION, statements: ["SELECT 'run-state-queue-facts:v1'"] },
   WORKBOOK_GUARDS_MIGRATION,
+  { version: 66, statements: [
+    "CREATE INDEX commands_target_write_attempt_idx ON commands(family,json_extract(request_json,'$.target.writeAttemptId'))",
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

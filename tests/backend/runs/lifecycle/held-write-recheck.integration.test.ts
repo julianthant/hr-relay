@@ -21,7 +21,8 @@ import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/w
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import { testRunContinuation, testRunService, testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
+import { WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict, WRITE_FIXTURE_RUN_ID as runId } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { unverifiedWriteDescriptor, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { checkResumeSources, historicalRelease, operatorEdit, withdrawWorkerPause } from "../../../support/helpers/backend/held-check-interrupts.js";
@@ -522,3 +523,76 @@ function checkRepositories(repositories: AuthorityRepositories, fixture: CheckFi
     lifecycleJournal: { ...repositories.lifecycleJournal, findAuditByCommand: id => id === hidden ? undefined : repositories.lifecycleJournal.findAuditByCommand(id) },
   };
 }
+function otherRunCheck(database: AuthorityDatabase, { run, intent }: ReturnType<typeof parkedSaveOf>, now: string) {
+  const { workflow, traceId, itemId, attempt } = run.envelope;
+  const owner = randomUUID(), commandId = randomUUID(), requestedBy = "local-operator";
+  const target = { runId: owner, workflowId: workflow, traceId, itemId, runAttempt: attempt, nodeId: WRITE_FIXTURE_NODE_ID,
+    runVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, intentVersion: intent.version,
+    writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
+    workerId: WRITE_FIXTURE_WORKER_ID, expectedVersion: 1, lifetimeId: randomUUID(), installationId: randomUUID(), profileId: randomUUID() };
+  const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: now, target };
+  database.authority.commands.insert(request);
+  database.authority.commandAudits.insert({ request, auditId: randomUUID(), completedAt: now,
+    result: { state: "applied", commandId, affectedTargets: [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId: owner }] },
+    parkedWriteCheck: { result: { commandId, requestedBy, target, observedAt: now, held: true,
+      provenance: "not-observed", state: "unknown", code: "PARKED_CHECK_UNKNOWN", evidenceDigest: "0".repeat(64) } },
+    versionChanges: [], affectedDependencyIds: [] });
+  return commandId;
+}
+it.each(["held conflict", "cold conflict", "held", "cold", "active"] as const)("checks the latest Not saved evidence before %s recovery", async path => {
+  const harness = await roundTrip();
+  const { database, clock, world } = harness;
+  assert.equal((await harness.park()).outcomes[0]?.state, "parked-write");
+  const parked = parkedSaveOf(database, runId);
+  const { writeIntentId, currentAttemptId, generation } = parked.intent;
+  const { runs, commands, lifecycleJournal, writeAttempts, writeIntents, timelineEvents } = database.authority;
+  world.events.length = 0;
+  assert.equal(answerParkedSave(harness, runId, "resolve-write-absent").state, "applied");
+  const queued = runs.get(runId), pending = parkedIntent(database);
+  assert.ok(queued?.lifecycle.state === "queued" && pending.status === "parked" && pending.recheck);
+  const conflict = path.endsWith("conflict");
+  const ids: string[] = [pending.recheck.commandId];
+  if (conflict) ids.push(otherRunCheck(database, parked, clock.now().toISOString()));
+  const decisions = () => commands.listSaveDecisions(runId, currentAttemptId);
+  const evidence = decisions(), attempts = writeAttempts.listByIntent(writeIntentId), timeline = timelineEvents.page({ runId });
+  assert.deepEqual(evidence.map(entry => entry.audit?.request.commandId), ids);
+  assert.deepEqual(runs.get(runId), queued);
+  const restoreId = lifecycleCommandId("held-write-recheck", { runId, version: queued.version });
+  const workflow = queued.envelope.workflow;
+  const service = testRunService(database, clock, path.startsWith("held") ? unverifiedWriteDescriptor() : writeFixtureDescriptor);
+  const cold = () => coldPreflightRecheckPort(service).restoreColdPreflightRechecks([queued], workflow);
+  if (path === "active") {
+    world.probeResults.push(unknownProbeVerdict(clock.now().toISOString()));
+    assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+    assert.deepEqual(world.events, ["probe"]);
+    assert.equal(lifecycleJournal.getCommand(restoreId), undefined);
+  } else {
+    if (path.startsWith("cold")) assert.equal(cold(), !conflict);
+    else {
+      const { workerId } = testWorkerLifetime(database, workflow, 1);
+      const claim = { commandId: randomUUID(), workflow, workerId, runtimeConfig: selectRunRuntime(database.authority) };
+      assert.deepEqual(service.claimNext(claim, () => assert.fail("unexpected admission")), { state: "refused", refusal: { reason: "none-eligible" } });
+    }
+    const after = runs.get(runId), retained = parkedIntent(database);
+    assert.equal(cold(), false);
+    assert.deepEqual(runs.get(runId), after);
+    assert.deepEqual(timelineEvents.page({ runId }), timeline);
+    assert.deepEqual(world.events, []);
+    if (conflict) {
+      assert.deepEqual(after, queued);
+      assert.deepEqual(retained, pending);
+      assert.equal(lifecycleJournal.getCommand(restoreId), undefined);
+      assert.equal(lifecycleJournal.findAuditByCommand(restoreId), undefined);
+    } else {
+      assert.ok(after?.version === queued.version + 1 && after.claimGeneration === queued.claimGeneration);
+      assert.deepEqual(after.lifecycle, parked.run.lifecycle);
+      assert.ok(lifecycleJournal.findAuditByCommand(restoreId));
+    }
+    assert.deepEqual(writeIntents.listByRun(runId), [retained]);
+  }
+  assert.deepEqual(writeAttempts.listByIntent(writeIntentId), attempts);
+  const final = parkedIntent(database);
+  assert.ok(final.status === "parked");
+  assert.deepEqual([final.currentAttemptId, final.generation, final.recheck], [currentAttemptId, generation, conflict ? pending.recheck : undefined]);
+  assert.deepEqual(decisions(), evidence);
+});

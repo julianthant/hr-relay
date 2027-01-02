@@ -1,4 +1,5 @@
 import "../../../perf/fake-keychain-entry.js";
+import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -138,6 +139,9 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     if (run === undefined) throw new Error("The query audit needs a seeded run.");
     record("write intents by run", () => {
       fixture.reader.authority.writeIntents.listByRun(run.envelope.runId);
+    });
+    record("commands.listSaveDecisions", () => {
+      fixture.reader.authority.commands.listSaveDecisions(run.envelope.runId, randomUUID());
     });
     record("commands.listRunBumpCommands", () => {
       fixture.reader.authority.commands.listRunBumpCommands(run.envelope.runId);

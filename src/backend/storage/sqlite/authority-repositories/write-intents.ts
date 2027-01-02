@@ -8,9 +8,8 @@ import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import { readListedWrite } from "../subject-writes.js";
 import { CountRowSchema } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import {
-  applyWriteTransition, PermanentWriteResolutionSchema, WriteFenceInputSchema, WriteIntentParkRequestSchema, WriteIntentRetrySettlementRequestSchema,
-  WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
+import { applyWriteTransition, PermanentWriteResolutionSchema, WriteFenceInputSchema, WriteIntentParkRequestSchema,
+  WriteIntentRetrySettlementRequestSchema, WriteRecheckParkRequestSchema, WriteRecheckRequestSchema, WriteRefenceInputSchema,
 } from "../write-commit-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, AuthorityWriteReads, AuthorityWriteRows } from "./connection.js";
 
@@ -231,9 +230,7 @@ function listUnresolved(connection: WriteIntentConnection) {
 
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
   const parsedRunId = RunIdSchema.parse(runId);
-  const count = (sql: string): number => CountRowSchema.parse(
-    connection.prepare(sql).get(parsedRunId),
-  ).count;
+  const count = (sql: string): number => CountRowSchema.parse(connection.prepare(sql).get(parsedRunId)).count;
   return DryRunWriteSafetyCountsSchema.parse({
     writeIntents: count(`
               SELECT count(*) AS count FROM write_intents
@@ -251,11 +248,10 @@ function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: stri
   });
 }
 
-function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: string) {
-  const rows = connection.prepare(`
-            SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation
-          `).all(WriteIntentIdSchema.parse(writeIntentId));
-  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
+function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: string, scope: "all" | "latest") {
+  const order = scope === "latest" ? "DESC LIMIT 1" : "ASC";
+  const rows = connection.prepare(`SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation ${order}`).all(WriteIntentIdSchema.parse(writeIntentId));
+  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts", row, WriteAttemptRecordSchema)));
 }
 
 function createWriteIntentRepository(connection: WriteIntentConnection): WriteRepositories["writeIntents"] {
@@ -284,6 +280,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     [BrowserSystemIdSchema.parse(system), ...(taskId === undefined ? [] : [TaskIdSchema.parse(taskId)])],
     { protectRead: settlement !== "settled", useStatusIndex: settlement === "unresolved" && taskId !== undefined }),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", [RunIdSchema.parse(runId)]),
+    listOwned: (runId: string) => listWriteIntents(connection, "run_id = ?", [RunIdSchema.parse(runId)]),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
@@ -294,7 +291,8 @@ export function createWriteRepositories(connection: WriteIntentConnection): Writ
     writeIntents: createWriteIntentRepository(connection),
     writeAttempts: Object.freeze({
       get: (writeAttemptId: string) => connection.readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
-      listByIntent: (writeIntentId: string) => listAttemptsByIntent(connection, writeIntentId),
+      latestForIntent: (id: string) => listAttemptsByIntent(connection, id, "latest")[0],
+      listByIntent: (id: string) => listAttemptsByIntent(connection, id, "all"),
     }),
   };
 }

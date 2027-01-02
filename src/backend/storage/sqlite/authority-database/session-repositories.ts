@@ -4,13 +4,14 @@ import { readProjectionRecord, validateExternalQuerySources, withReadSnapshot } 
 import { authorityWrite, publishLogAfterCommit } from "./transaction-scope.js";
 import { bindAuthorityConnection, buildAuthorityRepositories } from "./repository-binding.js";
 import type { AuthorityClaimOperations, AuthorityConnection, AuthorityWriteReads } from "../authority-repositories/connection.js";
-import { createLifecycleCommandLookups, revisionRows, runRevisions } from "../authority-repositories/lifecycle-command-lookups.js";
+import { createLifecycleCommandLookups, hasCompetingWriteTransition, revisionRows, runRevisions, saveDecisionRows } from "../authority-repositories/lifecycle-command-lookups.js";
 import { bindDelegationOperations } from "../authority-repositories/delegation-operations.js";
 import { createRunRows } from "../authority-repositories/run-rows.js";
 import { createWriteIntentRows } from "../authority-repositories/write-intent-rows.js";
 import { createDelegationReadMemo } from "../authority-repositories/delegation-read-memo.js";
 import { updateRunRecord } from "../run-record-row.js";
 import { authenticateDelegationRefresh } from "../delegation-refresh.js";
+import { holdsWriteAnswer } from "../write-answer-authority.js";
 import { authenticateDescendantHome } from "../delegation-authority.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import type { SessionReader } from "./session.js";
@@ -67,6 +68,7 @@ export function bindRowPorts(session: SessionReader<"changePosition" | "changePo
   };
   const writeReads: AuthorityWriteReads = {
     readRun: runId => runRows.read(runId), workerSlot: workerId => session().repositories().workerSlots.get(workerId),
+    holdsWriteAnswer: run => holdsWriteAnswer(session().repositories(), run),
     authenticDescendantHome: (run, homeWorkflow) => authenticateDescendantHome(session().repositories(), run, homeWorkflow),
     assertCurrentExecution: (runId, claim) => { assertCurrentExecution(session().executionProofConnection, runId, claim); },
     getCommand: commandId => session().repositories().commands.get(commandId), getCommandAudit: auditId => session().repositories().commandAudits.get(auditId),
@@ -81,6 +83,16 @@ export function bindLifecycleLookups(session: SessionReader<"activityState" | "c
       || session().readSnapshotState.validatedExternalDataVersion !== session().readSnapshotState.snapshotExternalDataVersion ? undefined : session().historyLanes.owner === undefined ? "commands" : "history" });
 }
 
+function bindSaveDecisionReads(session: SessionReader<"historyLanes" | "rowAccess" | "delegationReads">):
+  Pick<AuthorityConnection, "saveDecisionScope" | "saveDecisionRows" | "hasCompetingWriteTransition"> {
+  const order = () => session().historyLanes.owner === undefined ? "commands" as const : "history" as const;
+  return {
+    saveDecisionScope: () => session().delegationReads.saveDecisionScope(),
+    saveDecisionRows: (select, runId, attemptId) => saveDecisionRows(session().rowAccess, order(), select, { runId, attemptId }),
+    hasCompetingWriteTransition: (runId, commandId, version) => hasCompetingWriteTransition(session().rowAccess, order(), runId, { commandId, version }),
+  };
+}
+
 export function finishRepositoryConnection(session: SessionReader<"admission" | "afterAuthorityCommit" | "assertOpen" | "changePosition" | "changePositionConnection" | "claims" | "clock" | "credentialCommandIds" | "database" | "delegation" | "delegationReads" | "getMeta" | "getRunSummaries" | "historyLanes" | "lifecycleHooks" | "lifecycleLookups" | "nativeRows" | "readSnapshotConnection" | "readSnapshotState" | "repositories" | "rowAccess" | "runRows" | "transactionState" | "writeReads" | "writeRows">): AuthorityConnection {
   return bindAuthorityConnection(session().database, {
       ...session().rowAccess,
@@ -92,6 +104,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       readProjectedSettlement: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.settlements, key, read),
       readProjectedCommand: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.audits, key, read),
+      ...bindSaveDecisionReads(session),
       revisionRows,
       runRevisions,
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
