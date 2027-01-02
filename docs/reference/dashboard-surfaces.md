@@ -415,6 +415,9 @@ run's served Queue pipeline. With no matching row or an empty pipeline, it has f
 A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
 failures stay rendered when their log blocks scroll out of view.
 
+The loader beside a running note spins while the live timeline shows In progress or Cancelling.
+It stays still during waits, pauses, refreshes and historical review, and when motion is reduced or turned off.
+
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
 More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
