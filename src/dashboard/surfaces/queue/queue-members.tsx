@@ -160,7 +160,8 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
   return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
 }
 
-function LoadedNote({ count }: Readonly<{ count: number }>) {
+function LoadedNote({ count, folded, empty }: Readonly<{ count: number | undefined; folded: boolean; empty: boolean }>) {
+  if (count === undefined || folded || empty) return null;
   return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{count} not loaded yet</span>;
 }
 
@@ -198,7 +199,7 @@ export function GroupMemberList({
   const canOpenRoster = !batch && handlers.onOpenRoster !== undefined &&
     canViewAllMembers(rollup.missing ? surface.memberRollup.total : rollup.total, ordered);
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
-    {group.fold !== "folded" && ordered.length > 0 && rollup.missing !== undefined && <LoadedNote count={rollup.missing.count} />}
+    <LoadedNote count={rollup.missing?.count} folded={group.fold === "folded"} empty={ordered.length === 0} />
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>
