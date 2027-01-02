@@ -61,6 +61,24 @@ $probe = {
     }
 }
 
+function Remove-ProbeProfile([string]$sid) {
+    $deadline = [Diagnostics.Stopwatch]::StartNew()
+    while ($deadline.ElapsedMilliseconds -lt 15000) {
+        $profile = Get-CimInstance Win32_UserProfile -Filter "SID = '$sid'"
+        if ($null -eq $profile) { return }
+        if ($profile.Loaded -eq $false) {
+            try {
+                Remove-CimInstance -InputObject $profile
+                return
+            } catch [Microsoft.Management.Infrastructure.CimException] {
+                if ($_.Exception.HResult -ne 0x80070020 -and $_.FullyQualifiedErrorId -notmatch '^(?:HRESULT 0x80070020|Windows System Error 32),') { throw }
+            }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    throw 'Disposable Setup profile remained loaded or locked for 15 seconds'
+}
+
 $name = 'Relay' + [guid]::NewGuid().ToString('N').Substring(0, 10)
 $password = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
 $user = New-LocalUser -Name $name -Password $password
@@ -90,7 +108,7 @@ try {
 } finally {
     $failures = @()
     foreach ($cleanup in @(
-        { Get-CimInstance Win32_UserProfile -Filter "SID = '$($user.SID.Value)'" | Remove-CimInstance }
+        { Remove-ProbeProfile $user.SID.Value }
         { Remove-LocalUser -SID $user.SID }
         { if ($directory) { Remove-Item -LiteralPath $directory.FullName -Recurse -Force } }
     )) {
