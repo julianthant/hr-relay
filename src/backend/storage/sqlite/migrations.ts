@@ -25,6 +25,7 @@ import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_T
 import {
   ASSISTANT_SHORTCUT_SCHEMA_VERSION,
   QUEUE_FACTS_SCHEMA_VERSION,
+  SAVE_DECISION_INDEX_SCHEMA_VERSION,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
@@ -1337,7 +1338,7 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
   { version: QUEUE_FACTS_SCHEMA_VERSION, statements: ["SELECT 'run-state-queue-facts:v1'"] },
   WORKBOOK_GUARDS_MIGRATION,
-  { version: 66, statements: [
+  { version: SAVE_DECISION_INDEX_SCHEMA_VERSION, statements: [
     "CREATE INDEX commands_target_write_attempt_idx ON commands(family,json_extract(request_json,'$.target.writeAttemptId'))",
   ] },
 ]);
