@@ -35,7 +35,11 @@ export function trackOpens(replica: Replica, message: Extract<ModelRequest, { ki
   const { key } = message;
   const opens = replica.opened.get(key) ?? new Set<number>();
   if (message.kind === "model-open") {
-    if (opens.size === 0 && runKey(key) !== undefined) replica.fresh.add(key);
+    if (runKey(key) !== undefined) {
+      if (opens.size === 0) replica.fresh.add(key);
+      const held = replica.bodies.get(key);
+      if (message.minimumPosition !== undefined && held !== undefined && held.bodySeq < message.minimumPosition) replica.dirty.add(key);
+    }
     opens.add(message.reopen ?? message.request);
     replica.opened.set(key, opens);
     replica.releasing.delete(key);

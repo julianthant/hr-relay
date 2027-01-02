@@ -26,6 +26,44 @@ async function databaseFor(name: string) {
 
 const unavailable = { code: "DASHBOARD_READ_MODEL_UNAVAILABLE" };
 
+it("refreshes only a pinned panel below the recovery floor without another commit", async () => {
+  const database = await databaseFor("model-panel-floor");
+  const run = runRecordOf({ seed: 81 });
+  database.authority.runs.enqueue(run);
+  const key = `run-panel:${run.envelope.runId}` as const;
+  const { host: { readModel }, frames, settle } = lane(database);
+  const owner = new AbortController(), recovery = new AbortController();
+  let request = 0;
+  const original = readModel.open(key, owner.signal, undefined, { onIssued: id => { request = id; } });
+  settle();
+  const body = await original;
+  const before = readModel.position().seq;
+  expect(readModel.body(key)).toMatchObject({ seq: before, body });
+
+  database.authority.runs.enqueue(runRecordOf({ seed: 82 }));
+  settle();
+  const position = readModel.position().seq;
+  expect(position).toBeGreaterThan(before);
+  expect(readModel.body(key)).toMatchObject({ seq: before, body });
+  const minimum = () => ({ request, position });
+  expect(readModel.body(key, minimum())).toBeUndefined();
+  const pending = readModel.open(key, recovery.signal, undefined, { minimum });
+  try {
+    settle();
+    expect(frames.at(-1)).toMatchObject({ state: "live", seq: position, views: [{ key, pinned: true, bodySeq: position }] });
+    expect(readModel.body(key, minimum())).toMatchObject({ seq: position, body });
+    await expect(pending).resolves.toBe(body);
+  } finally {
+    recovery.abort();
+    await Promise.allSettled([pending]);
+    settle();
+    owner.abort();
+  }
+  expect(frames.at(-1)).toMatchObject({ views: [{ key, pinned: true, bodySeq: position }] });
+  settle();
+  expect(frames.at(-1)).toMatchObject({ views: [{ key, pinned: false, bodySeq: position }] });
+});
+
 it("walks native runs once across startup pages and stops on a full final page", async () => {
   const database = await databaseFor("model-startup-pages");
   database.withAuthorityTransaction(({ runs }) => {

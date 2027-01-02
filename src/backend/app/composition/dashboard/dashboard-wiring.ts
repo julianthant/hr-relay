@@ -28,6 +28,10 @@ import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { supervisorReporter } from "./supervisor-fault.js";
 import { composeWriteSafety } from "./write-safety.js";
+import { panelSelection } from "../../../runs/queries/run-detail/model-bodies.js";
+import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
+import { pushedRunPanel } from "../../../runs/queries/run-detail-reads.js";
+import { serializedRunViewFacts } from "../../../runs/queries/run-detail/read-lane.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
 import { failureStatus } from "../../../transports/http/routes/failure-status.js";
 import configuredWorkflowSources from "../../../../../config/dashboard-workflow-sources.json" with { type: 'json' };
@@ -53,10 +57,11 @@ function initialReads(ctx: Startup) {
     publishQueued: () => { throw new Error("isolated-history-read-only"); }, resolveDescriptor: descriptors.resolve });
   const ledger = createTransactionHistory(history.authority);
   const { activity, activityPopulation, reports, readActivityDocument } = composeActivity({ database: history, clock, descriptors, ledger, readLanes, readLogTiming: true });
-  const { samples, projection, workerMembers, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
+  const { samples, projection, workerMembers, queueFacts, notificationReads } = composeDashboardReads({ database, history, reader, ledger, reports, clock, stateRoot,
     appVersion, setHash, binding: admission.profileBinding, readLanes, timeline: foldOnlyTimeline(history.authority.timelineEvents),
     snapshotWorkers: () => workerState.snapshotWorkers(), startupPending: id => workerState.startupPending(id) });
-  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument, samples, projection, workerMembers, notificationReads, workerState };
+  return { subscriptionAccount, assistantAccess, ocrAccount, history, reader, activity, activityPopulation, reports, readActivityDocument,
+    samples, projection, workerMembers, queueFacts, notificationReads, workerState };
 }
 
 type Reads = Startup & ReturnType<typeof initialReads>;
@@ -101,6 +106,12 @@ function safety(ctx: SupervisedDashboard, artifactReader: ReturnType<typeof crea
   return { trustReads, runDetailDeps };
 }
 
+async function selectedPanel(signal: AbortSignal, pending: ReturnType<typeof readRunPanel>) {
+  const panel = await pending;
+  if (panelSelection(signal) === undefined) throw new DashboardReadModelError(new Error("dashboard-stream-panel-selection-missing"));
+  return panel;
+}
+
 function dashboardShell(ctx: DashboardServices) {
   const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
   const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, resolved } = ctx;
@@ -119,7 +130,9 @@ function dashboardShell(ctx: DashboardServices) {
     notificationPublications: composeModelPublications({ notificationInbox, clock, readLanes }),
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
+    modelStream: { ...readLanes, queueFacts: ctx.queueFacts, runFacts: () => serializedRunViewFacts(runDetailDeps),
+      panel: (id, body, signal) => selectedPanel(signal, pushedRunPanel(runDetailDeps, id, body, signal)) },
+    runPanels: { read: (runId, signal) => selectedPanel(signal, readRunPanel(runDetailDeps, runId, signal)), describeRefusal: failureStatus,
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {
           try { listener(notes); }
