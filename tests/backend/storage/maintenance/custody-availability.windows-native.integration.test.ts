@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import nativeFs, { copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
@@ -8,7 +8,6 @@ import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { backupFailure, checkTraceCleanup, traceBackup } from "./custody-availability.windows-diagnostics.js";
-import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -38,15 +37,12 @@ import { checkKeeperSidecar, checkSessionKeeper, writeInspectedTestBackup } from
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
-import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
-import { runClaim } from "../../../../src/models/run/record.js";
-import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
-import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
-import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
+import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { parkedUnknown } from "./custody-availability.custody-files.js";
+import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
+import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
+import * as restore from "../../../../src/backend/storage/maintenance/startup-store-restore.js";
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
 function assertRefusal(error: unknown, operation: StorageMaintenanceOperation): boolean {
   assert.ok(error instanceof StorageMaintenanceCustodyUnavailableError);
@@ -90,23 +86,6 @@ function watchPayloadReads(paths: readonly string[]) {
       syncBuiltinESMExports();
     },
   };
-}
-function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: string) {
-  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
-    { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
-  const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
-  seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
-  fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
-  const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
-  const claim = runClaim(run); assert.ok(claim);
-  const now = clock.now().toISOString();
-  database.authority.writeIntents.parkAttempt({ writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId, generation: 1, expectedVersion: 1,
-    code: "unknown", message: "synthetic-unresolved-submit", authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic-unresolved-submit"), now });
-  assert.equal(database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
-    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, lifecycle: { state: "parked-write", writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId,
-      intentGeneration: 1, parkedAt: now, code: "unknown", message: "synthetic-unresolved-submit" }, now }).state, "applied");
-  return { intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), run: database.authority.runs.get(run.envelope.runId) };
 }
 function databaseFiles(root: string) {
   return readdirSync(root).filter(name => /^(state|timeline|dashboard)\.db(?:-|$)/u.test(name)).sort().map(name => {
@@ -238,7 +217,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const before = databaseFiles(f.stateRoot);
     using trace = traceBackup("wal-shutdown");
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock)
-      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
+      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${custody.backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
     trace.phase("wal-readback");
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
@@ -253,7 +232,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     f.admission.release();
     f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
-      assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
+      assert.fail(`Windows backup setup failed. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority"), names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));
@@ -336,6 +315,31 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["close", "retention", "retry", "identity"] as const)("reports a Windows backup failure during %s", async scenario => {
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
+  });
+  it.each(["repair", "unproved acquisition"])("checks Windows startup backup custody after %s", async scenario => {
+    await using f = await openProfile();
+    f.admission.release(); f.machine.release();
+    const directory = join(f.stateRoot, "backups", "authority");
+    const prefix = ".authority-" + randomUUID(), folder = join(directory, prefix + ".logs.tmp");
+    createPrivateDirectory(folder, { recursive: true, mode: 0o700 });
+    attempts.windowsAttempt(folder, new Map());
+    const retry = scenario === "repair", failure = new Error("synthetic custody refusal");
+    using repair = vi.spyOn(restore, "repairRegisteredPerson").mockResolvedValue(undefined);
+    let initial: ReturnType<typeof custody.windowsBackupScope>;
+    using recovery = vi.spyOn(attempts, "recoverWindowsAttempts").mockImplementationOnce(() => { initial = custody.windowsBackupScope(); return 0; });
+    using inspection = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup");
+    using scope = vi.spyOn(custody, "withWindowsBackupCustody");
+    if (retry) inspection.mockImplementationOnce(() => { throw new Error("synthetic inspection failure"); });
+    else scope.mockRejectedValueOnce(failure);
+    const startup = initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+    if (retry) await startup;
+    else await assert.rejects(startup, error => error instanceof Error && error.cause === failure);
+    assert.equal(repair.mock.calls.length, Number(retry));
+    assert.equal(recovery.mock.calls.length, retry ? 2 : 0);
+    assert.ok(retry || inspection.mock.calls.length === 0);
+    assert.deepEqual(readdirSync(directory).sort(), retry ? [] : [prefix + ".attempt", prefix + ".logs.tmp"]);
+    if (retry) assert.ok(initial?.active === false);
+    assert.equal(custody.windowsBackupScope(), undefined);
   });
   it.each([false, true])("reconciles a crashed Windows attempt with replacement %s", async replaced => {
     await using f = await openProfile();
@@ -445,7 +449,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
-      const unknown = parkUnknown(database, f.path, f.stateRoot);
+      const unknown = parkedUnknown(database, f.path, f.stateRoot);
       database.close();
       const candidate = await writeInspectedTestBackup(f, clock.now().toISOString());
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
@@ -512,7 +516,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       { clock, credentials: boundProfileCredentials(f.admission) });
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
-      parkUnknown(database, f.path, f.stateRoot);
+      parkedUnknown(database, f.path, f.stateRoot);
       database.close();
       const backups = [];
       for (let index = 0; index < 4; index++) backups.push(await writeInspectedTestBackup(f, new Date(clock.nowMs() - (4 - index) * 1000).toISOString()));

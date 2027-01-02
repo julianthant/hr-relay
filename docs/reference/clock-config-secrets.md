@@ -1723,6 +1723,8 @@ including the retirement marker, replay checks the keepers and checks for compan
 retiring database path, even when a previous attempt already removed the database.
 
 If Windows moves a database but Relay cannot verify its destination, Relay keeps the attempt note.
+Startup enters a fresh Windows backup scope for the profile before each cleanup pass, including
+the pass after repair. If the first scope cannot open, startup stops before inspection or repair.
 Startup checks recorded identities throughout the authority backup folder before clearing the note.
 If a member moved to an unexpected name, Relay warns and keeps the note, the displaced file and
 any replacement. This also applies when the original destination is empty.
