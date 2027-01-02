@@ -16,10 +16,8 @@ type PreflightRerunCommandResult = z.infer<typeof PreflightRerunCommandResultWir
 
 export interface PreflightQueries {
   preflightScopes(): Promise<z.output<typeof WorkflowBootstrapPrimitiveSchema>[]>;
-  readPreflight(selection?: PreflightSelection): Promise<PreflightReadinessWire>;
+  readPreflight(selection?: PreflightSelection, signal?: AbortSignal): Promise<PreflightReadinessWire>;
   readiness(): Promise<{ state: "present"; checks: NonNullable<FrontendBootstrapWire["preflight"]> } | { state: "unavailable"; reason: string }>;
-
-  /** The preflight rerun command, read-only, typed when Settings acquired its control. */
   rerunPreflight(request: unknown): Promise<PreflightRerunCommandResult>;
 }
 
@@ -28,12 +26,12 @@ export function createPreflightQueries(transport: DashboardTransport): Preflight
       const boot = parseOrThrow(FrontendBootstrapWireSchema, "GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap", undefined, { retry: true }));
       return z.array(WorkflowBootstrapPrimitiveSchema).parse(boot.workflows);
     },
-    async readPreflight(selection?: PreflightSelection) {
+    async readPreflight(selection?: PreflightSelection, signal?: AbortSignal) {
       try {
-      const response = selection === undefined
-        ? await transport.requestJson("/api/v1/preflight")
-        : await transport.requestJson(`/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify(PreflightSelectionSchema.parse(selection)))}`);
-      return parseOrThrow(PreflightReadinessWireSchema, "GET /api/v1/preflight", response);
+        const path = selection === undefined ? "/api/v1/preflight"
+          : `/api/v1/preflight?selection=${encodeURIComponent(JSON.stringify(PreflightSelectionSchema.parse(selection)))}`;
+        const response = signal === undefined ? await transport.requestJson(path) : await transport.requestJson(path, { signal });
+        return parseOrThrow(PreflightReadinessWireSchema, "GET /api/v1/preflight", response);
       } catch (cause) { throw new DashboardClientError({ kind: "schema", code: "PREFLIGHT_READ_UNAVAILABLE", message: ERROR_CATALOG.PREFLIGHT_READ_UNAVAILABLE.text, cause }); }
     },
     async readiness() {

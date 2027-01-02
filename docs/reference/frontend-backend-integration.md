@@ -28,6 +28,10 @@ paused, the dashboard keeps requesting status every second after each answer, so
 when the run resumes or changes. Quit sends its own request, which also checks for a damaged save
 record. Replacing a status request does not cancel that check.
 
+When the dashboard opens, it reads Preflight once to show a notice about checks that need attention.
+Closing the dashboard cancels that read and any retry still waiting. Preflight reads from Settings,
+Run and Rerun are separate and continue under their own owners.
+
 ## Client facade and boundaries
 
 `src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
