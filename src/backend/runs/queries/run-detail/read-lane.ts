@@ -227,7 +227,8 @@ export async function requestRunRead(
   if ("captures" in parsed || parsed.kind === "panels") {
     const subscriber = tab === undefined ? undefined : JSON.stringify([tab, slot]);
     const body = await readModelSlot(binding.slots, subscriber, signal, current =>
-      openRunBodies(binding.lanes.model, parsed, key, { signal: current, unwrap: unwrapRunReply, panel: value => LanePanelSchema.parse(value) }));
+      openRunBodies(binding.lanes.model, parsed, key, { signal: current, panelSignal: parsed.kind === "panel" && binding.lanes.onModelFrame !== undefined ? signal : undefined,
+        unwrap: unwrapRunReply, panel: value => LanePanelSchema.parse(value) }));
     markRunReadPhase(signal, "finish");
     return body;
   }

@@ -28,6 +28,8 @@ import { composeDashboardTimeline } from "./timeline.js";
 import { foldOnlyTimeline, openMainThreadTimelineLog } from "./timeline-log-views.js";
 import { supervisorReporter } from "./supervisor-fault.js";
 import { composeWriteSafety } from "./write-safety.js";
+import { panelSelection } from "../../../runs/queries/run-detail/model-bodies.js";
+import { DashboardReadModelError } from "../../../storage/sqlite/authority-errors.js";
 import { pushedRunPanel } from "../../../runs/queries/run-detail-reads.js";
 import { serializedRunViewFacts } from "../../../runs/queries/run-detail/read-lane.js";
 import { readCommittedRunNotes, readRunPanel } from "../../../runs/queries/run-detail.js";
@@ -104,6 +106,12 @@ function safety(ctx: SupervisedDashboard, artifactReader: ReturnType<typeof crea
   return { trustReads, runDetailDeps };
 }
 
+async function selectedPanel(signal: AbortSignal, pending: ReturnType<typeof readRunPanel>) {
+  const panel = await pending;
+  if (panelSelection(signal) === undefined) throw new DashboardReadModelError(new Error("dashboard-stream-panel-selection-missing"));
+  return panel;
+}
+
 function dashboardShell(ctx: DashboardServices) {
   const { workbookLibrary, database, readLanes, projection, reports, readActivityDocument, clock, ids, artifacts, descriptors } = ctx;
   const { assertCurrent, machineAdmission, admission, appVersion, setHash, backfillGapNotifier, debugEvents, stateRoot, resolved } = ctx;
@@ -123,8 +131,8 @@ function dashboardShell(ctx: DashboardServices) {
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     modelStream: { ...readLanes, queueFacts: ctx.queueFacts, runFacts: () => serializedRunViewFacts(runDetailDeps),
-      panel: (id, body, signal) => pushedRunPanel(runDetailDeps, id, body, signal) },
-    runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
+      panel: (id, body, signal) => selectedPanel(signal, pushedRunPanel(runDetailDeps, id, body, signal)) },
+    runPanels: { read: (runId, signal) => selectedPanel(signal, readRunPanel(runDetailDeps, runId, signal)), describeRefusal: failureStatus,
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {
           try { listener(notes); }

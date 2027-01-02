@@ -36,12 +36,16 @@ function modelPanelRecovery({ model, panel, runFacts }: ModelStream,
     const minimum = () => fenceFor(id);
     const fence = minimum();
     const cached = fence === undefined ? undefined : model.body(key, fence);
-    if (cached !== undefined) return panel(id, cached.body, signal);
+    const complete = (body: string) => {
+      markPanelSelection(signal);
+      return panel(id, body, signal);
+    };
+    if (cached !== undefined) return complete(cached.body);
     const owner = new AbortController();
     try {
       if (runFacts !== undefined) setRunViewFacts(model, runFacts());
       const body = await model.open(key, AbortSignal.any([owner.signal, signal]), undefined, { minimum });
-      return await panel(id, body, signal);
+      return await complete(body);
     } finally { owner.abort(); }
   };
 }
