@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { afterEach, it, vi } from "vitest";
 import { projectWorkflowStartSteps } from "../../../../src/backend/runs/queries/bootstrap.js";
+import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
+import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../../src/dashboard/app/workflow-sources.js";
+import { useDashboardClient } from "../../../../src/dashboard/state/client-context-model.js";
+import { useWorkbookSession } from "../../../../src/dashboard/state/spreadsheet-wiring-adapter.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
 import { StartCommandResultWireSchema } from "../../../../src/models/dashboard/start-command-result.js";
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest, type StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
@@ -10,6 +14,8 @@ import { ONBOARDING_ROSTER_FIELDS } from "../../../../src/models/workflows/onboa
 import { CommandAuditRecordSchema, CommandResultSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { syntheticOnboarding } from "../../../support/fixtures/onboarding-module.js";
 import { singleAppliedRunId } from "../../../support/fixtures/operator-command-fixtures.js";
+import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
+import { loadLazyPages } from "../../../support/helpers/dashboard/lazy-pages.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { chooseReference } from "../../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { JOURNEY_HIRE_EMAIL } from "../../../support/helpers/onboarding-journey-data.js";
@@ -26,17 +32,23 @@ const message = () => dialog()?.textContent ?? "";
 const start = () => buttonsIn(document).find(node => node.closest('[role="dialog"]') && node.textContent === "Start live run");
 const uncertain = "The run may have started, check the Queue first";
 
-async function reviewRehire(relay: Pick<Session, "show" | "press" | "waitFor" | "client">) {
-  await relay.show(undefined, undefined, queueDay);
+const savedRows = () => [...dialog()?.querySelectorAll('table[aria-label="Saved spreadsheet rows"] tbody tr') ?? []].map(row => row.textContent);
+const hireRow = `People · Row 2${JOURNEY_HIRE_EMAIL}`;
+
+async function chooseHireRoster(relay: Pick<Session, "press" | "waitFor">) {
   await relay.press(() => document, /^Start run$/u);
   await relay.press(dialog, /^Onboarding$/u);
   const mode = await relay.waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="radio"][name^="Hire mode-"][value="rehire"]'), "Rehire");
   await act(async () => { mode.click(); });
   await relay.waitFor(() => buttonsIn(document).find(node => node.textContent === "Add spreadsheet" && !node.disabled), "the saved roster picker");
   await chooseReference("Hire roster");
-  await relay.waitFor(() => dialog()?.querySelector('table[aria-label="Saved spreadsheet rows"] tbody tr')?.textContent ===
-    `People · Row 2${JOURNEY_HIRE_EMAIL}` ? true : undefined, "the saved hire row");
+  await relay.waitFor(() => savedRows()[0] === hireRow ? true : undefined, "the saved hire row");
   assert.ok(mode.isConnected && mode.checked);
+}
+
+async function reviewRehire(relay: Pick<Session, "show" | "press" | "waitFor" | "client">) {
+  await relay.show(undefined, undefined, queueDay);
+  await chooseHireRoster(relay);
   await relay.press(dialog, /^Next$/u);
   await relay.waitFor(() => start()?.disabled === false ? true : undefined, "Start live run for Rehire");
   assert.doesNotMatch(message(), /The run may have started/u);
@@ -45,12 +57,27 @@ async function reviewRehire(relay: Pick<Session, "show" | "press" | "waitFor" | 
   return session;
 }
 
+function tracePlans() {
+  const send = globalThis.fetch;
+  const requests: StartPlanRequest[] = [];
+  const plans: StartPlanWire[] = [];
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    if (path !== "/api/v1/start-plans" || init?.method !== "POST") return send(url, init);
+    assert.ok(typeof init.body === "string");
+    requests.push(StartPlanRequestSchema.parse(JSON.parse(init.body)));
+    const response = await send(url, init);
+    plans.push(StartPlanWireSchema.parse(await response.clone().json()));
+    return response;
+  });
+  return { requests, plans };
+}
+
 function loseFirstStartReply() {
+  const { requests, plans } = tracePlans();
   const send = globalThis.fetch;
   const commands: string[] = [];
   const reads: string[] = [];
-  const requests: StartPlanRequest[] = [];
-  const plans: StartPlanWire[] = [];
   const release = Promise.withResolvers<void>();
   let recorded = false;
   let applied = false;
@@ -77,13 +104,6 @@ function loseFirstStartReply() {
         recorded = receipt.state === "recorded" && receipt.result.state === "applied" && receipt.request.commandId === commands[0];
         await release.promise;
       }
-      return response;
-    }
-    if (path === "/api/v1/start-plans" && init?.method === "POST") {
-      assert.ok(typeof init.body === "string");
-      requests.push(StartPlanRequestSchema.parse(JSON.parse(init.body)));
-      const response = await send(url, init);
-      plans.push(StartPlanWireSchema.parse(await response.clone().json()));
       return response;
     }
     return send(url, init);
@@ -173,5 +193,64 @@ it.each(["a new", "the same"] as const)("refuses the same Rehire in %s dashboard
     assertQueued(fresh.stored, runId);
   } finally {
     trace.release();
+  }
+}, 180_000);
+
+function RefreshCatalog() {
+  const library = useWorkbookSession(useDashboardClient());
+  return createElement("button", { onClick: () => void library.refreshCatalog() }, "Refresh catalog");
+}
+const refreshableComposition = { ...PRODUCT_WORKFLOW_COMPOSITION, harness: { Host: RefreshCatalog } };
+const worksheetChoices = () => [...document.querySelectorAll('[aria-label="Hire roster worksheets"] [role="menuitemcheckbox"]')];
+
+it("keeps the first default worksheet, its rows and its plan when a newer worksheet becomes compatible before Start", async () => {
+  const relay = await world.open(undefined, capturedAt);
+  const { client, stored } = relay;
+  relay.worker.removeDuoSetup();
+  const roster = await relay.importSpreadsheet({ name: "Hire roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS,
+    rows: [[JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null]] });
+  const trace = tracePlans();
+  const screen = createDashboardAppMount();
+  try {
+    window.history.replaceState(null, "", `/?day=${queueDay}`);
+    await screen.mountSurface(client, createElement(DashboardApp, { workflowComposition: () => refreshableComposition }));
+    await loadLazyPages();
+    await chooseHireRoster(relay);
+
+    const { version, workbook } = await client.workbookOpen(roster.libraryId);
+    const [people] = workbook.sheets;
+    const [header, hire] = people.rows;
+    const newer = { ...people, id: "newer", name: "New intake",
+      rows: [header, { ...hire, cells: [{ value: "newer@example.test" }, ...hire.cells.slice(1)] }] };
+    const changed = await client.workbookSave(roster.libraryId, version, { ...workbook, sheets: [people, newer] });
+    assert.equal(changed.version, roster.expectedVersion + 1);
+    const compatible = (await client.workbookCompatibility()).workflows.find(flow => flow.workflowId === "onboarding");
+    assert.deepEqual(compatible?.sources.map(source => source.sheetName), ["People", "New intake"]);
+
+    await relay.press(() => document, /^Refresh catalog$/u);
+    await relay.press(dialog, /^Hire roster worksheets, People$/u);
+    assert.deepEqual(worksheetChoices().map(choice => [choice.textContent, choice.getAttribute("aria-checked")]),
+      [["New intake", "false"], ["People", "true"]]);
+    const search = document.querySelector('input[aria-label="Find a worksheet"]');
+    assert.ok(search);
+    await act(async () => { search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    await relay.waitFor(() => worksheetChoices().length === 0 ? true : undefined, "the worksheet menu to close");
+    await relay.waitFor(() => buttonsIn(document).find(node => node.textContent === "Next" && !node.disabled), "the saved rows to be read again");
+    assert.deepEqual(savedRows(), [hireRow]);
+
+    await relay.press(dialog, /^Next$/u);
+    await relay.press(dialog, /^Start live run$/u);
+    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+    assert.deepEqual(trace.requests.map(request => [request.submissions, request.workbookReferences]), [[
+      [{ email: JOURNEY_HIRE_EMAIL, mode: "rehire" }],
+      [{ ...roster, expectedVersion: changed.version, selectedRow: { sheetId: roster.sheetId, rowId: "row-2" } }],
+    ]]);
+    assert.deepEqual(trace.plans.flatMap(plan => plan.planned).map(planned => planned.workbookReferences?.map(reference => [reference.version, reference.worksheets])),
+      [[[changed.version, [{ sheetId: roster.sheetId, name: "People" }]]]]);
+    const [run] = stored.runs();
+    assert.ok(run);
+    assertQueued(stored, run.runId);
+  } finally {
+    await screen.dispose();
   }
 }, 180_000);
