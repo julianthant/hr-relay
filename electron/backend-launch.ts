@@ -6,6 +6,7 @@ import { createWindowsJob, spawnInWindowsJob } from "../src/backend/runtime/wind
 import type { App } from "electron";
 import { existingWindowsLocalFolder } from "../src/backend/app/config/windows-local-data.ts";
 import { currentGeneration } from "../scripts/build/output-lock.ts";
+import { HOST_PRIMARY_DISPLAY_ENV } from "../src/models/config/host-display.ts";
 import { windowsLocalApplicationData, WORKER_PROCESS_MECHANIC_KEYS, workerBootstrapEnvironment } from "../src/models/config/secrets.ts";
 
 function localFolder(parent?: NodeJS.ProcessEnv): string {
@@ -40,8 +41,8 @@ export function prepareWindowsBackend(resources: string, parent?: NodeJS.Process
   if (!generation || !entry || !statSync(entry, { throwIfNoEntry: false })?.isFile()) throw new Error("The installed app is missing its backend.");
   const { env, data } = windowsBackendEnvironment(parent);
   const gate = pathToFileURL(join(generation, "windows-worker-job.js"));
-  const start = () => spawnInWindowsJob(createWindowsJob(), () => spawn(node, [`--import=${gate.href}`, entry], {
-    cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc", "pipe"],
+  const start = (display: string) => spawnInWindowsJob(createWindowsJob(), () => spawn(node, [`--import=${gate.href}`, entry], {
+    cwd: root, env: { ...env, [HOST_PRIMARY_DISPLAY_ENV]: display }, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc", "pipe"],
   }), "worker");
   return { data, start };
 }

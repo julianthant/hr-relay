@@ -55,6 +55,7 @@ function codedFailureReason(error: unknown): string {
 function backendCauseDetail(error: Error) {
   if (error.message === "powershell reported a display resolution in an unrecognized shape") return "host-display-probe-failed";
   if (error.message.startsWith("directory-integrity:")) return "directory-integrity";
+  if ("killed" in error && error.killed === true) return "command-stopped";
   if (error.name === "WindowsPrivatePathError" && "reason" in error) return BackendCauseSchema.shape.detail.safeParse(error.reason).data;
   return undefined;
 }

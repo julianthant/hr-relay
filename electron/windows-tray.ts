@@ -23,6 +23,11 @@ function savedBounds() {
   return { x, y, width, height };
 }
 
+export function primaryDisplaySize() {
+  const { width, height } = screen.getPrimaryDisplay().size;
+  return `${String(width)}x${String(height)}`;
+}
+
 export function windowsFrame() {
   try {
     return savedBounds();

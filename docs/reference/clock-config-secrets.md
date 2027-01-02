@@ -162,6 +162,8 @@ Dry run is a separate workflow behavior and does not select a sandbox route.
 The observation is `detected` or `unavailable`; malformed tool output throws.
 `src/models/config/host-display.ts` publishes `HRAUTO_HOST_PRIMARY_DISPLAY` as `<width>x<height>` or
 `none` once per process tree. An existing publication is validated and retained without a new probe.
+The installed Windows app publishes Electron's primary display size when it starts the backend, so the
+backend does not run the PowerShell display probe.
 
 `hostAwareResolutionEnvironment` in `secrets.ts` is the permitted environment publication entry.
 `hostConfigFacts` decodes only this publication. A null observation uses `DEFAULT_DISPLAY`;

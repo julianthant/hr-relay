@@ -16,7 +16,7 @@ export const BackendCauseSchema = z.strictObject({
     "relay-build-id-unavailable", "relay-build-id-dependency-unresolved", "relay-build-changed-under-running-app",
     "RUNTIME_LIFETIME_LOCK_RELEASED", "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE",
     "APPLICATION_DATA_WORKSPACE_REFUSED", "STORAGE_FIXED_LAYOUT_REFUSED", "WINDOWS_PRIVATE_PATH_REFUSED", "RUNTIME_ALREADY_RUNNING"])]).optional(),
-  detail: z.enum(["host-display-probe-failed", "directory-integrity", "native-open-failed", "native-ancestry-unsafe",
+  detail: z.enum(["host-display-probe-failed", "command-stopped", "directory-integrity", "native-open-failed", "native-ancestry-unsafe",
     "native-ntfs-required", "native-reparse-refused", "native-security-query-failed", "native-identity-query-failed",
     "native-path-identity-changed", "native-creation-parent-unsafe", "native-creation-security-failed", "native-directory-creation-failed",
     "native-node-identity-mapping-unproved", "unsupported-ace", "unsupported-access-mask", "native-null-dacl"]).optional(),

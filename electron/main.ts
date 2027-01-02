@@ -101,7 +101,7 @@ function openBackendWindow(address: string | undefined, ready: boolean): void {
 
 async function startBackend(): Promise<void> {
   if (windowsBackend !== undefined) {
-    job = windowsBackend.start();
+    job = windowsBackend.start((await import("./windows-tray.ts")).primaryDisplaySize());
     watchBackend(job.child, undefined, undefined);
     return;
   }

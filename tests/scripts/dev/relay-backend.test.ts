@@ -43,6 +43,8 @@ it("distinguishes display and private directory failures without copying command
   assert.deepEqual(relayBackendFailure(path).causes, [
     { name: "WindowsPrivatePathError", detail: "native-open-failed" }, { name: "Error", code: 1 }, { name: "Error", detail: "host-display-probe-failed" },
   ]);
+  const stopped = Object.assign(new Error("private command"), { code: null, killed: true, signal: "SIGTERM" });
+  assert.deepEqual(relayBackendFailure(stopped).causes, [{ name: "Error", detail: "command-stopped" }]);
 });
 
 it("classifies only the bare backup custody refusal as an expected stop", async () => {

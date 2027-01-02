@@ -18,6 +18,7 @@ const ReadySchema = z.strictObject({
   entry: z.string(),
   inheritedBuild: z.boolean(),
   workerBuild: z.boolean(),
+  display: z.string(),
 });
 
 const folders: string[] = [];
@@ -70,6 +71,7 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
         process.send({ type: "hrauto-dashboard-ready", workspace, node: process.execPath, root: process.cwd(), entry: process.argv[1],
           coverage: process.env.NODE_V8_COVERAGE, options: process.env.NODE_OPTIONS,
           inheritedBuild: Object.hasOwn(process.env, "RELAY_PARENT_BUILD_ID"), workerBuild: Object.hasOwn(worker, "RELAY_PARENT_BUILD_ID"),
+          display: process.env.HRAUTO_HOST_PRIMARY_DISPLAY,
           secret: process.env.SENTINEL_SECRET, disposable: process.env.RELAY_DISPOSABLE_PROFILE_WORKSPACE,
           workerLocal: worker.LOCALAPPDATA, workerSecret: worker.SENTINEL_SECRET });
       ` },
@@ -86,7 +88,7 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
       entryPoints: ["src/backend/app/host/windows-worker-job.ts"], platform: "node", format: "cjs",
       outfile: join(root, "dist", "backend", "a".repeat(64), "windows-worker-job.js"),
     });
-    const { child } = start();
+    const { child } = start("1280x720");
     const closed = once(child, "close", { signal: AbortSignal.timeout(12_000) });
     const deadline = setTimeout(() => child.kill(), 10_000);
     const signal = AbortSignal.timeout(10_000);
@@ -96,6 +98,7 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
       const ready = ReadySchema.parse((await once(child, "message", { signal }))[0]);
       expect(ready).toEqual({
         type: "hrauto-dashboard-ready", workspace: join(local, "Relay"), node, root, entry, inheritedBuild: false, workerBuild: false,
+        display: "1280x720",
       });
       const stopped = once(child, "message", { signal });
       child.send({ type: "relay-dashboard-stop" });
@@ -195,7 +198,8 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
     const showMessageBox = vi.fn();
     const group = vi.spyOn(process, "kill").mockReturnValue(true);
     const window = Object.assign(new EventEmitter(), { setMenu: vi.fn(), loadURL: vi.fn((_url: string) => Promise.resolve()), isDestroyed: () => false, show: vi.fn() });
-    vi.doMock("electron", () => ({ app, Menu: { buildFromTemplate: vi.fn() }, dialog: { showMessageBox } }));
+    vi.doMock("electron", () => ({ app, Menu: { buildFromTemplate: vi.fn() }, dialog: { showMessageBox },
+      screen: { getPrimaryDisplay: () => ({ size: { width: 1280, height: 720 } }) } }));
     vi.doMock("../../electron/dashboard-window.js", () => ({
       openDashboardWindow: () => window, noticePage: vi.fn(), confirmQuit: () => true,
     }));

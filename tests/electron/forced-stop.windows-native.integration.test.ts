@@ -39,7 +39,7 @@ async function shell(problem = "", root = folder()) {
     stdout: new PassThrough(), stderr: new PassThrough(), pid: 3456, connected: true, send: vi.fn(), kill: vi.fn(),
   });
   const kill = vi.fn(() => true);
-  const start = vi.fn(() => ({ child, kill, reconcileExit: vi.fn(), wasForced: () => false }));
+  const start = vi.fn((_display: string) => ({ child, kill, reconcileExit: vi.fn(), wasForced: () => false }));
   const question = vi.fn<(...args: unknown[]) => Promise<{ response: number }>>(async () => ({ response: 0 }));
   const power = { start: vi.fn(() => 0), stop: vi.fn(() => true) };
   const menu: { label: string; click: () => void }[] = [];
@@ -62,7 +62,10 @@ async function shell(problem = "", root = folder()) {
   vi.doMock("electron", () => ({
     app, BrowserWindow, dialog: { showMessageBox: question, showErrorBox: vi.fn() }, powerSaveBlocker: power,
     nativeImage: { createFromDataURL: () => icon },
-    screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }) },
+    screen: {
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1600, height: 900 } }),
+      getPrimaryDisplay: () => ({ size: { width: 1600, height: 900 } }),
+    },
     Tray: class {
       constructor() {
         if (problem === "missing") throw new Error("unavailable");
@@ -78,7 +81,7 @@ async function shell(problem = "", root = folder()) {
   vi.doMock("../../electron/backend-launch.js", () => ({ prepareWindowsHost: () => ({ start, iconPath, log: new PassThrough(), path: join(root, "backend.log") }) }));
   await import("../../electron/main.js");
   await vi.waitFor(() => {
-    expect(start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledExactlyOnceWith("1600x900");
     if (problem === "decode") expect(window.webContents.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
     if (problem === "" || problem === "unregistered" || problem === "destroyed") expect(tray.setContextMenu).toHaveBeenCalledOnce();
   });
