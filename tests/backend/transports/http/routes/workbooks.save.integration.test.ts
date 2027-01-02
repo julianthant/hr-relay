@@ -82,3 +82,50 @@ it('rejects a delayed Save after Reload adopts a competing version without dispa
   assert.deepEqual(await client.workbookOpen(id), winner);
   assert.equal(writes.length, 1);
 });
+
+it('refuses a delayed mapping Save after an identical competing Save commits and keeps the competing receipt', async () => {
+  const h = await harness(), store = h.database.authority.workbooks, competitor = workbookClient(h.app);
+  const first = await competitor.workbookCreate(workbook), id = first.libraryId;
+  const mapped = initializeMissingColumnBindings(first.workbook, 'sheet');
+  const writes: Request[] = [];
+  const adapter = createSpreadsheetWiringAdapter(workbookClient(h.app, async request => {
+    if (request.method === 'GET') return h.app.request(request);
+    writes.push(request);
+    throw new Error('Save response unavailable');
+  }));
+  await adapter.open(id);
+  adapter.change(id, mapped, true);
+  assert.equal((await adapter.save(id, mapped)).state, 'uncertain');
+  assert.equal(writes.length, 1);
+  const original = writes[0];
+  assert.equal(original.method, 'POST');
+  assert.equal(new URL(original.url).pathname, `/api/v1/workbooks/${id}/save`);
+  assert.deepEqual(await original.clone().json(), { expectedVersion: first.version, workbook: encodeEditableWorkbook(mapped) });
+  assert.deepEqual(store.journal(id), []);
+  assert.equal(store.hasQueuedOperation(id), false);
+
+  const winner = await competitor.workbookSave(id, first.version, mapped);
+  assert.equal(winner.version, first.version + 1);
+  assert.deepEqual(encodeEditableWorkbook(winner.workbook), encodeEditableWorkbook(mapped));
+  const journal = store.journal(id);
+  assert.deepEqual(journal.map(receipt => receipt.state), ['applied']);
+
+  await adapter.reconcileSave(id, () => true);
+  assert.equal(adapter.draft(id)?.phase, 'saved');
+  assert.deepEqual(encodeEditableWorkbook(adapter.draft(id)?.document), encodeEditableWorkbook(winner.workbook));
+  assert.deepEqual(store.read(id), winner);
+  assert.deepEqual(store.journal(id), journal);
+  assert.equal(store.hasQueuedOperation(id), false);
+  assert.equal(writes.length, 1);
+
+  const conflict = await h.app.request(original);
+  assert.equal(conflict.status, 409);
+  expect(await conflict.json()).toMatchObject({ code: 'WORKBOOK_VERSION_CONFLICT' });
+  assert.deepEqual(store.read(id), winner);
+  const delivered = store.journal(id);
+  assert.equal(delivered.length, 2);
+  assert.deepEqual(delivered[0], journal[0]);
+  expect(delivered[1]).toMatchObject({ state: 'refused', reason: 'version-conflict', version: winner.version, changes: [] });
+  assert.equal(store.hasQueuedOperation(id), false);
+  assert.equal(writes.length, 1);
+});

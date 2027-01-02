@@ -599,8 +599,10 @@ After a lost reply, a queued edit can
 check the earlier intent by reading it back. Even an exact match leaves later edits unsaved.
 For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
-with an exact pending-content match confirms the save. A version above the original expected
-version prevents the earlier save from applying there. Exact confirmation of an earlier write
+with an exact pending-content match confirms the saved content. Save requests and replies
+carry no operation ID, so Relay cannot tell which request wrote an identical mapping. A version
+above the original expected version prevents the earlier save from applying there. If that request arrives later, Relay refuses
+it with a version conflict and records a separate refused receipt. Exact confirmation of an earlier write
 retains subsequent draft edits as unsaved against the confirmed version. If the newly read
 content differs from the earlier write and later edits are pending, Relay keeps the draft held.
 Relay accepts the read only while the draft, write access, and read authority still apply.
