@@ -89,9 +89,10 @@ it.skipIf(process.platform !== "win32")("loads staged Duo in bundled full Chromi
     const inventory = windowsRuntimeDigest(root);
     cpSync("fast-duo", join(root, "source"), { recursive: true });
     stageFastDuoExtension(join(root, "source"), join(root, "extension"), "workflow");
-    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", browsers);
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", "0");
     const worker = jobs.start(root, "bundled");
     assert.equal(await workerReply(worker.child), "ready");
+    assert.equal(readFileSync(join(root, "browser-path"), "utf8"), executable);
     const pid = Number(readFileSync(join(root, "browser-pid"), "utf8"));
     assert.ok(Number.isSafeInteger(pid) && pid > 0);
     process.kill(pid, 0);

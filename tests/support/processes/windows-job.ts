@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { closeSync, existsSync, writeFileSync, writeSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { spawnBrowserProcess } from "../../../src/backend/runtime/browser/native-browser.js";
@@ -131,6 +133,13 @@ async function backend() {
 }
 
 async function bundledBrowser() {
+  assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, "0");
+  const parentURL = pathToFileURL(join(root, "relay", "package.json")).href;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      return nextResolve(specifier, specifier === "playwright" ? { ...context, parentURL } : context);
+    },
+  });
   const { DEFAULT_BROWSER_LAUNCHER } = await import("../../../src/backend/runtime/browser/native-browser.js");
   const { chromium } = await import("playwright");
   const context = await DEFAULT_BROWSER_LAUNCHER.launch({
@@ -151,6 +160,7 @@ async function bundledBrowser() {
   const { processInfo } = await session.send("SystemInfo.getProcessInfo");
   const main = processInfo.filter(info => info.type === "browser");
   assert.equal(main.length, 1);
+  writeFileSync(join(root, "browser-path"), command.arguments[0]);
   writeFileSync(join(root, "browser-pid"), String(main[0].id));
   process.send?.("ready");
   await once(process, "disconnect");

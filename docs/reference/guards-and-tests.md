@@ -69,7 +69,9 @@ The staged Playwright CLI downloads full Chromium into a fresh
 The build checks the installation marker, revision, version manifest and required assets
 before the startup inventory hashes the browser files. The npm lock authenticates the installer
 and revision metadata. The browser download relies on HTTPS and has no independent digest in
-the lock. The packaged backend uses this local copy.
+the lock. The packaged backend uses this local copy through `PLAYWRIGHT_BROWSERS_PATH=0`.
+The Windows browser test sets the same value, loads Playwright from the staged runtime and checks
+that the worker starts the staged executable.
 
 The trusted Electron entry and the packaged `relay-backend.js` each check the startup inventory
 before importing their application code. It covers `node` and `relay`, including Chromium and Fast Duo.
