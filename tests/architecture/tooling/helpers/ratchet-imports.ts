@@ -164,7 +164,6 @@ export type LayeringImport = readonly [source: string, target: string];
 
 const WORKFLOW_DELEGATIONS: readonly LayeringImport[] = [
   ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
-  ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
   ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
 ];
 
