@@ -102,8 +102,8 @@ function boundedRead(path: string, init: RequestInit | undefined, retry: boolean
 const finalResponse = (response: JsonResponse, last: boolean): boolean =>
   last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
 
-function finalFailure(error: unknown, last: boolean): boolean {
-  return last || !(error instanceof DashboardClientError && error.kind === "network");
+function finalFailure(error: unknown, last: boolean, callerSignal: AbortSignal | null | undefined): boolean {
+  return callerSignal?.aborted === true || last || !(error instanceof DashboardClientError && error.kind === "network");
 }
 
 async function readBounded(context: TransportContext, path: string, init: RequestInit | undefined, read: BoundedRead): Promise<JsonResponse> {
@@ -120,7 +120,7 @@ async function readBounded(context: TransportContext, path: string, init: Reques
       if (callerSignal?.aborted && attemptSignal?.aborted !== false && !readDeadlineExpired(error)) {
         throw requestFailure(path, init, callerSignal.reason);
       }
-      if (callerSignal?.aborted || finalFailure(error, attempt === read.attempts)) throw error;
+      if (finalFailure(error, attempt === read.attempts, callerSignal)) throw error;
     }
     await waitBeforeReadRetry(callerSignal);
     if (callerSignal?.aborted) throw requestFailure(path, init, callerSignal.reason);
