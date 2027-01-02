@@ -156,7 +156,9 @@ export function balance(files: readonly string[], jobs: number, weight: (file: s
   return bins.map(bin => bin.files.sort());
 }
 
-function windowsFiles(listed: string[], native: string[], project: CiProject, jobs: number, runner: "windows" | "windows-setup"): string[] {
+function windowsFiles(listed: string[], native: string[], { project, jobs, runner }: {
+  project: CiProject; jobs: number; runner: "windows" | "windows-setup";
+}): string[] {
   if (project !== "integration" || jobs !== 1) throw new Error("Windows proofs require one integration job.");
   const files = listed.filter(file => file.endsWith(".windows-native.integration.test.ts"));
   for (const file of files) {
@@ -177,7 +179,7 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   const native = [...NATIVE_FILES, ...SERIAL_FILES];
   const missing = native.filter(file => projectOf(file) === project && !listed.includes(file));
   if (missing.length > 0) throw new Error(`CI file lists name files Vitest does not list: ${missing.join(", ")}`);
-  if (runner === "windows" || runner === "windows-setup") return windowsFiles(listed, native, project, jobs, runner);
+  if (runner === "windows" || runner === "windows-setup") return windowsFiles(listed, native, { project, jobs, runner });
   const known = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const seconds = (file: string) => Math.max(0.1, durations[file] ?? known[Math.floor(known.length / 2)] ?? 1);
   if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1];
