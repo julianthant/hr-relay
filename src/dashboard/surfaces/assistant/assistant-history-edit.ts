@@ -1,7 +1,7 @@
 import { ASSISTANT_FAILURES, type AssistantHistoryOperation, type AssistantHistoryResult, type AssistantHistoryView, type AssistantM1ConversationWire } from '../../../models/dashboard/assistant.js';
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import type { AssistantEditPrecondition, HubChat } from '../shell/hub-shell-model.js';
-import type { DraftEntry } from './assistant-history-drafts.js';
+import { reviewFailure, type DraftEntry } from './assistant-history-drafts.js';
 import { canAdvance, matchesSummary, reviewedTurn, sameConversation, withAcknowledgedDraft, type ShownEdit } from './assistant-history-edit-evidence.js';
 import { changed, flagNotice, inTurn, observe, readServedChat, readServedList, reload, write, type HistoryStore } from './assistant-history-store.js';
 
@@ -33,7 +33,6 @@ function editTarget(store: HistoryStore, chat: HubChat) {
   if (shown !== undefined && (shown.row.createdAt !== original.createdAt || shown.row.expiresAt !== original.expiresAt)) throw staleEdit();
   return { original, shown };
 }
-
 async function readChangedDetail(store: HistoryStore, { fresh: row, original, shown, cached }: EditScope, reviewed: ShownEdit | undefined) {
   if (reviewed === undefined || (cached?.revision ?? 0) > row.revision) throw staleEdit();
   if (reviewed !== shown && reviewed.detail?.revision === row.revision) {
@@ -47,7 +46,6 @@ async function readChangedDetail(store: HistoryStore, { fresh: row, original, sh
   await verifySummary(store, row);
   return detail;
 }
-
 async function verifyEditDetail(store: HistoryStore, scope: EditScope, automatic: boolean) {
   const { fresh, original, draft, shown, cached } = scope;
   const tokenChanged = fresh.editToken !== (shown?.row.editToken ?? original.editToken);
@@ -76,6 +74,7 @@ async function captureEdit(store: HistoryStore, chat: HubChat, automatic: boolea
   const cached = store.conversations.get(id);
   const reviewedRevision = shown?.turn?.revision ?? shown?.detail?.revision ?? original.revision;
   const revision = Math.max(original.revision, reviewedRevision, automatic && cached?.title === title ? cached.revision : 0);
+  if (draft?.state === 'failed' && !automatic) throw staleEdit();
   if (draft && !await draft.drain) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
   const fresh = await readEditSummary(store, original, revision);
   const scope = { selected, original, fresh, draft, latest, cached, shown };
@@ -84,7 +83,6 @@ async function captureEdit(store: HistoryStore, chat: HubChat, automatic: boolea
   if (displayed !== undefined) store.shownEdits.set(id, { row: fresh, detail: displayed });
   return editOf(fresh);
 }
-
 type EditScope = Readonly<{
   selected: string | null;
   original: Summary;
@@ -94,7 +92,6 @@ type EditScope = Readonly<{
   cached: AssistantM1ConversationWire | undefined;
   shown: ShownEdit | undefined;
 }>;
-
 function verifyEditScope(store: HistoryStore, { selected, original, fresh, draft, latest, cached, shown }: EditScope) {
   store.signal.throwIfAborted();
   const id = original.id;
@@ -105,7 +102,6 @@ function verifyEditScope(store: HistoryStore, { selected, original, fresh, draft
   const currentDetail = store.conversations.get(id);
   if (cached !== currentDetail && !sameConversation(cached, currentDetail)) throw staleEdit();
 }
-
 async function verifySummary(store: HistoryStore, summary: Summary): Promise<void> {
   const check = (await readServedList(store)).chats.find(row => row.id === summary.id);
   if (check === undefined || check.editToken !== summary.editToken || check.revision !== summary.revision
@@ -116,12 +112,16 @@ async function readRecovery(store: HistoryStore, id: string): Promise<boolean | 
   const fresh = (await readServedList(store)).chats.find(row => row.id === id);
   if (fresh === undefined) return false;
   if (saving) return 'superseded';
-  if (draft?.state === 'failed') throw staleEdit();
   const detail = await readServedChat(store, id);
   if (store.drafts.get(id) !== draft || draft?.latest !== latest) return 'superseded';
   await verifySummary(store, fresh);
   store.signal.throwIfAborted();
-  if (!matchesSummary(fresh, detail) || store.drafts.get(id) !== draft || draft?.latest !== latest || !observe(store, detail)) throw staleEdit();
+  if (!matchesSummary(fresh, detail) || store.drafts.get(id) !== draft || draft?.latest !== latest) throw staleEdit();
+  if (draft?.state === 'failed') {
+    reviewFailure(store, draft, detail);
+    if (store.drafts.get(id)?.state === 'failed') return true;
+  }
+  if (!observe(store, detail)) throw staleEdit();
   store.drafts.delete(id);
   store.detailVersions.set(id, ++store.detailVersion);
   store.shownEdits.set(id, { row: fresh, detail });
@@ -141,7 +141,6 @@ async function reconcile(store: HistoryStore, id: string, renamed: boolean): Pro
   await reload(store);
   if (summaryOf(store, id) !== undefined) throw staleEdit();
 }
-
 function matchesReceipt(operation: EditOperation, receipt: AssistantHistoryResult): boolean {
   if (receipt.state === 'refused' || receipt.conversationId !== operation.conversationId) return false;
   return operation.operation === 'clear' ? receipt.state === 'cleared'

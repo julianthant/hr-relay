@@ -972,8 +972,13 @@ the first send’s composer clear and captures the pair before it attempts the r
 The displayed reply to this window’s turn can advance the reviewed transcript. Relay checks the
 transcript and waiting messages against the current summary before opening either dialog.
 Draft saves can settle at the same conversation revision. An earlier detail read preserves the
-text from a newer confirmed local save. Failed saves keep the latest local text. A served list
-must confirm a chat's removal before Relay releases its failed draft.
+text from a newer confirmed local save. Failed saves keep the latest local text. Relay drops a deleted chat's
+failed draft only after a served list confirms its removal. After a failed save,
+a manual edit request reads the stored chat between matching summaries and keeps the dialog closed.
+A matching attempted pair confirms the save. Newer typing stays local. If both versions differ,
+switching away and back loads the reviewed peer text only while both text fields still match.
+A delayed reply uses the current cached draft and composer. Reselecting a chat checks the entire
+displayed transcript and queue, including any reviewed local reply.
 A change to the saved draft, composer or waiting messages can invalidate the token at the same
 conversation revision. If opening or submitting an edit finds stale evidence, confirmation stays
 unavailable while Relay reads the chat detail between matching History summaries. Relay refreshes

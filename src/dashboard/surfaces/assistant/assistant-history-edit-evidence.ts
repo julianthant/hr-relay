@@ -81,7 +81,11 @@ export function rememberDetail(
     return;
   }
   const firstSelection = selected === true && prior?.detail === undefined && draft === undefined;
-  if (prior !== undefined && !canAdvance(withAcknowledgedDraft(prior, draft, row.revision), row, detail, firstSelection)) return;
+  if (prior !== undefined) {
+    const turn = prior.turn;
+    const displayed = turn !== undefined && turn.revision < row.revision ? { row: prior.row, detail: turn } : prior;
+    if (!canAdvance(withAcknowledgedDraft(displayed, draft, row.revision), row, detail, firstSelection)) return;
+  }
   store.shownEdits.set(row.id, { row, detail });
 }
 

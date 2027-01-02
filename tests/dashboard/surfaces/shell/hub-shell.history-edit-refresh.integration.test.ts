@@ -4,7 +4,7 @@ import { act } from "react";
 import { expect, it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell } from "../../../support/helpers/dashboard/assistant-history-shell.js";
+import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
 
 setupHistoryShell();
 
@@ -206,5 +206,69 @@ it.each([
     const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
     expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...fresh }]);
     expect(repository.conversation(OTHER, now())?.title).toBe(action === "Rename" ? "Reviewed chat" : undefined);
+  } finally { await view.close(); }
+});
+
+it.each(["reselect", "late reply"] as const)("opens Rename on the first click after a local reply and %s", async scenario => {
+  const release = Promise.withResolvers<void>();
+  let held = false;
+  const view = await shell(true, undefined, undefined, {
+    answerSend: true,
+    detail: async (id, response) => {
+      if (scenario === "late reply" && id === CHAT && !held && (await response.clone().text()).includes("Ready to help.")) {
+        held = true;
+        await release.promise;
+      }
+      return response;
+    },
+  });
+  const { client, writes } = view.server;
+  try {
+    await typeDraft("What can I do here?");
+    await click('[aria-label="Send message"]');
+    if (scenario === "reselect") {
+      expect(document.querySelector('[role="log"]')?.textContent).toContain("Ready to help.");
+      await switchChats();
+    } else {
+      expect(held).toBe(true);
+      await typeDraft("Next question");
+      await typeDraft("Edited next question");
+      await act(async () => release.resolve());
+      await view.settle();
+      expect((await client.assistantConversation(CHAT)).composer).toBe("Edited next question");
+    }
+    expect(document.querySelector('[role="log"]')?.textContent).toContain("Ready to help.");
+    const evidence = await editEvidence(client, CHAT), start = writes.length;
+    await click("#hub-panel-assistant .hub-chat-title");
+    assert.ok(document.querySelector('[role="dialog"]') !== null);
+    await confirmEdit("Rename", "Saved chat", "Reviewed chat");
+    expect(writes.slice(start)).toEqual([{ operation: "rename", conversationId: CHAT, title: "Reviewed chat", ...evidence }]);
+  } finally {
+    release.resolve();
+    await view.close();
+  }
+});
+
+it("checks both fields before saving new typing directly after a lost response", async () => {
+  const view = await shell(true, undefined, undefined, {
+    draft: async (input, write) => {
+      const reply = await write();
+      if (input.composer === "Earlier") throw Error("Lost response");
+      return reply;
+    },
+  });
+  const { client, writes } = view.server;
+  try {
+    await typeDraft("Earlier");
+    expect(document.querySelector("#hub-panel-assistant")?.textContent).toContain("Chat not saved");
+    const start = writes.length;
+    await typeDraft("New typing");
+    expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT,
+      previous: { draft: "Earlier", composer: "Earlier" }, draft: "New typing", composer: "New typing" }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: "New typing", composer: "New typing" });
+    await click(history);
+    await click('[aria-label="Delete chat Saved chat"]');
+    assert.ok(document.querySelector('[role="dialog"]') !== null);
+    expect(writes.slice(start + 1)).toEqual([]);
   } finally { await view.close(); }
 });

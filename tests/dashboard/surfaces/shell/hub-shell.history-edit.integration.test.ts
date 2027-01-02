@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 import { createAssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { captureHistoryEdit } from "../../../support/helpers/dashboard/assistant-history-server.js";
-import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell } from "../../../support/helpers/dashboard/assistant-history-shell.js";
+import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
 
 setupHistoryShell();
 
@@ -106,16 +106,6 @@ it.each([
   } finally { await view.close(); }
 });
 
-async function typeDraft(text: string) {
-  const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
-  assert.ok(field && !field.disabled);
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  return field;
-}
-
 it.each(["Rename", "Delete"] as const)("waits for the current chat's autosave before opening %s", async action => {
   const hold = Promise.withResolvers<void>();
   let started = false;
@@ -202,6 +192,25 @@ it("keeps a peer save when a delayed local draft reaches storage before Delete",
     assert.ok(document.querySelector('[role="dialog"]') === null);
     expect(writes.slice(start)).toEqual([peerDraft, { operation: "draft", conversationId: CHAT, draft: "Local text", composer: "Local text" }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: peerDraft.draft, composer: peerDraft.composer });
+    expect(field.value).toBe("Local text");
+    await click(".hub-chat-open:not([aria-current])");
+    await click('#hub-panel-assistant [aria-label="History"]');
+    await click(".hub-chat-open:not([aria-current])");
+    const restored = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    assert.ok(restored !== null);
+    expect(restored.value).toBe("Peer composer");
+    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: "Peer draft", composer: "Peer composer" });
+    await typeDraft("Reviewed text");
+    expect((await client.assistantConversation(CHAT)).composer).toBe("Reviewed text");
+    await click('#hub-panel-assistant [aria-label="History"]');
+    await click('[aria-label="Delete chat Saved chat"]');
+    assert.ok(document.querySelector('[role="dialog"]') === null);
+    await click('[aria-label="Delete chat Saved chat"]');
+    assert.ok(document.querySelector('[role="dialog"]') !== null);
+    expect(writes.filter(write => write.operation === "clear")).toEqual([]);
+    const evidence = await editEvidence(client, CHAT);
+    await confirmEdit("Delete", "Saved chat", "");
+    expect(writes.filter(write => write.operation === "clear")).toEqual([{ operation: "clear", conversationId: CHAT, ...evidence }]);
   } finally {
     release.resolve();
     await view.close();
@@ -218,11 +227,11 @@ it.each(["save fails", "peer updates", "operator types again", "save fails after
       if (delayDetail && id === CHAT) await checking.promise;
       return response;
     },
-    draft: async (_input, write) => {
+    draft: async (input, write) => {
       const response = await write();
       started = true;
       await hold.promise;
-      if (failed) throw Error("Synthetic lost draft response");
+      if (failed && input.composer === "First draft") throw Error("Synthetic lost draft response");
       return response;
     },
   });
@@ -257,6 +266,14 @@ it.each(["save fails", "peer updates", "operator types again", "save fails after
         expect(field.value).toBe("Later draft");
         expect(writes.slice(requestCount)).toEqual([]);
       }
+      await typeDraft("Recovered text");
+      expect(writes.slice(requestCount)).toEqual([{ operation: "draft", conversationId: CHAT,
+        previous: { draft: "First draft", composer: "First draft" }, draft: "Recovered text", composer: "Recovered text" }]);
+      expect((await client.assistantConversation(CHAT)).composer).toBe("Recovered text");
+      await click("#hub-panel-assistant .hub-chat-title");
+      assert.ok(document.querySelector('[role="dialog"]') !== null);
+      await confirmEdit("Rename", "Saved chat", "Recovered chat");
+      expect((await client.assistantConversation(CHAT)).title).toBe("Recovered chat");
     }
     if (outcome === "peer updates") {
       await act(async () => checking.resolve());

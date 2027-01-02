@@ -91,7 +91,7 @@ export function historyApi(store: HistoryStore) {
       return conversation && restoredState(conversation);
     },
     revision: (id: string) => requireRevision(store, id),
-    displayedTurn: (view: AssistantM1ConversationWire, origins: ReadonlyMap<string, unknown>) => rememberTurn(store, view, origins),
+    displayedTurn: (view: AssistantM1ConversationWire, origins: ReadonlyMap<string, unknown>) => rememberTurn(store, store.conversations.get(view.id) ?? view, origins),
     detailVersion: () => store.detailVersion,
     reconciled: (id: string) => store.reconciled.get(id),
     observe: (conversation: AssistantM1ConversationWire, started?: number) => observe(store, conversation, started),

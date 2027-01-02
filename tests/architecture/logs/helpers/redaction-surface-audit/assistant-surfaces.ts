@@ -40,6 +40,8 @@ export const assistantCatalog: {
     { surface: "request/assistant-turn", path: "message", origin: "operator-authored" },
     ...["title", "draft", "composer"].flatMap(path => [{ surface: "request/assistant-history", path, origin: "operator-authored" as const },
       { surface: "wire/assistant-conversation", path, origin: "operator-authored" as const }]),
+    { surface: "request/assistant-history", path: "previous.draft", origin: "operator-authored" },
+    { surface: "request/assistant-history", path: "previous.composer", origin: "operator-authored" },
     { surface: "request/assistant-history", path: "text", origin: "repository-authored" },
     { surface: "request/assistant-history", path: "messages[].text", origin: "external-text" },
     { surface: "wire/assistant-history", path: "chats[].title", origin: "operator-authored" },

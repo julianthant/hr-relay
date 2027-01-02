@@ -74,7 +74,11 @@ restores the dialog and focus. Assistant turns continue when I close the panel o
 
 Rename and Delete wait for this window to save the chat’s draft before opening the dialog.
 If that save fails, Relay keeps my latest text and leaves the dialog closed. A later edit can
-start a new save. A successful History read clears the failed draft of a chat deleted in another
+start a new save. If a save response went missing, Relay checks both saved text fields before
+saving my next change. I choose Rename or Delete to check the save. The dialog stays closed.
+If another window saved different text, I copy any local text I want to keep before
+switching to another chat and back to load the saved version. I review it before confirming an edit.
+A successful History read clears the failed draft of a chat deleted in another
 window. The save notice stays visible while any chat still has a failed draft.
 If another window saves text first, Relay keeps that saved text and shows my unsaved text here.
 I can open Rename or Delete on the first click after switching between unchanged chats or

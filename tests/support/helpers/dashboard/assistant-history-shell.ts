@@ -145,6 +145,16 @@ export async function shell(openAtOnce: boolean, commands?: DashboardCommandBind
   } };
 }
 
+export async function typeDraft(text: string) {
+  const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+  assert.ok(field && !field.disabled);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, text);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  return field;
+}
+
 export async function click(selector: string) {
   const button = document.querySelector<HTMLButtonElement>(selector);
   assert.ok(button, selector);
