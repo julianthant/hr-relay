@@ -54,10 +54,12 @@ function closePriorChecks(readAnswer: ReadAnswer, run: RunRecord, prior: PriorCh
   return true;
 }
 
-export function latestSaveDecision(repositories: AuthorityRepositories, run: RunRecord, intent: Answered, readAnswer: ReadAnswer) {
+type Decisions = ReturnType<AuthorityRepositories["commands"]["listSaveDecisions"]>;
+
+export function latestSaveDecision(decisions: Decisions, run: RunRecord, intent: Answered, readAnswer: ReadAnswer) {
   const prior: PriorChecks = new Map();
   let found = false;
-  for (const { command, audit } of repositories.commands.listSaveDecisions(intent.runId, intent.currentAttemptId)) {
+  for (const { command, audit } of decisions) {
     if (audit === undefined) {
       if (found || command.type !== "check-parked-write") return false;
     } else {

@@ -10,8 +10,10 @@ import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 type Answers = ReturnType<AuthorityRepositories["commands"]["listRunWriteAnswers"]>;
+type Decisions = ReturnType<AuthorityRepositories["commands"]["listSaveDecisions"]>;
 type Parked = Extract<WriteIntentRecord, { status: "parked" }>;
 type Answered = Parked & { recheck: NonNullable<Parked["recheck"]> };
+type Shutdown = Readonly<{ answer: Answered; answers: Answers }>;
 
 function answerTransitionVersion(repositories: AuthorityRepositories, run: RunRecord, intent: Answered): number | undefined {
   const { runId, startAt } = run.envelope;
@@ -102,12 +104,15 @@ function soleOwner(repositories: AuthorityRepositories, intent: Answered): boole
     .every(key => owners.get(key) === intent.writeIntentId);
 }
 
-function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked) {
+function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked, shutdown?: Shutdown) {
   if (intent.recheck === undefined || run.claimGeneration === 0) return false;
   const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
-  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent)
-    && !repositories.lifecycleJournal.hasCompetingWriteTransition(intent.runId, { commandId: lifecycleCommandId("write-recheck", intent.recheck.commandId), version: answer.version })
-    && soleOwner(repositories, answer.intent) && latestSaveDecision(repositories, run, answer.intent, id => writeAnswerVersion(repositories, run, id));
+  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)
+    || repositories.lifecycleJournal.hasCompetingWriteTransition(intent.runId, { commandId: lifecycleCommandId("write-recheck", intent.recheck.commandId), version: answer.version })
+    || !soleOwner(repositories, answer.intent)) return false;
+  const decisions = repositories.commands.listSaveDecisions(intent.runId, intent.currentAttemptId);
+  return latestSaveDecision(decisions, run, answer.intent, id => writeAnswerVersion(repositories, run, id))
+    && (shutdown === undefined || settledShutdownAnswer(repositories, shutdown, decisions));
 }
 
 export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, scope?: "active-claim"): boolean {
@@ -122,11 +127,12 @@ export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRe
   return held;
 }
 
-function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean | { state: "damaged"; error: Error } {
+function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, shutdown?: Shutdown): boolean | { state: "damaged"; error: Error } {
   try {
     const saves = ownedSaves(repositories, run.envelope.runId);
     const parked = saves.find(intent => intent.status === "parked");
-    if (parked !== undefined) return !provedAnswer(repositories, run, parked);
+    if (shutdown !== undefined && parked?.writeIntentId !== shutdown.answer.writeIntentId) return true;
+    if (parked !== undefined) return !provedAnswer(repositories, run, parked, shutdown);
     if (run.envelope.startAt === undefined) return false;
     return repositories.commands.listSaveDecisions(run.envelope.runId).some(({ command, audit }) =>
       command.family === "run" && (command.type === "recheck-write" || command.type === "resolve-write-absent" || command.type === "fail-read-back")
@@ -210,17 +216,19 @@ function linkedShutdownAnswer(repositories: AuthorityRepositories, run: RunRecor
   return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) ? answer.intent : undefined;
 }
 
-function latestAnswer(repositories: AuthorityRepositories, intent: Answered, answers: Answers): boolean {
+function settledShutdownAnswer(repositories: AuthorityRepositories, { answer: intent, answers }: Shutdown, decisions: Decisions): boolean {
+  const audits = new Map(decisions.map(({ command, audit }) => [command.commandId, audit] as const));
   const { commandId, expectedRunVersion } = intent.recheck;
-  for (const command of answers) {
+  const selected = audits.get(commandId);
+  if (selected?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selected, "succeeded")) return false;
+  return answers.every(command => {
     if (command.family !== "run" || !("writeAttemptId" in command.target) || command.target.writeAttemptId !== intent.currentAttemptId
-      || command.commandId === commandId || command.target.expectedVersion < expectedRunVersion) continue;
-    const audit = repositories.commandAudits.findByCommand(command.commandId);
-    if (audit === undefined || (audit.result.state !== "rejected" && audit.result.state !== "conflict")
-      || audit.result.commandId !== command.commandId || audit.versionChanges.length !== 0 || audit.affectedDependencyIds.length !== 0
-      || !repositories.commands.matchesOutcome(command.commandId, audit, "refused")) return false;
-  }
-  return true;
+      || command.commandId === commandId || command.target.expectedVersion < expectedRunVersion) return true;
+    const audit = audits.get(command.commandId);
+    return audit !== undefined && (audit.result.state === "rejected" || audit.result.state === "conflict")
+      && audit.result.commandId === command.commandId && audit.versionChanges.length === 0 && audit.affectedDependencyIds.length === 0
+      && repositories.commands.matchesOutcome(command.commandId, audit, "refused");
+  });
 }
 
 export function unresolvedAttemptCounts(writes: readonly WriteIntentRecord[]): ReadonlyMap<string, number> {
@@ -233,26 +241,19 @@ export function unresolvedAttemptCounts(writes: readonly WriteIntentRecord[]): R
   return counts;
 }
 
-function hasSettledShutdownAnswer(repositories: AuthorityRepositories, commandId: string): boolean {
-  const selectedAudit = repositories.commandAudits.findByCommand(commandId);
-  if (selectedAudit?.result.state !== "applied" || !repositories.commands.matchesOutcome(commandId, selectedAudit, "succeeded")) return false;
-  return true;
-}
-
 export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, counts: ReadonlyMap<string, number>) {
   if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
   if (answer === undefined) return undefined;
-  const held = checkWriteAnswer(repositories, run);
+  const held = checkWriteAnswer(repositories, run, { answer, answers });
   if (typeof held === "object") throw new ParkedWriteAuditMismatchError("shutdown-answer-damaged", { cause: held.error });
-  if (held || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  if (held || counts.get(answer.currentAttemptId) !== 1) return undefined;
   return hasShutdownTransition(repositories, answer) ? answer : undefined;
 }
 
 function hasShutdownTransition(repositories: AuthorityRepositories, answer: Answered): boolean {
   const { commandId, expectedRunVersion } = answer.recheck;
-  if (!hasSettledShutdownAnswer(repositories, commandId)) return false;
   const transition = { commandId: lifecycleCommandId("write-recheck", commandId), version: expectedRunVersion + 1 };
   const { lifecycleJournal } = repositories;
   const owner = lifecycleJournal.findRunRevision(answer.runId, transition.version);
