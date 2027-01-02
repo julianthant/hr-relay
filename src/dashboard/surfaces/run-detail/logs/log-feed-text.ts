@@ -1,7 +1,7 @@
 import { fieldValueParts } from "../../shared/steps/field-row-model.js";
 import type { LogDecision } from "./log-decision-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "./log-feed-model.js";
-import { captureKindLabel, FULL_FORM_HINT, submitPresentation } from "./log-screenshots-model.js";
+import { captureKindLabel, FULL_FORM_HINT, submitPresentation, type CaptureNames } from "./log-screenshots-model.js";
 
 export const BLOCK_ENTRIES = 20;
 const LINE_HEIGHT = 41;
@@ -31,26 +31,30 @@ function entryHeight(entry: LogEntry): number {
 
 export const gapHeight = (entries: readonly LogEntry[]): number => entries.reduce((height, entry) => height + entryHeight(entry), -LINE_GAP);
 
-function screenshotTexts(screenshots: readonly LogScreenshot[] = []): string[] {
+function screenshotTexts(screenshots: readonly LogScreenshot[] | undefined, names: CaptureNames): string[] {
+  if (!screenshots?.length) return [];
+  const captions = names.get(screenshots);
+  if (!captions) throw new Error("log-screenshot-names-missing");
   const submit = submitPresentation(screenshots) !== undefined;
-  return screenshots.flatMap(({ system = "Capture", kind, label, time }) => [...(submit ? [] : [system, captureKindLabel(kind)]),
-    ...(kind === "form" ? [FULL_FORM_HINT] : []), label ?? time, ...(submit ? [time] : [])]);
+  return screenshots.flatMap(({ system = "Capture", kind, time }, index) => [...(submit ? [] : [system, captureKindLabel(kind)]),
+    ...(kind === "form" ? [FULL_FORM_HINT] : []), captions[index].caption, ...(submit ? [time] : [])]);
 }
 
-function drawnTexts(entry: LogEntry, timed: boolean): string[] {
+function drawnTexts(entry: LogEntry, timed: boolean, names: CaptureNames): string[] {
   switch (entry.kind) {
     case "note": return timed ? [entry.time, entry.message] : [entry.message];
-    case "click": return [entry.label, ...screenshotTexts(entry.screenshots)];
-    case "decision": return screenshotTexts(entry.decision.screenshots);
+    case "click": return [entry.label, ...screenshotTexts(entry.screenshots, names)];
+    case "decision": return screenshotTexts(entry.decision.screenshots, names);
     case "fields": return [entry.title ?? "", ...entry.fields.flatMap(field => [field.label, ...fieldValueParts(field.value), field.mark ?? ""]),
-      ...(entry.result ? ["Read result", entry.result] : []), ...screenshotTexts(entry.screenshots)];
+      ...(entry.result ? ["Read result", entry.result] : []), ...screenshotTexts(entry.screenshots, names)];
   }
 }
 
-export function undrawnMatches(step: LogStep, from: number, needle: string, hidden: (noteId: string) => boolean): number {
+export function undrawnMatches(step: LogStep, from: number, needle: string,
+  { hidden, names }: { hidden: (noteId: string) => boolean; names: CaptureNames }): number {
   let count = 0;
   step.entries.slice(from, from + BLOCK_ENTRIES).forEach((entry, index) => {
-    const texts = drawnTexts(entry, step.header !== false || from + index > 0);
+    const texts = drawnTexts(entry, step.header !== false || from + index > 0, names);
     if (entry.kind === "note" && entry.indexedMessage && hidden(entry.id)) texts.pop();
     for (const text of texts) count += matchStarts(text.toLowerCase(), needle).length;
   });

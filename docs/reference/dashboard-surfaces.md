@@ -456,8 +456,13 @@ Enter and Shift+Enter move between matches, and Tab reaches it after the More ac
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
+Screenshot buttons use the displayed capture time. When captures share that time in a run view, their
+names also use the existing system and capture label or kind. Captures that still share a name get
+numbers in display order. The viewer uses the same numbers in its title, thumbnails and comparison.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
-reading content; refresh does not reset the operator's selected page or viewport. Closing the viewer returns focus to the screenshot that opened it. If that screenshot is gone, focus goes to the Run logs or Run data region it was in, or to the run panel when that region is gone. Diagnostic
+reading content. Refresh keeps the selected and comparison pages and their viewports while the captures
+are still available. Closing the viewer returns focus to the screenshot that opened it. If that screenshot
+is gone, focus goes to the Run logs or Run data region it was in, or to the run panel when that region is gone. Diagnostic
 capture bytes are evidence, separate from uploaded OCR documents and the removed phone capture UI.
 
 Served wiring requires stable ordered step/action IDs, exact run/attempt joins, timestamps,
