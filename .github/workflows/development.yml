@@ -66,6 +66,8 @@ jobs:
               - 'scripts/dev/relay-backend.ts'
               - 'scripts/dev/relay-broker.ts'
               - 'scripts/dev/secure-env-bootstrap.ts'
+              - 'scripts/dev/windows-launch.ts'
+              - 'scripts/verify/test-target-document-number.ts'
               - 'src/**/!(mac-*|*-macos.*)'
               - 'fast-duo/src/**'
               - 'fast-duo/*-manifest.json'
