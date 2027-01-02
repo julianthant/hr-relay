@@ -7,6 +7,7 @@ import { PassThrough } from "node:stream";
 import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunRecordServiceTestWorld } from "../support/helpers/backend/run-record-service-world.js";
+import { interruptedAttempt, interruptedIntent } from "../support/helpers/backend/startup-crash.js";
 import { attemptingOwnedWrite } from "../support/helpers/backend/worker-lifetime-world.js";
 import { withOperationProof } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { reconcileStartupCrash } from "../../src/backend/runs/lifecycle/startup-crash-recovery.js";
@@ -279,11 +280,16 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
       const attempt = database.authority.writeAttempts.get(intent.currentAttemptId);
       assert.ok(attempt);
       reconcileStartupCrash({ ...fixture, lifecycle: service });
+      const recovered = database.authority.runs.get(runId);
+      assert.ok(recovered);
+      assert.equal(recovered.lifecycle.state, "parked-write");
       resumeSystemPausedRuns(database, service);
-      expect(database.authority.runs.get(runId)?.lifecycle.state).toBe("parked-write");
+      expect(database.authority.runs.get(runId)).toEqual(recovered);
       expect(database.authority.lifecycleJournal.findRunResume(runId)).toBeUndefined();
-      expect(database.authority.writeIntents.get(intent.writeIntentId)).toEqual(intent);
-      expect(database.authority.writeAttempts.get(intent.currentAttemptId)).toEqual(attempt);
+      expect(database.authority.writeIntents.get(intent.writeIntentId)).toEqual(interruptedIntent(intent, recovered.lifecycle.parkedAt));
+      const parked = interruptedAttempt(attempt, recovered.lifecycle.parkedAt);
+      expect(database.authority.writeAttempts.get(intent.currentAttemptId)).toEqual(parked);
+      expect(database.authority.writeAttempts.listByIntent(intent.writeIntentId)).toEqual([parked]);
     } finally {
       await world.cleanup();
     }
