@@ -13,6 +13,7 @@ import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-perso
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
+import { crmJourneyDriver } from "../fixtures/crm-doc-download.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
 import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
@@ -75,7 +76,7 @@ try {
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
-      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
+      : sessionFactoryHarness({ ucpath, crm: args[0] === "crm-doc-download" ? crmJourneyDriver : () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
