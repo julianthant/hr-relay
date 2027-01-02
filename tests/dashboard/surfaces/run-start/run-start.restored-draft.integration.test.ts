@@ -4,9 +4,11 @@ import { act, createElement } from "react";
 import { afterEach, it } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { parseRoute, routeToSearch } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { loadLazyPages } from "../../../support/helpers/dashboard/lazy-pages.js";
-import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
+import { buttonsIn, createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
+import { EXECUTOR_EID } from "../../../support/helpers/executor-sessions.js";
 
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
@@ -71,6 +73,44 @@ it("restores Start for a different workflow and only reports a draft after an ed
   assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
   assert.equal(relay.stored.writeIntents(), 0);
 });
+
+it("does not report a kept draft when Rerun opens for the same workflow", async () => {
+  const relay = await world.open();
+  relay.breakUcpath();
+  const source = await relay.start("person-lookup", { mode: "search", emplId: EXECUTOR_EID, crmCheck: true, keepNonHdh: false, includeCrmDates: true });
+  await relay.ends(source, "failed");
+  const stored = () => [relay.stored.runs(), relay.stored.failures(), relay.stored.startOutcomes(), relay.stored.writeAttempts(), relay.stored.writeIntents()];
+  const before = stored();
+  window.history.replaceState(null, "", `/${routeToSearch({ start: false, day: systemClock.todayLocal(), run: source, view: { workflow: "person-lookup" } })}`);
+  await screen.mountSurface(relay.client, createElement(DashboardApp));
+  await loadLazyPages();
+
+  const openStart = async () => {
+    await relay.press(() => document.querySelector('[aria-label="Queue header"]'), /^Start run$/u);
+    return relay.waitFor(typed, "the Person Lookup input");
+  };
+  const close = async () => {
+    await relay.press(dialog, /^Close$/u);
+    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+  };
+  await openStart();
+  assert.equal(parseRoute(window.location.search).view?.launchServed, "person-lookup");
+  await enterEmployee();
+  await close();
+  assert.equal((await openStart()).value, "10812345");
+  assert.match(dialog()?.textContent ?? "", /Draft kept/u);
+  await close();
+
+  await relay.press(() => document.querySelector(`[data-demo-row-id="${source}"]`), /^Rerun$/u);
+  const rerun = await relay.waitFor(() => {
+    const opened = document.querySelector(".launch-rerun");
+    const ready = opened?.querySelector("#run-start-steps") && buttonsIn(opened).some(button => button.textContent === "Next" && !button.disabled);
+    return ready ? opened : undefined;
+  }, "the failed run's steps");
+  assert.equal(parseRoute(window.location.search).view?.launchRerun?.runId, source);
+  assert.doesNotMatch(rerun.textContent ?? "", /Draft kept/u);
+  assert.deepEqual(stored(), before);
+}, 180_000);
 
 it("shows Input for unavailable Steps without adding a history entry and keeps edits across Back", async () => {
   const relay = await world.open();
