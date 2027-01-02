@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
-import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
-import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
+import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { bindRunDetailReadLane, LanePanelSchema, requestRunRead, unwrapRunReply } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { dashboardModelEvents } from "../../../../../src/backend/storage/sqlite/dashboard-model-events.js";
 import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { ReadLaneReadError } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
@@ -16,7 +16,7 @@ import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-d
 import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { claimRunOf, DAY, makeWorld, queuedEventOf, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { panelOf } from "./dashboard-stream.panel-reader.js";
+import { manualTimers, panelOf } from "./dashboard-stream.panel-reader.js";
 
 const run = RunIdSchema.parse(uuidOf(1));
 const key = `run-panel:${run}` as const;
@@ -30,13 +30,19 @@ function saveBody(revision: number, answered: boolean) {
   return JSON.stringify({ detail: { ...detail, ...state }, logs, logsPosition, sections });
 }
 
-function saveStream(projection: Awaited<ReturnType<typeof makeWorld>>["projection"]) {
+function saveStream(world: Awaited<ReturnType<typeof makeWorld>>, tab?: string) {
+  const { projection, database, stateRoot } = world;
+  const detail = createOperatorRunDetail({ projection, database, stateRoot, operatorName: () => "Fixture Operator" });
+  const timers = manualTimers();
+  const reopened = Promise.withResolvers<void>();
+  let panelOpens = 0;
   const events = dashboardModelEvents();
   let acknowledged = 0;
   const model: ReadModel = { ...events.readModel, open(view, signal, queue, options) {
     return events.readModel.open(view, signal, queue, { ...options, onIssued(request) {
       acknowledged = request;
       options?.onIssued?.(request);
+      if (view === key && ++panelOpens === 2) reopened.resolve();
     } });
   } };
   const opening = Promise.withResolvers<void>();
@@ -46,39 +52,37 @@ function saveStream(projection: Awaited<ReturnType<typeof makeWorld>>["projectio
   const live = { state: "live", seq, acknowledged: 0 } as const;
   events.publish({ ...live, views: [], removed: [] });
   const push = (offset: number, body: string) => {
-    const panel = { key, pinned: true, body };
+    const panel = { key, pinned: true, body: JSON.stringify({ state: "served", body }) };
     const day = projection.buildLaneDay(DAY);
     day.f.position = seq + offset;
     const queue = { key: `queue-day:${DAY}` as const, pinned: true, body: JSON.stringify(day) };
     events.publish({ ...live, seq: seq + offset, acknowledged, removed: [], views: offset === 1 ? [queue, panel] : [panel] });
   };
   const available = (body: string) => ({ state: "available" as const, ...LanePanelSchema.parse(JSON.parse(body)) });
-  const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
-    modelStream: { model, onModelFrame: events.onModelFrame, panel: async (_, body) => available(body) },
+  bindRunDetailReadLane(detail, { model, onModelFrame: events.onModelFrame, ready: Promise.resolve(),
+    read: async () => assert.fail("unexpected navigation read"), close: async () => {},
+    status: () => ({ walPeakBytes: 0, checkpoints: [], restarts: 0, retryPending: false, bootMs: [] }),
+  }, runDetailLane, () => opening.promise);
+  const hub = createDashboardStreamHub({ projection, schedule: timers.schedule, backfillGaps: { detected: () => assert.fail("unexpected gap") },
+    modelStream: { model, onModelFrame: events.onModelFrame, async panel(_, body) {
+      const reply = unwrapRunReply(body);
+      assert.ok(reply);
+      const result = available(reply);
+      if (result.detail.rowRevision === 1) await complete.promise;
+      return result;
+    } },
     runPanels: { describeRefusal: failureStatus, async read(runId, signal) {
-      await opening.promise;
-      const pending = openRunBodies(model, { kind: "panel", runId, captures: { state: "absent", reason: "no-captures" } },
-        "{}", { signal, unwrap: value => value, panel: value => LanePanelSchema.parse(value) });
-      const current = model.body(key);
-      assert.ok(current);
-      events.publish({ ...live, seq: current.seq, acknowledged, removed: [], views: [{ key, pinned: true, body: current.body }] });
-      const result = available(await pending);
+      const result = await requestRunRead(detail, { kind: "panel", runId, captures: { state: "absent", reason: "no-captures" } }, signal, tab);
+      assert.ok(result);
       selected.resolve();
       await complete.promise;
-      return result;
+      return available(result);
     } } });
-  return { hub, opening, selected, complete, push };
+  const evict = () => events.publish({ ...live, seq: model.position().seq, acknowledged, removed: [key], views: [] });
+  return { hub, opening, selected, complete, push, timers, reopened, evict, panelOpens: () => panelOpens };
 }
 
-it.each([
-  { resume: false, answered: true, ahead: false }, { resume: true, answered: true, ahead: false },
-  { resume: false, answered: false, ahead: false }, { resume: true, answered: false, ahead: false },
-  { resume: false, answered: true, ahead: true }, { resume: true, answered: false, ahead: true },
-])("keeps the latest Save decision through panel handoff (resume $resume, answered $answered, Queue ahead $ahead)", async ({ resume, answered, ahead }) => {
-  const world = await makeWorld({ descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
-  queuedEventOf(world, { seed: 1, descriptor: personLookupDescriptor });
-  if (ahead) claimRunOf(world, 1);
-  const { hub, opening, selected, complete, push } = saveStream(world.projection);
+function observeSave(hub: ReturnType<typeof createDashboardStreamHub>, resume: boolean) {
   const rows = createRowStore();
   const connected = Promise.withResolvers<boolean>();
   const shown: ReturnType<typeof rows.runPanel>[] = [];
@@ -100,12 +104,36 @@ it.each([
       snapshots.push(value.snapshotCursor);
       day.resolve(value.queueSurfaces.find(item => item.runId === run));
     }, onState: () => {} });
+  const decisions = (row: QueueSurfaceWire) => shown.map(panel => {
+    assert.ok(panel);
+    if (panel.state === "refused") return [panel.error.code];
+    const view = streamedRunState({ client, authority: { epoch: undefined, actorId: undefined }, row, panel, candidate: panel,
+      behind: rows.deliveredBehindRow(panel), confirmed: true, refusedAgain: false });
+    assert.equal(view.state, "loaded");
+    return view.projection?.steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "decision" ? [entry.decision.state] : []));
+  });
+  return { connected, day, subscription, snapshots, shown, decisions, close() { stop(); subscription.close(); } };
+}
+
+it.each([
+  { resume: false, answered: true, ahead: false }, { resume: true, answered: true, ahead: false },
+  { resume: false, answered: false, ahead: false }, { resume: true, answered: false, ahead: false },
+  { resume: false, answered: true, ahead: true }, { resume: true, answered: false, ahead: true },
+])("keeps the latest Save decision through panel handoff (resume $resume, answered $answered, Queue ahead $ahead)", async ({ resume, answered, ahead }) => {
+  const world = await makeWorld({ descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
+  queuedEventOf(world, { seed: 1, descriptor: personLookupDescriptor });
+  if (ahead) claimRunOf(world, 1);
+  const stream = saveStream(world, resume ? "save-tab" : undefined);
+  const { hub, opening, selected, complete, push, reopened } = stream;
+  const { connected, day, subscription, snapshots, shown, decisions, close } = observeSave(hub, resume);
   try {
     if (resume) { await day.promise; subscription.select(run); }
     assert.equal(await connected.promise, resume);
     push(1, saveBody(1, !answered));
     push(2, saveBody(2, answered));
     opening.resolve();
+    await reopened.promise;
+    push(2, saveBody(2, answered));
     await selected.promise;
     push(3, saveBody(3, !answered));
     complete.resolve();
@@ -117,19 +145,54 @@ it.each([
       assert.ok(last?.state === "available" && last.detail.rowRevision === 3);
     });
     assert.equal(new Set(snapshots).size, 2);
-    const decisions = shown.map(panel => {
-      assert.ok(panel?.state === "available");
-      const view = streamedRunState({ client, authority: { epoch: undefined, actorId: undefined }, row, panel, candidate: panel,
-        behind: rows.deliveredBehindRow(panel), confirmed: true, refusedAgain: false });
-      assert.equal(view.state, "loaded");
-      return view.projection?.steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "decision" ? [entry.decision.state] : []));
-    });
-    assert.deepEqual(decisions, [[answered ? "resolved" : "held"], [answered ? "held" : "resolved"]]);
+    assert.deepEqual(decisions(row), [[answered ? "resolved" : "held"], [answered ? "held" : "resolved"]]);
   } finally {
     opening.resolve();
     complete.resolve();
-    stop();
-    subscription.close();
+    close();
+    hub.close();
+    await world.dispose();
+  }
+});
+
+it.each(["cached", "reopened"])("keeps the latest Save answer after a deadline retry selects a %s panel", async source => {
+  const world = await makeWorld({ descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
+  queuedEventOf(world, { seed: 1, descriptor: personLookupDescriptor });
+  const { hub, opening, complete, timers, push, reopened, evict, panelOpens } = saveStream(world);
+  const { connected, day, shown, decisions, close } = observeSave(hub, false);
+  try {
+    assert.equal(await connected.promise, false);
+    timers.fireOldest();
+    opening.resolve();
+    const row = await day.promise;
+    assert.ok(row);
+    await vi.waitFor(() => assert.equal(shown[0]?.state, "refused"));
+    push(1, saveBody(1, false));
+    timers.fireOldest();
+    push(2, saveBody(2, false));
+    push(3, saveBody(3, true));
+    if (source === "reopened") evict();
+    complete.resolve();
+    if (source === "reopened") {
+      await reopened.promise;
+      push(3, saveBody(3, true));
+    }
+    await vi.waitFor(() => {
+      const retry = shown[2];
+      assert.ok(retry?.state === "available" && retry.detail.rowRevision === 3);
+    });
+    assert.equal(panelOpens(), source === "cached" ? 1 : 2);
+    push(4, saveBody(4, false));
+    await vi.waitFor(() => {
+      const last = shown.at(-1);
+      assert.ok(last?.state === "available" && last.detail.rowRevision === 4);
+    });
+    assert.deepEqual(decisions(row), [["DASHBOARD_READ_FAILED"], ["held"], ["resolved"], ["held"]]);
+    assert.equal(timers.live(), 0);
+  } finally {
+    opening.resolve();
+    complete.resolve();
+    close();
     hub.close();
     await world.dispose();
   }
