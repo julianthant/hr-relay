@@ -104,7 +104,7 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
     if (ready && resource.snapshot().state !== "loaded") queueMicrotask(() => {
       if (!current() || !active.activityReport) return;
       const report = active.activityReport;
-      void resource.read(async signal => projectAssistantUsage(await trackRunDataRead(active, revision, report(revision.from, revision.to, signal))),
+      void resource.read(async signal => projectAssistantUsage(await trackRunDataRead(active, revision, report(revision.from, revision.to, signal), totals => totals)),
         "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(() => undefined, () => resource.snapshot());
     });
     return () => {

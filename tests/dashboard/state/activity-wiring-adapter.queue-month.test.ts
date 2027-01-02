@@ -154,6 +154,20 @@ it("checks the first ready month against Analytics loaded while counts were pend
   } finally { await page.unmount(); }
 });
 
+it("lets Analytics still open at the first ready month finish, then reads it again only because its total differs", async () => {
+  const page = mountBesideQueue();
+  const held = Promise.withResolvers<ActivityPopulationSelection>();
+  page.population.mockReturnValueOnce(held.promise);
+  try {
+    await page.serve(AUGUST, { [REPORT_DAY]: 3 });
+    assert.equal(page.population.mock.calls.length, 1);
+    await act(async () => held.resolve(TWO_RUNS));
+    page.shows(2, 3);
+    await page.serve(AUGUST, { [REPORT_DAY]: 3 });
+    page.shows(2, 3);
+  } finally { await page.unmount(); }
+});
+
 it("refreshes a nonempty report when the first visit to its month finds no runs", async () => {
   const page = mountBesideQueue({ report: TWO_RUNS });
   try {

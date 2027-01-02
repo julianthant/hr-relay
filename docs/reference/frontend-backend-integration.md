@@ -753,10 +753,12 @@ after a refused proof. The startup deadline client forwards that state unchanged
 opened during startup that stays open afterwards. Run-data freshness reads counts only while the state is
 `ready`. Counts cover only the month of the subscribed day, so `run-data-changes.ts` compares them with the
 last ready counts of that same month. Moving the Queue to another month leaves reports on the first month fresh. An empty ready month still
-reports its removed runs. The client keeps the last 12 months it served. The first ready frame checks
-daily counts against reports already loaded, including days that lost all runs. After that,
-a first visit to another month checks days with runs in the frame or a retained report. A pending report
-for that month or an evicted baseline makes every day in it count as changed.
+reports its removed runs. The client keeps the last 12 months it served. If the first frame of a session
+already carries its counts, they become the baseline and refresh no other day. If its counts were pending, the
+first ready frame checks them against reports already loaded, including days that lost all runs. After that,
+a first visit to another month checks days with runs in the frame or a retained report. A report still being
+read at that check is compared when it arrives, and only its days with different totals change. A refused read
+waits for Retry. An evicted baseline makes every day in the month count as changed.
 If a report that includes a visited month is read while the Queue is on another month,
 or its read is still open when the Queue leaves, the client drops that month's counts. The next ready frame
 for the month then marks every day in it as changed. No surface renders month counts, so the pending state

@@ -24,13 +24,20 @@ type DayCounts = ReadonlyMap<string, number>;
 
 type ReportDays = Readonly<{ from: string; to: string }>;
 
+type DayTotals = ReportDays & Readonly<{ days: readonly Readonly<{ day: string; runs: number }>[] }>;
+
+interface OpenRead extends RunDataRevision {
+  firstVisit?: string;
+}
+
 export const HELD_MONTHS_LIMIT = 12;
 
 interface Changes {
   seq: number;
+  countsDeferred?: boolean;
   watchedMonth?: string | undefined;
   readonly months: Map<string, DayCounts | undefined>;
-  readonly reading: Set<ReportDays>;
+  readonly reading: Set<OpenRead>;
   readonly listeners: Set<ChangeListener>;
 }
 const changes = new WeakMap<object, Changes>();
@@ -43,10 +50,11 @@ const stateFor = (client: object): Changes => {
   return held;
 };
 const monthOf = (day: string): string => day.slice(0, 7);
+const includesMonth = ({ from, to }: ReportDays, month: string): boolean => month >= monthOf(from) && month <= monthOf(to);
 
-function forgetUnwatchedCounts({ watchedMonth, months }: Changes, { from, to }: ReportDays): void {
+function forgetUnwatchedCounts({ watchedMonth, months }: Changes, range: ReportDays): void {
   for (const month of months.keys()) {
-    if (month !== watchedMonth && month >= monthOf(from) && month <= monthOf(to)) months.set(month, undefined);
+    if (month !== watchedMonth && includesMonth(range, month)) months.set(month, undefined);
   }
 }
 
@@ -57,13 +65,18 @@ export function followRunMonth(client: object, day: string): void {
   for (const range of state.reading) forgetUnwatchedCounts(state, range);
 }
 
-export function trackRunDataRead<Value>(client: object, { from, to }: ReportDays, read: Promise<Value>): Promise<Value> {
+export function trackRunDataRead<Value>(client: object, { from, to }: ReportDays, read: Promise<Value>, totalsOf: (value: Value) => DayTotals): Promise<Value> {
   const state = stateFor(client);
-  const range = { from, to };
-  const settled = (): void => { state.reading.delete(range); };
+  const range: OpenRead = { from, to, version: 0 };
   state.reading.add(range);
   forgetUnwatchedCounts(state, range);
-  void read.then(settled, settled);
+  void read.then(value => {
+    state.reading.delete(range);
+    const { firstVisit, version } = range;
+    const counts = firstVisit === undefined ? undefined : state.months.get(firstVisit);
+    if (firstVisit === undefined || counts === undefined || version > 0) return;
+    touchDays(client, state, new Set(differingDays(totalsOf(value), firstVisit, counts)));
+  }, () => { state.reading.delete(range); });
   return read;
 }
 
@@ -95,17 +108,21 @@ function everyDayOf(month: string): string[] {
   return Array.from({ length: end.getUTCDate() }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
 }
 
+function differingDays({ from, to, days }: DayTotals, month: string, counts: DayCounts): string[] {
+  const reported = new Map<string, number>(days.map(row => [row.day, row.runs]));
+  return changedCountDays(reported, counts).filter(day => monthOf(day) === month && day >= from && day <= to
+    && (reported.get(day) ?? 0) !== (counts.get(day) ?? 0));
+}
+
 function firstVisitDays(client: object, state: Changes, month: string, counts: DayCounts): string[] {
-  for (const { from, to } of state.reading) {
-    if (month >= monthOf(from) && month <= monthOf(to)) return everyDayOf(month);
+  const opening = state.months.size === 1;
+  if (opening && !state.countsDeferred) return [];
+  for (const range of state.reading) {
+    if (includesMonth(range, month)) range.firstVisit = month;
   }
-  const days = new Set<string>(state.months.size === 1 ? [] : counts.keys());
+  const days = new Set<string>(opening ? [] : counts.keys());
   keptActivityRanges.forEach(client, ({ value: { selection: { report } } }) => {
-    if (month < monthOf(report.from) || month > monthOf(report.to)) return;
-    const reported = new Map(report.days.map(row => [row.day, row.runs]));
-    for (const day of changedCountDays(reported, counts)) {
-      if (monthOf(day) === month && day >= report.from && day <= report.to && (reported.get(day) ?? 0) !== (counts.get(day) ?? 0)) days.add(day);
-    }
+    for (const day of differingDays(report, month, counts)) days.add(day);
   });
   return [...days];
 }
@@ -136,9 +153,15 @@ export function noteRunData(client: object, frame: DashboardDayWire, previous: D
   const touched = new Set<string>();
   followRunMonth(client, frame.day);
   if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
+  if (monthCounts === "pending") state.countsDeferred = true;
   if (monthCounts === "ready") for (const day of holdMonthCounts(client, state, frame)) touched.add(day);
+  touchDays(client, state, touched);
+}
+
+function touchDays(client: object, state: Changes, touched: ReadonlySet<string>): void {
   if (touched.size === 0) return;
   const version = ++state.seq;
+  for (const range of state.reading) reviseRange(range, touched, version);
   keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });
   for (const listener of [...state.listeners]) listener(touched, version);
 }
