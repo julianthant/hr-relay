@@ -136,6 +136,6 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
         </div>
       </section>
     <span role="status" className="sr-only">{announcement}</span>
-    <EditChatDialog editor={editor} model={model} onSaved={onSaved} />
+    <EditChatDialog heading={listHeading} editor={editor} model={model} onSaved={onSaved} />
   </>;
 }

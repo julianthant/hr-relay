@@ -974,6 +974,9 @@ Clearing the box after confirmation leaves the controller prompt intact.
 Rename and Delete use the chat revision shown when the operator opens the dialog, including for
 other rows in History. If the chat changed or disappeared, Relay refuses the edit, refreshes History
 and shows the conflict. The operator must reopen the dialog to try again.
+When the dialog closes, keyboard focus returns to the control that opened it. If that control is
+unavailable, Relay moves focus to the first chat in History or to the History heading when the
+list is empty. If neither the control nor History is available, focus returns to the Assistant launcher.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript

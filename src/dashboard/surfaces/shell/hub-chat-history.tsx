@@ -82,13 +82,20 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   </div></>;
 }
 
-function restoreEditFocus(target: HTMLElement | null): void {
-  (target?.isConnected ? target : document.querySelector<HTMLElement>(".hub-chat-open") ?? document.querySelector<HTMLElement>("[data-assistant-launcher]"))?.focus({ preventScroll: true });
+function takeFocus(target: HTMLElement | null | undefined): boolean {
+  if (!target?.isConnected || target === document.body || target.closest("[hidden], [inert]")) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
 }
 
-type EditChatProps = { editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+function restoreEditFocus(trigger: HTMLElement | null, heading: HTMLElement | null): void {
+  const chat = heading?.closest(".hub-slot")?.querySelector<HTMLElement>(".hub-chat-open");
+  [trigger, chat, heading, document.querySelector<HTMLElement>("[data-assistant-launcher]")].some(takeFocus);
+}
 
-export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
+type EditChatProps = { heading: RefObject<HTMLDivElement | null>; editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+
+export function EditChatDialog({ heading, editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
   const [saving, setSaving] = useState(false);
   const writable = useDashboardReadOnlyReason() === undefined;
   const rename = editing?.[0] === "rename";
@@ -107,7 +114,7 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
     description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
     onCloseAutoFocus={event => {
       event.preventDefault();
-      restoreEditFocus(returnFocus.current);
+      restoreEditFocus(returnFocus.current, heading.current);
     }}>
     <form className="contents" onSubmit={event => {
       event.preventDefault();
