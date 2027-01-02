@@ -58,6 +58,7 @@ function useRunReview(client: DashboardClient, selection: LogSelection, binding:
       setSettled({ request, value: { state: "loaded", page } });
     }, (cause: unknown) => {
       if (!owns()) return;
+      controller.abort();
       setSettled(previous => ({ request, value: { state: "failed", refusal: reviewRefusal(cause),
         ...(sameReviewScope(previous.request, request) && previous.value.page ? { page: previous.value.page } : {}) } }));
     });
