@@ -1,27 +1,27 @@
-import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, readdirSync, rmSync, rmdirSync, statSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { pipeline } from "node:stream/promises";
 import { z } from "zod";
 import type { Clock } from "../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { fsyncPath } from "../private-path.js";
-import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
 import { AuthorityDatabase } from "../sqlite/authority-database.js";
-import { AuthorityBackupService, backupLogFileMatches, backupLogPaths, parseBackupManifestFile, type AuthorityBackupSource } from "../sqlite/backup-service.js";
+import { AuthorityBackupService, parseBackupManifestFile, type AuthorityBackupSource } from "../sqlite/backup-service.js";
 import { backupThreadIdle, copyAuthorityOffThread } from "../sqlite/backup-inspection-worker.js";
 import type { AuthorityBackupManifest } from "../sqlite/recovery-contracts.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
+import {
+  assertWindowsCopies, assertWindowsMembership, backupBytesMatch, ManifestSuffix, proofs, removeBackupFiles, retire,
+  type FileProof, type SessionPlan,
+} from "./session-backup-retirement.js";
 
 export const SESSION_BACKUP_INTERVAL_MS = 60 * 60_000;
 const CHECK_INTERVAL_MS = 60_000;
 const RETRY_AFTER_FAILURE_MS = 5 * 60_000;
 const SessionManifest = /^authority-g\d+-\d+-[0-9a-f-]{36}\.session\.sqlite\.manifest\.json$/u;
 const SessionBackupFile = /^authority-g\d+-\d+-[0-9a-f-]{36}\.session\.sqlite$/u;
-const ManifestSuffix = ".manifest.json";
 
 export type SessionBackupCheck = "taken" | "recent" | "unchanged" | "failed" | "stopped" | "unavailable";
 
@@ -36,18 +36,6 @@ export type SessionBackups = Readonly<{
 }>;
 
 type VerifiedManifest = Readonly<{ name: string; createdAt: string; authorityGeneration: number }>;
-
-function backupEntry(path: string) {
-  const stats = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (stats !== undefined && (path.endsWith(".sqlite") || path.endsWith(ManifestSuffix))
-    && (!stats.isFile() || stats.nlink !== 1n)) throw new Error("session-backup-entry-unsafe");
-  return stats;
-}
-
-function fileIdentity(path: string): string {
-  const stats = backupEntry(path);
-  return stats === undefined ? "missing" : `${String(stats.dev)}:${String(stats.ino)}:${String(stats.size)}:${String(stats.mtimeNs)}:${String(stats.ctimeNs)}`;
-}
 
 function isCustodyUnavailable(error: unknown): boolean {
   if (error instanceof StorageMaintenanceCustodyUnavailableError) return true;
@@ -64,56 +52,6 @@ function readManifest(path: string): { state: "valid"; manifest: AuthorityBackup
   }
 }
 
-async function backupBytesMatch(path: string, manifest: AuthorityBackupManifest): Promise<boolean> {
-  const stats = backupEntry(path);
-  if (stats === undefined || stats.size !== BigInt(manifest.byteSize)) return false;
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(path), hash);
-  if (hash.digest("hex") !== manifest.sha256) return false;
-  const logFiles = manifest.logFiles;
-  if (logFiles !== undefined) {
-    for (const name of LOG_DATABASE_NAMES) if (!await backupLogFileMatches(`${path}.${name}.db`, logFiles[name])) return false;
-  }
-  return true;
-}
-
-function backupFiles(path: string): string[] {
-  return [path, ...[path, ...backupLogPaths(path)].flatMap(database =>
-    ["-wal", "-shm", "-journal"].map(suffix => database + suffix)), ...backupLogPaths(path)];
-}
-
-function removeBackupEntry(path: string): void {
-  const metadata = lstatSync(path, { throwIfNoEntry: false });
-  if (metadata?.isDirectory()) rmdirSync(path);
-  else rmSync(path, { force: true });
-}
-
-function removeBackupFiles(path: string): void {
-  for (const candidate of backupFiles(path).slice(1)) removeBackupEntry(candidate);
-  removeBackupEntry(path);
-}
-
-type FileProof = Readonly<{ path: string; identity: string }>;
-const proofs = (paths: readonly string[]): FileProof[] => paths.map(path => ({ path, identity: fileIdentity(path) }));
-
-type SessionPlan = Readonly<{ keep: readonly FileProof[]; retire: readonly FileProof[] }>;
-
-function assertUnchanged(proof: FileProof): void {
-  if (fileIdentity(proof.path) !== proof.identity) throw new Error("session-backup-retirement-changed");
-}
-
-function retire(admission: RuntimeAdmission, directory: string, plan: SessionPlan): void {
-  if (plan.keep.length < 2 || plan.keep.slice(0, 2).some(proof => proof.identity === "missing")) throw new Error("session-backup-keeper-unproved");
-  for (const proof of [...plan.keep, ...plan.retire]) assertUnchanged(proof);
-  const retireOrder = [...plan.retire.filter(proof => !proof.path.endsWith(".sqlite")), ...plan.retire.filter(proof => proof.path.endsWith(".sqlite"))];
-  for (const proof of retireOrder) {
-    if (proof.identity === "missing") continue;
-    assertUnchanged(proof);
-    admission.upgrade.assertAuthorityBackupWrite(directory);
-    removeBackupEntry(proof.path); fsyncPath(directory);
-  }
-}
-
 type BackupContext = { admission: RuntimeAdmission; database: AuthorityDatabase; clock: Clock; directory: string; controller: AbortController };
 type BackupState = {
   stopped: boolean;
@@ -124,25 +62,46 @@ type BackupState = {
   lastFailureMonotonicMs?: number;
   closureFailure?: { error: unknown };
 };
+function collectOrphans(directory: string, listed: string[], retired: FileProof[]) {
+  const suffix = process.platform === "win32" ? /(?:\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?|-wal|-shm|-journal)$/iu
+    : /\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u;
+  const sessionNames = new Set(listed.map(entry => entry.replace(suffix, "")));
+  for (const name of [...sessionNames].filter(entry => SessionBackupFile.test(entry) && !listed.includes(`${entry}${ManifestSuffix}`))) {
+    if (process.platform === "win32") throw new Error("session-backup-orphan");
+    const path = join(directory, name), orphan = proofs(path);
+    if (orphan[0].identity === "missing") retired.push(...orphan);
+  }
+}
+
+function isBoundManifest(name: string, manifest: AuthorityBackupManifest, admission: RuntimeAdmission, sourceIdentity: string) {
+  const binding = admission.profileBinding;
+  return name === manifest.backupFileName + ManifestSuffix && manifest.installationId === binding.installationId
+    && manifest.profileId === binding.profileId && manifest.sourceDatabaseIdentity === sourceIdentity;
+}
+
 function candidatesFor({ admission, directory, clock }: BackupContext, only: RegExp | undefined, forRetirement: boolean) {
   const sourceIdentity = AuthorityDatabase.stopped.sourceDatabaseIdentity(admission.upgrade.authorityBackupExpectedSource()), listed = readdirSync(directory);
-  const binding = admission.profileBinding, nowMs = clock.nowMs(), retired: FileProof[] = [];
+  const nowMs = clock.nowMs(), retired: FileProof[] = [];
   const candidates: Array<VerifiedManifest & { pair: FileProof[]; backup: AuthorityBackupManifest }> = [];
   for (const name of listed.filter(entry => entry.endsWith(ManifestSuffix) && (only === undefined || only.test(entry)))) {
-    const manifestPath = join(directory, name), pair = proofs([manifestPath, ...backupFiles(manifestPath.slice(0, -ManifestSuffix.length))]);
+    const manifestPath = join(directory, name), pair = proofs(manifestPath.slice(0, -ManifestSuffix.length));
     const parsed = readManifest(manifestPath);
-    if (parsed.state === "invalid") { retired.push(...pair); continue; }
+    if (parsed.state === "invalid") {
+      if (process.platform === "win32") throw new Error("session-backup-manifest-invalid");
+      retired.push(...pair);
+      continue;
+    }
     const { manifest } = parsed;
-    if (name !== `${manifest.backupFileName}${ManifestSuffix}` || manifest.installationId !== binding.installationId
-      || manifest.profileId !== binding.profileId || manifest.sourceDatabaseIdentity !== sourceIdentity) { retired.push(...pair); continue; }
+    assertWindowsMembership(pair, manifest);
+    if (!isBoundManifest(name, manifest, admission, sourceIdentity)) {
+      if (process.platform === "win32") throw new Error("session-backup-manifest-foreign");
+      retired.push(...pair);
+      continue;
+    }
     if (Date.parse(manifest.createdAt) > nowMs) continue;
     candidates.push({ name, createdAt: manifest.createdAt, authorityGeneration: manifest.authorityGeneration, pair, backup: manifest });
   }
-  const sessionNames = new Set(listed.map(entry => entry.replace(/\.(?:timeline|dashboard)\.db(?:-wal|-shm|-journal)?$/u, "")));
-  if (forRetirement) for (const name of [...sessionNames].filter(entry => SessionBackupFile.test(entry) && !listed.includes(`${entry}${ManifestSuffix}`))) {
-    const path = join(directory, name), orphan = proofs([`${path}${ManifestSuffix}`, ...backupFiles(path)]);
-    if (orphan[0].identity === "missing") retired.push(...orphan);
-  }
+  if (forRetirement) collectOrphans(directory, listed, retired);
   candidates.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.name.localeCompare(left.name));
   return { candidates, retired };
 }
@@ -157,11 +116,16 @@ function classifier(context: BackupContext) {
     let newest: VerifiedManifest | undefined, keep: FileProof[] = [];
     for (const candidate of candidates) {
       const [manifest, backup] = candidate.pair, identity = candidate.pair.map(proof => proof.identity).join("|");
-      if (passed.get(manifest.path) !== identity) {
-        passed.delete(manifest.path);
-        if (!await backupBytesMatch(backup.path, candidate.backup)) { retired.push(...candidate.pair); continue; }
-        passed.set(manifest.path, identity);
+      const cached = passed.get(manifest.path) === identity;
+      if (!cached) passed.delete(manifest.path);
+      const matches = cached || await backupBytesMatch(backup.path, candidate.backup);
+      assertWindowsCopies(candidate.pair);
+      if (!matches) {
+        if (process.platform === "win32") throw new Error("session-backup-bytes-unproved");
+        retired.push(...candidate.pair);
+        continue;
       }
+      if (!cached) passed.set(manifest.path, identity);
       if (newest === undefined) { newest = { name: candidate.name, createdAt: candidate.createdAt, authorityGeneration: candidate.authorityGeneration }; keep = candidate.pair; }
       else retired.push(...candidate.pair);
       if (!forRetirement) break;
@@ -195,7 +159,9 @@ function backupTaker(context: BackupContext, state: BackupState) {
       const result = await service.request({ trigger: "interval", requiredGeneration: database.getMeta().authorityGeneration });
       const fresh = result.manifests.at(-1);
       if (fresh === undefined) throw new Error("session-backup-result-missing");
-      const freshPath = join(directory, fresh.backupFileName), keep = proofs([`${freshPath}${ManifestSuffix}`, ...backupFiles(freshPath)]);
+      if (fresh.manifestVersion !== 4) throw new Error("session-backup-fresh-unproved");
+      const freshPath = join(directory, fresh.backupFileName), keep = proofs(freshPath);
+      assertWindowsMembership(keep, fresh);
       const written = readManifest(`${freshPath}${ManifestSuffix}`);
       if (written.state === "invalid" || canonicalJsonStringify(written.manifest) !== canonicalJsonStringify(fresh) || !await backupBytesMatch(freshPath, written.manifest)) throw new Error("session-backup-fresh-unproved");
       retire(admission, directory, { keep, retire: [...previous.keep, ...previous.retire] });
@@ -221,8 +187,15 @@ function decision(context: BackupContext, state: BackupState) {
     if (state.closureFailure !== undefined) return "failed";
     if (state.stopped) return "stopped";
     const session = await classify(SessionManifest, true);
-    const { newest } = await classify();
-    const settled = (outcome: SessionBackupCheck): SessionBackupCheck => { if (session.newest !== undefined) retire(admission, directory, session); return outcome; };
+    const { newest, keep } = await classify();
+    const settled = (outcome: SessionBackupCheck): SessionBackupCheck => {
+      if (session.newest !== undefined) {
+        const retained = process.platform === "win32" && session.newest.name !== newest?.name ? [...session.keep, ...keep] : session.keep;
+        retire(admission, directory, { keep: retained, retire: session.retire });
+      }
+      assertWindowsCopies(keep);
+      return outcome;
+    };
     if (newest !== undefined) {
       if (clock.nowMs() - Date.parse(newest.createdAt) <= SESSION_BACKUP_INTERVAL_MS) return settled("recent");
       if (newest.authorityGeneration === database.getMeta().authorityGeneration) return settled("unchanged");

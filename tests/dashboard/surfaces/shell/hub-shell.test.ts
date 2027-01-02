@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { shortcutPlatforms } from "../../../support/fixtures/dashboard/shortcut-platforms.js";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { AssistantPanel } from "../../../../src/dashboard/surfaces/shell/assistant-panel.js";
@@ -22,11 +23,15 @@ import { createPersonPreferences } from "../../../../src/dashboard/state/person-
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
+function shellClient() {
+  const { app } = createFixtureBff();
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+}
+
 const withAsk = (shell: ReturnType<typeof createElement>) => createElement(TooltipProvider, null, createElement(ToastProvider, null, shell, createElement(AssistantLauncher)));
 
 it("keeps the served assistant closed until requested and preserves its close and reopen controls", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
@@ -40,6 +45,7 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
     await act(async () => launcher.focus());
     await act(async () => launcher.click());
+    assert.ok(host.querySelector("#hub-shell-assistant")?.contains(document.activeElement));
     await act(async () => vi.dynamicImportSettled());
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
@@ -84,8 +90,7 @@ it("displays the total from unread priority notifications and open assistant pro
 });
 
 it("opens the assistant with the saved shortcut and stops opening it after removal", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   assistantOpen.set(false);
   const preferences = createPersonPreferences("preview");
   const host = document.body.appendChild(document.createElement("div"));
@@ -99,9 +104,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
   const resizeListeners = () => added.mock.calls.filter(([type]) => type === "resize").map(([, listener]) => listener);
   try {
     await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
-      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false,
-      })) }))));
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }))));
     assert.deepEqual(resizeListeners(), []);
     await press("j");
     assert.equal(expanded(), "true");
@@ -134,8 +137,7 @@ it("opens the assistant with the saved shortcut and stops opening it after remov
 });
 
 it("returns focus to the button when the shortcut closes the panel, and leaves focus that is outside it", async () => {
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   assistantOpen.set(false);
   const host = document.body.appendChild(document.createElement("div"));
   const outside = document.body.appendChild(document.createElement("input"));
@@ -186,9 +188,7 @@ it("reads the chat history and model preference at load, the history once more o
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(ChatGptAccountContext.Provider, { value: { ...preview, mode: "live" as const },
-      children: createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-        settingsOpen: false,
-      })) }) })));
+      children: createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }) })));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     assert.deepEqual([count("GET /api/v1/assistant/history"), count("GET /api/v1/assistant/model-preference"), count("GET /api/v1/assistant/models")], [1, 1, 0]);
     const launcher = host.querySelector<HTMLButtonElement>('[aria-label="Assistant"]');
@@ -236,8 +236,7 @@ it("reads the chat history and model preference at load, the history once more o
 
 it("announces rename and delete only after the chat port acknowledges them and keeps the chat and its session on a failure", async () => {
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
-  const { app } = createFixtureBff();
-  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const client = shellClient();
   let chats: readonly HubChat[] = [{ id: "kept", title: "Kept chat", minutes: 0, group: "Today" }, { id: "other", title: "Other chat", minutes: 0, group: "Today" }];
   const held: { settle: () => void; fail: (error: Error) => void; done: Promise<void> }[] = [];
   const hold = (apply: () => void) => {
@@ -253,9 +252,7 @@ it("announces rename and delete only after the chat port acknowledges them and k
   const button = (label: string) => { const found = document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`); assert.ok(found, label); return found; };
   const submit = () => { const found = document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]'); assert.ok(found); return found; };
   try {
-    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, {
-      chatsPort: port, settingsOpen: false,
-    })) })));
+    await act(async () => root.render(createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { chatsPort: port, settingsOpen: false })) })));
     await act(async () => button("History").click());
     assert.equal(document.activeElement === host.querySelector('.hub-slot-title'), true, "opening History keeps the focus in the panel");
     await act(async () => button("Delete chat Kept chat").click());
@@ -308,6 +305,43 @@ it("shows launcher activity during a turn and briefly after settlement", () => {
   } finally {
     assistantActivity.report("settled", undefined);
     vi.useRealTimers();
+  }
+});
+
+it.each(shortcutPlatforms)("dispatches the default and saved assistant keys on $platform", async ({ platform, modifier, assistant }) => {
+  const system = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  const client = shellClient();
+  const preferences = createPersonPreferences("preview");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const press = async (key: string, extra: KeyboardEventInit = {}, target: HTMLElement = document.body) => {
+    const event = new KeyboardEvent("keydown", { key, ...modifier, ...extra, bubbles: true, cancelable: true });
+    await act(async () => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  assistantOpen.set(false);
+  try {
+    await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }))));
+    if (platform === "Win32") assert.equal(await press("j"), false);
+    assert.equal(await press(assistant), true);
+    assert.equal(host.querySelector("#hub-shell-assistant")?.hasAttribute("hidden"), false);
+    assert.equal(await press(assistant), true);
+    const keys = ["Meta+b", "Ctrl+Alt+b", "Ctrl+z", "Ctrl+w"];
+    await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: keys } }), true));
+    if (platform === "Win32") {
+      assert.equal(await press("b", { altKey: true }), false);
+      assert.equal(await press("w"), false);
+      assert.equal(await press("z", {}, host.appendChild(document.createElement("input"))), false);
+    }
+    assert.equal(await press("b"), true);
+    assert.equal(host.querySelector("#hub-shell-assistant")?.hasAttribute("hidden"), false);
+    assert.deepEqual(preferences.snapshot().value.shortcuts.bindings.assistant, keys);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    assistantOpen.set(false);
+    system.mockRestore();
   }
 });
 

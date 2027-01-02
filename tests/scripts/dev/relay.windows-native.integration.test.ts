@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
-import { openRelayWindow, stopRelay } from "../../../scripts/dev/relay.js";
+import { openRelayWindow, startRelay, stopRelay } from "../../../scripts/dev/relay.js";
 import { windowsSystemRoot } from "../../../src/models/config/secrets.js";
 import { observePid } from "../../../src/backend/storage/admission/process-identity.js";
 import { createPrivateDirectory } from "../../../src/backend/storage/private-path.js";
@@ -206,6 +206,49 @@ describe.skipIf(process.platform !== "win32")("Windows launcher surface", () => 
         assert.equal(existsSync(started), false);
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("shows each exact backup warning once through the last stderr line and returns a clean stop receipt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay-backup-notice-"));
+    const directory = join(root, "launcher");
+    const busy = "[dashboard] Backup not made. A file is busy.";
+    const pending = "[dashboard] Backup could not be confirmed. Relay will try again.";
+    const lines = ["private text", busy + " private", "private " + busy, busy.slice(12), busy, busy, pending];
+    const backend = [
+      'process.once("message", message => {',
+      '  if (message.type !== "relay-dashboard-stop") throw new Error("unexpected command");',
+      '  process.send({ type: "relay-dashboard-stopped", state: "clean" }, () => {',
+      '    process.disconnect();',
+      '    process.stderr.write(' + JSON.stringify(lines.join("\r\n")) + ');',
+      '  });',
+      '});',
+      'process.send({ type: "hrauto-dashboard-ready" });',
+    ].join("\n");
+    const signals = new EventEmitter();
+    const opened = Promise.withResolvers<void>();
+    const events: { stream: "stdout" | "stderr"; line: string }[] = [];
+    const running = startRelay({
+      directory, signals, lockPort: 0, backendArguments: ["-e", backend],
+      openWindow: async () => { opened.resolve(); },
+      write: line => { events.push({ stream: "stdout", line }); },
+      writeError: line => { events.push({ stream: "stderr", line }); },
+    });
+    try {
+      await Promise.race([opened.promise, running]);
+      assert.deepEqual(await stopRelay(directory), { type: "relay-dashboard-stopped", state: "clean" });
+      assert.equal(await running, 0);
+      const errors = events.filter(event => event.stream === "stderr").map(event => event.line);
+      const output = events.filter(event => event.stream === "stdout").map(event => event.line);
+      assert.deepEqual(errors, [busy, pending]);
+      assert.equal(output.at(-1), "Relay stopped.");
+      assert.deepEqual(events.filter(event => event.stream === "stderr" || event.line === "Relay stopped.").map(event => event.line),
+        [busy, pending, "Relay stopped."]);
+      assert.ok(output.every(line => !line.includes("private") && !line.includes("Backup")));
+    } finally {
+      signals.emit("SIGTERM");
+      await Promise.allSettled([running]);
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("lets exactly one of two simultaneous cold batch starts build and launch while the other reopens it", { timeout: 120_000 }, async () => {

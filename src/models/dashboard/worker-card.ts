@@ -42,7 +42,7 @@ export const WorkerCardWireSchema = z.strictObject({
   directive: z.enum([...WorkerDirectiveSchema.options, "stop"]),
   startedAt: IsoInstantSchema,
   endedAt: IsoInstantSchema.optional(),
-  stopReason: z.enum(["operator", "shutdown", "crashed", "not-started", "setup-refused"]).optional(),
+  stopReason: z.enum(["operator", "shutdown", "forced", "crashed", "not-started", "setup-refused"]).optional(),
   failureCode: ErrorCatalogCodeSchema.optional(),
   currentRun: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),

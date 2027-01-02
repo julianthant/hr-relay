@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
 export interface KeepAwakeOptions {
+  readonly sendWake?: (message: { type: "relay-keep-awake"; needed: boolean }) => void;
   readonly platform?: NodeJS.Platform;
   readonly pid?: number;
   readonly startProcess?: (command: string, args: readonly string[]) => ChildProcess;
@@ -18,7 +19,30 @@ async function closeHolder(holder: Holder) {
   await holder.closed;
 }
 
+function windowsKeepAwake(input: KeepAwakeOptions) {
+  let awake = false;
+  let stopped = false;
+  const send: NonNullable<KeepAwakeOptions["sendWake"]> = input.sendWake ?? (message => {
+    if (!process.connected) return;
+    process.send?.(message, (error: Error | null) => {
+      if (error) input.debugEvents.emit({ category: "boot", phase: "failed", area: "keep-awake",
+        reason: "keep-awake-channel-failed", correlationId: randomUUID() });
+    });
+  });
+  async function update(needed: boolean) {
+    const next = needed && !stopped;
+    if (next === awake) return;
+    send({ type: "relay-keep-awake", needed: next });
+    awake = next;
+  }
+  return Object.freeze({ update, stop() {
+    stopped = true;
+    return update(false);
+  } });
+}
+
 export function createKeepAwake(input: KeepAwakeOptions) {
+  if ((input.platform ?? process.platform) === "win32") return windowsKeepAwake(input);
   const startProcess = input.startProcess ?? ((command, args) => spawn(command, args, { stdio: "ignore" }));
   const report = (reason: string) => input.debugEvents.emit({ category: "boot", phase: "failed",
     area: "keep-awake", reason, correlationId: randomUUID() });

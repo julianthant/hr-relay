@@ -22,6 +22,7 @@ import { useDashboardCommandBinding } from "../../../../src/dashboard/state/clie
 import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-preferences.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
+import { orderedSave } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-save.js";
 import { EditableSettingsSection } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor.js";
 import { KeyboardSection } from "../../../../src/dashboard/surfaces/settings/navigation/settings-keyboard.js";
 import { SettingsAuthoritySection } from "../../../../src/dashboard/surfaces/settings/editor/settings-authorities.js";
@@ -91,10 +92,14 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
   } });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const preferences = withPersonPreferences ? createPersonPreferences("person") : undefined;
+  let preferenceConflicts = 0;
+  let executor: NonNullable<ReturnType<typeof useDashboardCommandBinding>>["executor"] | undefined;
   let editor: ReturnType<typeof useEditableSettings> | undefined;
   function Harness({ sectionId }: { sectionId: string }) {
     const binding = useDashboardCommandBinding();
-    useEffect(() => preferences === undefined || binding === undefined ? undefined : preferences.connect(client, binding, () => binding, () => {}), [binding]);
+    executor = binding?.executor;
+    useEffect(() => preferences === undefined || binding === undefined ? undefined : preferences.connect(client, binding, () => binding,
+      () => { preferenceConflicts++; }), [binding]);
     editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSaved: notice => notices.push(notice), onSaveProblem: notice => problems.push(notice) });
     if (sectionId === "keyboard") return createElement(KeyboardSection, {});
     const page = ["credentials", "protected-store", "provider-env", "runtime-isolation"].includes(sectionId)
@@ -112,7 +117,12 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
   await render(section);
 
   const stop = (): Promise<void> => render(shown, true, 0, true);
+  const holdSave = (until: Promise<void>) => {
+    if (executor === undefined) throw new Error("settings-executor-not-mounted");
+    return orderedSave(executor, () => until);
+  };
   return { host, commands, requests, notices, problems, ports, client, rows, render, stop, controller: () => { if (editor === undefined) throw new Error("settings-not-mounted"); return editor; },
+    holdSave, preferenceConflicts: () => preferenceConflicts,
     close: () => { act(() => root.unmount()); host.remove(); } };
 }
 export async function settingsAction(action: () => void): Promise<void> { await act(async () => { action(); }); }

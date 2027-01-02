@@ -38,7 +38,7 @@
     "test:coverage": "vitest run --coverage --project unit --project integration --project architecture",
     "test:perf": "vitest run --project perf --passWithNoTests=false",
     "test:watch": "vitest --project unit --project integration --project architecture --project perf",
-    "perf:dashboard": "TZ=UTC tsx tests/perf/dashboard-benchmark.ts",
+    "perf:dashboard": "node --import ./tests/perf/dashboard-utc.ts --import tsx tests/perf/dashboard-benchmark.ts",
     "test:smoke": "playwright test --config playwright.smoke.config.ts",
     "build:observer-policy": "tsx scripts/build/windows-observer-policy.ts",
     "precli": "npm run build:observer-policy",

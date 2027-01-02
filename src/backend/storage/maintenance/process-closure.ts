@@ -1,10 +1,61 @@
-import { spawnSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { singleQuery } from "./windows-process-query.js";
 
 const censusSupported = () => process.platform === "darwin";
 export const profileProcessQuery = { spawnSync, supported: censusSupported };
 const refuse = (): never => { throw new Error("profile-process-closure-unproved"); };
+
+export const queryOutcomes = Object.freeze([
+  "spawn", "timeout", "signal", "stderr", "malformed", "1",
+  "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
+  "20", "21", "22", "23", "24", "25", "26", "28", "29",
+  "30", "31", "32", "33", "34", "35", "36", "37", "38",
+  "41", "42", "43", "44", "46", "47", "48", "49", "50", "51", "52", "53", "55",
+  "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75",
+] as const);
+export type QueryOutcome = typeof queryOutcomes[number];
+
+type ProcessResult = Pick<SpawnSyncReturns<string>, "signal" | "status" | "stdout" | "stderr" | "error">;
+type ProcessQuery = (root: string, volume: string) => ProcessResult;
+const backupQueries = new AsyncLocalStorage<ProcessQuery>();
+
+export function withWindowsProcessQuery<T>(query: ProcessQuery, work: () => Promise<T>) {
+  return backupQueries.run(query, work);
+}
+
+function queryWindowsProcesses(root: string, volume: string): ProcessResult {
+  const query = backupQueries.getStore();
+  if (query) return query(root, volume);
+  const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${singleQuery}`;
+  return profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script], {
+      input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
+    });
+}
+
+function processEvidence(stdout: string) {
+  if (stdout === "mapped") return "mapped" as const;
+  if (stdout === "retry:56" || stdout === "retry:60" || stdout === "retry:62") return "retry" as const;
+  if (/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48]:(?:unavailable|[A-Za-z0-9_.-]{1,128}\.[eE][xX][eE]))*$/u.test(stdout)) return { protected: stdout };
+}
+
+export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "retry" | "command" | { protected: string } | "unproved" {
+  const result = queryWindowsProcesses(root, volume);
+  const unproved = (outcome: QueryOutcome) => {
+    report?.(outcome);
+    return "unproved" as const;
+  };
+  if (result.error !== undefined) return unproved("code" in result.error && result.error.code === "ETIMEDOUT" ? "timeout" : "spawn");
+  if (result.signal !== null) return unproved("signal");
+  if (result.stderr !== "") return unproved("stderr");
+  if (result.status === 27 && result.stdout === "") return "command";
+  if (result.status === 45 && result.stdout === "") return "mapped";
+  if (result.status !== 0) return unproved(queryOutcomes.find(stage => Number(stage) === result.status) ?? "malformed");
+  return processEvidence(result.stdout) ?? unproved("malformed");
+}
 
 function requireRoot(path: string, descendants = false): void {
   if (resolve(path) !== path) refuse();

@@ -1,3 +1,4 @@
+import { undoKey } from "../../../lib/keyboard.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { Form } from "@heroui/react";
 import { RotateCw, Trash2 } from "lucide-react";
@@ -51,8 +52,7 @@ function ScalarRow({ editor, leaf, wide = false, note }: { editor: Editor; leaf:
     <Switch name={leaf.path} label={title} description={description} checked={raw === "true"} disabled={editor.locked} onCheckedChange={value => editor.update(leaf.path, String(value), true)} /><SavingMark editor={editor} path={leaf.path} />
   </div>;
   return <div data-settings-path={leaf.path} className="settings-compact-row" onKeyDownCapture={noteErasing} onKeyDown={event => {
-    if (leaf.input !== "date" || editor.draft[leaf.path] === undefined || event.defaultPrevented || event.repeat
-      || event.altKey || event.shiftKey || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z"
+    if (leaf.input !== "date" || editor.draft[leaf.path] === undefined || !undoKey(event.nativeEvent)
       || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]'))) return;
     event.preventDefault(); editor.reset(leaf.path);
   }}>
@@ -83,8 +83,7 @@ function PathRow({ editor, field }: { editor: Editor; field: NativePathField }) 
   const raw = rawValue(leaf, editor.draft[field]);
   const title = settingTitle(leaf);
   return <div data-settings-path={field} className="settings-compact-row" onKeyDown={event => {
-    if (editor.draft[field] === undefined || event.defaultPrevented || event.repeat || event.altKey || event.shiftKey
-      || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "z"
+    if (editor.draft[field] === undefined || !undoKey(event.nativeEvent)
       || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]'))) return;
     event.preventDefault(); editor.reset(field);
   }}>

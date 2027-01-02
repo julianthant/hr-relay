@@ -1,7 +1,9 @@
 import { createInterface } from "node:readline";
 import {
-  INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, reportIncompleteStop, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE,
+  INCOMPLETE_STOP_NOTICE, LAUNCHER_STOP_MS, reportIncompleteStop, STOP_CHECK_FAILURE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE, STOP_TIMEOUT_EXIT,
 } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS } from "../../src/backend/runtime/workers/worker-pool.js";
+import { backupRefusalMessages } from "../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { forceLauncherStop } from "./launcher-stop.js";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -65,6 +67,24 @@ export async function startRelay(options: RelayLauncherOptions = {}): Promise<nu
 }
 
 type Finish = Parameters<Parameters<typeof withBroker>[2]>[0];
+
+function forwardNotices(backend: ReturnType<typeof spawn>, writeError: (message: string) => void) {
+  const input = backend.stderr;
+  if (!input) return;
+  const backups = new Set(Object.values(backupRefusalMessages).map(message => `[dashboard] ${message}`));
+  createInterface({ input }).on("line", (line: string) => {
+    if (backups.delete(line) || [INCOMPLETE_STOP_NOTICE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE, STOP_CHECK_FAILURE].includes(line)) writeError(line);
+  });
+  backend.once("exit", code => {
+    if (input.destroyed) return;
+    if (code === STOP_TIMEOUT_EXIT) {
+      input.destroy();
+      return;
+    }
+    const drain = setTimeout(() => input.destroy(), WORKER_EXIT_OBSERVATION_TIMEOUT_MS).unref();
+    input.once("close", () => clearTimeout(drain));
+  });
+}
 
 class Launcher {
   private readonly directory: string;
@@ -144,11 +164,8 @@ class Launcher {
         ?? [...workerExecArgv(), fileURLToPath(backendEntry(new URL("./relay-backend.js", import.meta.url)))],
         { cwd: repositoryRoot, stdio: ["ignore", "ignore", "pipe", "ipc"], detached: process.platform === "win32", windowsHide: true });
       const backend = this.child;
-      if (backend.stderr) createInterface({ input: backend.stderr }).on("line", (line: string) => {
-        if ([INCOMPLETE_STOP_NOTICE, STOP_NOTICE_FAILURE, STOP_RECORD_FAILURE, STOP_CHECK_FAILURE].includes(line)) this.writeError(line);
-      });
+      forwardNotices(backend, this.writeError);
       const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
-        backend.once("exit", () => backend.stderr?.destroy());
         backend.once("error", error => { this.failures.push(error); });
         backend.once("close", (code, signal) => {
           this.phase = "stopped";
@@ -161,6 +178,7 @@ class Launcher {
       await Promise.race([this.windowOpened, this.expired.promise]);
       return this.finish(exit, finish);
     } finally {
+      this.child?.stderr?.destroy();
       clearTimeout(this.deadline);
       signals.removeListener("SIGINT", this.stop);
       signals.removeListener("SIGTERM", this.stop);

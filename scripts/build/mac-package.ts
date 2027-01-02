@@ -1,14 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, globSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { registerHooks } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Arch, build as buildApp, Platform } from "electron-builder";
 import { build as bundle } from "esbuild";
 import builderConfig from "../../electron/electron-builder.json" with { type: "json" };
 import project from "../../package.json" with { type: "json" };
-import { assertDashboardBuildCurrent } from "../../src/backend/app/composition/dashboard/build-identity.js";
+import { copyTrackedRuntime } from "./package-runtime.js";
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { buildBackend } from "./backend.js";
 
@@ -23,23 +23,6 @@ type MacArch = keyof typeof targets;
 
 function command(file: string, args: readonly string[], env?: NodeJS.ProcessEnv): void {
   execFileSync(file, args, { cwd: root, env, stdio: "inherit" });
-}
-
-function copyTrackedRuntime(runtime: string): void {
-  const files = execFileSync("git", ["ls-files", "-z", "--", "src", "fast-duo/src", "fast-duo/*-manifest.json",
-    "fast-duo/LICENSE", "fast-duo/THIRD_PARTY_NOTICES.md", "config/dashboard-workflow-sources.json", "config/test-data.json",
-    "tests/support/fixtures/documents/synthetic-sample.pdf", "package.json", "package-lock.json", "tsconfig.json",
-    "vite.dashboard.config.ts"], { cwd: root, encoding: "utf8" });
-  for (const file of files.split("\0").filter(Boolean)) {
-    const source = join(root, file);
-    const destination = join(runtime, file);
-    if (realpathSync(source) !== source || !statSync(source).isFile()) throw new Error(`Unsafe package input: ${file}`);
-    mkdirSync(dirname(destination), { recursive: true });
-    copyFileSync(source, destination);
-  }
-  const distDir = join(runtime, "dist", "dashboard");
-  cpSync(join(root, "dist", "dashboard"), distDir, { recursive: true });
-  assertDashboardBuildCurrent({ repoRoot: runtime, distDir });
 }
 
 function installNode(stage: string, destination: string, arch: MacArch): void {
@@ -91,7 +74,7 @@ async function packageMac(arch: MacArch, store: boolean): Promise<void> {
       try { await runMacInstaller(MacUpdateLaunchSchema.parse(JSON.parse(await text(process.stdin)))); }
       catch (error) { process.stderr.write(\`Mac update failed: \${String(error)}\\n\`); process.exitCode = 1; }
     ` } });
-    copyTrackedRuntime(runtime);
+    copyTrackedRuntime(root, runtime);
     await buildBackend(join(runtime, "dist", "backend"), { packagedRoot: runtime });
     installNode(stage, node, arch);
     installRuntimeDependencies(runtime, arch);

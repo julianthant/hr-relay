@@ -1,3 +1,4 @@
+import { editing, nativeModifier, windowsKeyboard } from "../../../lib/keyboard.js";
 import type { KeyboardEvent } from "react";
 
 export type Near = readonly [from: number, to: number, ...kept: number[]];
@@ -64,15 +65,17 @@ export function centreViewport(root: HTMLElement, target: Element): void {
 
 export type LogEdge = "start" | "end";
 
-function edgeOfKey({ key, metaKey, shiftKey }: KeyboardEvent): LogEdge | undefined {
-  if (shiftKey) return undefined;
+function edgeOfKey(event: KeyboardEvent): LogEdge | undefined {
+  const { key, shiftKey } = event;
+  if (shiftKey || nativeModifier(event) || windowsKeyboard() && event.altKey) return undefined;
+  const metaKey = windowsKeyboard() ? event.ctrlKey : event.metaKey;
   if (key === "Home" || metaKey && key === "ArrowUp") return "start";
   return key === "End" || metaKey && key === "ArrowDown" ? "end" : undefined;
 }
 
 export function goToEdgeOnKey(event: KeyboardEvent<HTMLElement>, goTo: (edge: LogEdge) => void): void {
   const { target, currentTarget, defaultPrevented } = event, edge = edgeOfKey(event);
-  if (edge === undefined || defaultPrevented || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("input, textarea, select")) return;
+  if (edge === undefined || defaultPrevented || !(target instanceof Element) || !currentTarget.contains(target) || editing(target)) return;
   event.preventDefault();
   goTo(edge);
 }

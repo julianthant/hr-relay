@@ -13,8 +13,17 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/maintenance/evidence-schema-upgrade.integration.test.ts",
   "tests/backend/storage/maintenance/evidence-schema-upgrade.retired-generation.integration.test.ts",
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
+  "tests/electron/backend-launch.windows-native.integration.test.ts",
+  "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
+  "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
+  "tests/scripts/build/windows-browser.windows-native.integration.test.ts",
+  "tests/electron/forced-stop.windows-native.integration.test.ts",
+  "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
   "tests/scripts/dev/relay.windows-native.integration.test.ts",
+  "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",
   "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+  "tests/backend/storage/maintenance/process-closure.windows-native.integration.test.ts",
+  "tests/backend/storage/maintenance/windows-root-custody.windows-native.integration.test.ts",
   "tests/backend/storage/private-path.windows-native.integration.test.ts",
   "tests/backend/storage/private-path.macos-native.integration.test.ts",
   "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
@@ -123,6 +132,7 @@ const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage", "windows
 export type CiProject = z.infer<typeof ciProjectSchema>;
 export type CiRunner = z.infer<typeof ciRunnerSchema>;
 export type CiDurations = Readonly<Record<string, number>>;
+type CiSlice = Readonly<{ job: number; jobs: number; durations: CiDurations }>;
 
 const DURATIONS_PATH = "scripts/test/ci-durations.json";
 const ciDurationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
@@ -132,6 +142,7 @@ const vitestListingSchema = z.array(z.strictObject({
 }));
 const projectOf = (file: string): CiProject => file.endsWith(".integration.test.ts") ? "integration" : "unit";
 const isSingleWorker = (file: string) => SERIAL_FILES.includes(file) || SERIAL_STORAGE_FILES.includes(file);
+const isWindowsProof = (file: string) => file.endsWith(".windows-native.integration.test.ts");
 
 export function balance(files: readonly string[], jobs: number, weight: (file: string) => number): string[][] {
   const bins = Array.from({ length: jobs }, () => ({ load: 0, files: [] as string[] }));
@@ -144,31 +155,31 @@ export function balance(files: readonly string[], jobs: number, weight: (file: s
   return bins.map(bin => bin.files.sort());
 }
 
-function windowsFiles(listed: string[], native: string[], project: CiProject, jobs: number): string[] {
-  if (project !== "integration" || jobs !== 1) throw new Error("Windows proofs require one integration job.");
-  const files = listed.filter(file => file.endsWith(".windows-native.integration.test.ts"));
+const registered = [...NATIVE_FILES, ...SERIAL_FILES];
+
+function windowsFiles(listed: string[], project: CiProject, { job, jobs }: CiSlice, seconds: (file: string) => number): string[] {
+  if (project !== "integration") throw new Error("Windows proofs require the integration project.");
+  const files = listed.filter(isWindowsProof);
   for (const file of files) {
-    if (!native.includes(file)) throw new Error(`No eligible Windows runner for ${file}`);
+    if (!registered.includes(file)) throw new Error(`No eligible Windows runner for ${file}`);
   }
   if (!files.length) throw new Error("No Windows native proofs listed.");
-  return files;
+  return balance(files, jobs, seconds)[job - 1];
 }
 
-type CiSlice = Readonly<{ job: number; jobs: number; durations: CiDurations }>;
-
-export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner, { job, jobs, durations }: CiSlice): string[] {
+export function selectCiFiles(listing: readonly string[], project: CiProject, runner: CiRunner, slice: CiSlice): string[] {
+  const { job, jobs, durations } = slice;
   if (!Number.isSafeInteger(job) || !Number.isSafeInteger(jobs) || job < 1 || job > jobs) {
     throw new Error(`Invalid CI slice: ${job}/${jobs}`);
   }
   const listed = listing.map(file => file.replaceAll("\\", "/"));
-  const native = [...NATIVE_FILES, ...SERIAL_FILES];
-  const missing = native.filter(file => projectOf(file) === project && !listed.includes(file));
+  const missing = registered.filter(file => projectOf(file) === project && !listed.includes(file));
   if (missing.length > 0) throw new Error(`CI file lists name files Vitest does not list: ${missing.join(", ")}`);
-  if (runner === "windows") return windowsFiles(listed, native, project, jobs);
   const known = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const seconds = (file: string) => Math.max(0.1, durations[file] ?? known[Math.floor(known.length / 2)] ?? 1);
-  if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1];
-  const bin = balance(native, jobs, file => isSingleWorker(file) ? seconds(file) : seconds(file) / 2)[job - 1];
+  if (runner === "windows") return windowsFiles(listed, project, slice, seconds);
+  if (runner === "ubuntu") return balance(listed.filter(file => !registered.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1];
+  const bin = balance(registered, jobs, file => isWindowsProof(file) ? 0.1 : isSingleWorker(file) ? seconds(file) : seconds(file) / 2)[job - 1];
   const selected = runner === "serial" ? SERIAL_FILES : runner === "storage" ? SERIAL_STORAGE_FILES
     : NATIVE_FILES.filter(file => !SERIAL_STORAGE_FILES.includes(file));
   return bin.filter(file => projectOf(file) === project && selected.includes(file));
@@ -191,11 +202,13 @@ const vitestReportSchema = z.object({ testResults: z.array(z.object({
 })) });
 
 export function durationsFromReports(reports: readonly unknown[]): Record<string, number> {
-  const entries = reports.flatMap(report => vitestReportSchema.parse(report).testResults.map(({ name, startTime, endTime }) => {
+  const entries = reports.flatMap(report => vitestReportSchema.parse(report).testResults.flatMap(({ name, startTime, endTime }) => {
     const normalized = name.replaceAll("\\", "/");
     const root = normalized.lastIndexOf("/tests/");
     if (root < 0 || endTime < startTime) throw new Error(`Invalid CI timing for ${normalized}`);
-    return [normalized.slice(root + 1), Math.round((endTime - startTime) / 100) / 10] as const;
+    const file = normalized.slice(root + 1);
+    if (isWindowsProof(file) && !/^[A-Za-z]:\//u.test(normalized)) return [];
+    return [[file, Math.round((endTime - startTime) / 100) / 10] as const];
   }));
   const slowest = new Map<string, number>();
   for (const [file, seconds] of entries) slowest.set(file, Math.max(slowest.get(file) ?? seconds, seconds));

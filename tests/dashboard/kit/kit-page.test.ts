@@ -26,6 +26,13 @@ describe("KitPage — specimen sections", () => {
     assert.deepEqual([...doc.querySelectorAll("main > section")].map((s) => s.id), ids);
   });
 
+  it("anchors the progress caveat at the bottom of the display card", () => {
+    const caveat = [...doc.querySelectorAll("#display span")].find(node => node.textContent?.startsWith("The last bar is indeterminate"));
+    const base = caveat?.parentElement;
+    assert.ok(base && base.classList.contains("mt-auto"));
+    assert.ok(base === base.parentElement?.lastElementChild);
+  });
+
   for (const [id, heading] of SECTIONS) {
     it(`${id} renders its heading and at least one specimen`, () => {
       const section = doc.getElementById(id);

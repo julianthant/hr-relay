@@ -1,7 +1,8 @@
-import { LAUNCHER_STOP_MS, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
-import { forceLauncherStop } from "./launcher-stop.js";
+import { STOP_TIMEOUT_EXIT, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild } from "./windows-launch.js";
+import { forceDashboardStop, signalDashboard, stopDeadline, type Managed } from "./launcher-stop.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { parseArgs } from "node:util";
@@ -10,7 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   DEVELOPMENT_DEBUG_MIRROR_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, SEEDED_LAUNCH_ENV, readRuntimeProfile, RUNTIME_PROFILE_ENV,
-  readDisposableProfileWorkspace, windowsLocalApplicationData, workerBootstrapEnvironment,
+  readDisposableProfileWorkspace, workerBootstrapEnvironment,
 } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV, DashboardLaunchNonceSchema } from "../../src/backend/transports/http/frontend-owner.js";
 import { backendEntry, workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
@@ -24,14 +25,6 @@ import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profi
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const STARTUP_PROGRESS_MS = 30_000;
-
-interface Managed {
-  readonly name: string;
-  readonly child: ChildProcess;
-  closed: boolean;
-  signalSent?: NodeJS.Signals;
-}
-
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
@@ -52,7 +45,6 @@ function backendCommand(profile: RuntimeProfile, copySignin: DashboardLauncherOp
     ...(copySignin.fixtureWorkspace === undefined ? [] : [copySignin.fixtureWorkspace]),
     ...(copySignin.skipQueuedRestore ? ["--skip-queued-restore"] : [])];
 }
-
 function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.ProcessEnv | undefined {
   if (options.seeded === undefined) return undefined;
   const seeded = validateSeededLaunch(defineSeededLaunch(options.seeded));
@@ -61,9 +53,8 @@ function seededChildEnvironment(options: DashboardLauncherOptions): NodeJS.Proce
   }
   return { ...workerBootstrapEnvironment(), [RUNTIME_PROFILE_ENV]: options.profile ?? "development", [DISPOSABLE_PROFILE_WORKSPACE_ENV]: undefined,
     [SEEDED_LAUNCH_ENV]: JSON.stringify(seeded),
-    ...(process.platform === "win32" ? { LOCALAPPDATA: windowsLocalApplicationData() } : {}) };
+    ...(process.platform === "win32" ? { LOCALAPPDATA: checkedLocalAppData() } : {}) };
 }
-
 export async function launchDashboard(options: DashboardLauncherOptions): Promise<number> {
   if (options.mode === "web" || options.profile === undefined) return runDevDashboard(options);
   const ports = options.branch?.binding ?? runtimeProfiles[options.profile];
@@ -72,16 +63,19 @@ export async function launchDashboard(options: DashboardLauncherOptions): Promis
   try { return await runDevDashboard(options); }
   finally { await closeServer(lock); }
 }
-
 function frontendOwnerPath(options: DashboardLauncherOptions, profile: RuntimeProfile) {
   return options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard",
     profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
 }
 
+function launchWorkspace(options: DashboardLauncherOptions) {
+  return options.branch?.workspace ?? options.copySignin?.fixtureWorkspace ?? readDisposableProfileWorkspace();
+}
 function launchConfig(options: DashboardLauncherOptions) {
   const seededEnvironment = seededChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
   const profile = options.profile ?? readRuntimeProfile();
+  if (process.platform === "win32" && profile !== "production" && !seededEnvironment) checkedLocalAppData();
   const copySignin = options.copySignin;
   if (copySignin !== undefined && (profile !== "staging" && profile !== "development" || mode !== "dashboard")) {
     throw new Error("copy-signin-profile-refused");
@@ -90,8 +84,8 @@ function launchConfig(options: DashboardLauncherOptions) {
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
   const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
   if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
-  const workspace = options.branch?.workspace ?? copySignin?.fixtureWorkspace ?? readDisposableProfileWorkspace();
-  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace };
+  const workspace = launchWorkspace(options);
+  return { store: options.seeded?.storeDirectory, seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace };
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
@@ -125,13 +119,10 @@ type SessionConfig = ReturnType<typeof launchConfig> & {
   releaseSeeded: () => void;
   signals: EventEmitter;
 };
-
 class DashboardSession {
-  private readonly config: SessionConfig;
   private readonly managed: Managed[] = [];
-  private stopping = false;
-  private finished = false;
-  private deadline?: ReturnType<typeof setTimeout>;
+  private phase: "running" | "stopping" | "forcing" | "finished" = "running";
+  private cancelDeadline?: () => void;
   private result = 0;
   private forwardedSignal: NodeJS.Signals | undefined;
   private ready = false;
@@ -141,7 +132,7 @@ class DashboardSession {
   private readonly onTerminate = () => this.stop("SIGTERM", 0);
   private readonly onTerminalClose = () => this.stop("SIGHUP", 0);
 
-  constructor(config: SessionConfig) { this.config = config; }
+  constructor(private readonly config: SessionConfig) {}
 
   private stopProgress(): void {
     if (this.progress === undefined) return;
@@ -149,14 +140,14 @@ class DashboardSession {
     this.progress = undefined;
   }
 
-  private completeIfClosed(expired = false): void {
+  private finish(incomplete = false): void {
     const { signals, mode, frontendOwnerFile, launchNonce, writeError, releaseSeeded } = this.config;
-    if (this.finished || !this.stopping || !expired && !this.managed.every(item => item.closed)) return;
-    this.finished = true;
+    this.phase = "finished";
     signals.removeListener("SIGINT", this.onInterrupt);
     signals.removeListener("SIGTERM", this.onTerminate);
     for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.onTerminalClose);
-    clearTimeout(this.deadline);
+    this.cancelDeadline?.();
+    if (incomplete) return this.completion.resolve(STOP_TIMEOUT_EXIT);
     if (mode === "backend" && this.ready && !releaseFrontendOwner(frontendOwnerFile, launchNonce, writeError)) this.result = 1;
     try { releaseSeeded(); }
     catch {
@@ -166,44 +157,52 @@ class DashboardSession {
     this.completion.resolve(this.result);
   }
 
+  private completeIfClosed(): void {
+    if (this.phase === "stopping" && this.managed.every(item => item.closed)) this.finish();
+  }
+
+  private async expire(interrupt: boolean) {
+    this.result = 1;
+    this.phase = "forcing";
+    const outcome = await forceDashboardStop(this.managed, this.config, interrupt);
+    if (outcome === "incomplete") return this.finish(true);
+    if (process.platform !== "win32") return this.finish();
+    this.phase = "stopping";
+    this.completeIfClosed();
+  }
+
   private stop(signal: NodeJS.Signals, code: number): void {
-    if (this.stopping) return;
-    this.stopping = true;
+    if (this.phase !== "running") return;
+    this.phase = "stopping";
     this.result = code;
     this.forwardedSignal = signal;
-    this.deadline = setTimeout(() => {
-      this.result = 1;
-      const { marker, workspace, profile, seededEnvironment, writeError } = this.config;
-      const open = this.managed.filter(item => !item.closed);
-      const backend = seededEnvironment ? undefined : open.find(item => item.name === "bff")?.child;
-      void forceLauncherStop(open.map(item => item.child), backend, { marker, workspace, profile }, message => writeError(`${message}\n`))
-        .finally(() => this.completeIfClosed(true));
-    }, LAUNCHER_STOP_MS);
+    const { signals, store } = this.config;
+    this.cancelDeadline = stopDeadline(store === undefined ? [signals, process] : [signals], interrupt => this.expire(interrupt));
     this.stopProgress();
-    for (const item of this.managed) {
-      const { child, closed } = item;
-      if (!closed && child.exitCode === null && child.signalCode === null && child.kill(signal)) item.signalSent = signal;
-    }
+    signalDashboard(this.managed, signal, this.config.profile);
     this.completeIfClosed();
   }
 
   private launch(name: string, args: readonly string[], { ipc = false, command = process.execPath } = {}): ChildProcess {
     const { childEnvironment, writeError } = this.config;
-    const child = spawn(command, args, {
+    const owned = command === process.execPath && this.config.profile !== "production";
+    const child = spawnDevelopmentChild(command, args, {
       cwd: repositoryRoot,
       stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit",
       env: childEnvironment,
-    });
+    }, owned);
     const item: Managed = { name, child, closed: false };
     this.managed.push(item);
     child.on("error", (error) => {
-      writeError(`[dashboard] could not start ${name}: ${error.message}\n`);
-      if (this.stopping) this.result = 1;
+      if (process.platform !== "win32" || child.pid === undefined && this.phase === "running") {
+        writeError(`[dashboard] could not start ${name}: ${error.message}\n`);
+      }
+      if (this.phase !== "running") this.result = 1;
       else this.stop("SIGTERM", 1);
     });
     child.on("exit", (code, signal) => {
-      if (this.finished) return;
-      if (!this.stopping) {
+      if (this.phase === "finished") return;
+      if (this.phase === "running") {
         const how = signal === null ? `exit code ${String(code)}` : `signal ${signal}`;
         writeError(`\n[dashboard] ${name} stopped (${how}); stopping the rest.\n`);
         this.stop("SIGTERM", code ?? 1);
@@ -213,7 +212,7 @@ class DashboardSession {
         else if (signal !== null && signal !== this.forwardedSignal) this.result = 1;
       }
     });
-    child.on("close", () => {
+    onDevelopmentChildClose(child, () => {
       item.closed = true;
       this.completeIfClosed();
     });
@@ -236,7 +235,7 @@ class DashboardSession {
     const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.seeded !== undefined
       ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], { ipc: true });
     this.progress = setInterval(() => {
-      if (this.stopping || this.ready) return;
+      if (this.phase !== "running" || this.ready) return;
       writeError("[dashboard] still starting (preparing saved data)...\n");
     }, STARTUP_PROGRESS_MS);
     backend.on("message", (message: unknown) => this.handleMessage(message));
@@ -245,7 +244,7 @@ class DashboardSession {
 
   private handleMessage(message: unknown) {
     const { copySignin } = this.config;
-    if (this.stopping || message === null || typeof message !== "object" || !("type" in message)) return;
+    if (this.phase !== "running" || message === null || typeof message !== "object" || !("type" in message)) return;
     if (copySignin !== undefined && message.type === "relay-copy-signin-phone") {
       copySignin.phone();
       return;

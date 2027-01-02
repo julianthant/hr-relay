@@ -20,6 +20,16 @@ window.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.
+- On Windows the packaged shell starts `node/node.exe` from the app resources. It passes
+  `LOCALAPPDATA` to the backend so it can open `%LOCALAPPDATA%\Relay`. The window keeps its
+  data, session and backend log in the `electron` folder there. Relay needs an existing folder
+  on a local drive and refuses a `--user-data-dir` override. If a program file is missing,
+  startup stops. The [Windows launcher](../guides/windows.md) still opens the dashboard in Edge.
+- In the installed Windows app, **Close** minimizes Relay to the taskbar. Runs continue even
+  if the tray icon disappears. Select Relay on the taskbar, click its tray icon or start Relay
+  again to reopen the same window. To stop Relay, choose **File** → **Quit Relay** in the
+  window or **Quit Relay** from the tray menu. If a run is active, choose **Quit** to stop
+  after the current step or **Cancel** to keep working.
 - On a Mac the window has no separate title bar. The window buttons sit at the top of the
   sidebar, and the empty parts along the top of the window drag it. Collapse the sidebar to hide it
   completely. Move the pointer to the left edge of the window to see it again, or select the

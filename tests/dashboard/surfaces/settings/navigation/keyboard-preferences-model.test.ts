@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { afterEach,describe,it,vi } from 'vitest';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { DEFAULT_SHORTCUT_PREFERENCES,ShortcutRefusedError,shortcutActionForEvent,shortcutChord,validateShortcutPreferences } from '../../../../../src/dashboard/surfaces/settings/navigation/keyboard-preferences-model.js';
+import { DEFAULT_SHORTCUT_PREFERENCES, ShortcutRefusedError, shortcutActionForEvent, shortcutChord,
+  validateShortcutPreferences, shortcutHint } from '../../../../../src/dashboard/surfaces/settings/navigation/keyboard-preferences-model.js';
 
 describe('Relay presentation models', () => {
   it('uses customized bindings and rejects collisions and reserved number shortcuts', () => {
@@ -45,4 +46,36 @@ it.each(["custom", "malformed"])('never adopts or rewrites origin-wide keyboard 
   const reads = vi.spyOn(Storage.prototype, "getItem"); const writes = vi.spyOn(Storage.prototype, "setItem");
   assert.deepEqual(await readStoredPreferences(), DEFAULT_SHORTCUT_PREFERENCES);
   assert.equal(reads.mock.calls.length, 0); assert.equal(writes.mock.calls.length, 0);
+});
+
+it.each(['Win32', 'MacIntel'])('uses only active keys for hints and dispatch on %s', platform => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+  const windows = platform === 'Win32';
+  const preferences = validateShortcutPreferences({ ...DEFAULT_SHORTCUT_PREFERENCES, bindings: {
+    ...DEFAULT_SHORTCUT_PREFERENCES.bindings, start: ['Ctrl+PageUp', 'Ctrl+/'], search: ['Meta+w', '/'], assistant: ['Meta+j', 'Meta+b'],
+  } });
+  assert.equal(shortcutHint(preferences, 'start'), windows ? 'Ctrl+/' : '⌃PAGEUP');
+  assert.equal(shortcutHint(preferences, 'search'), windows ? '/' : '⌘W');
+  assert.equal(shortcutHint(preferences, 'assistant'), windows ? 'Ctrl+B' : '⌘J');
+  const key = (key: string, shiftKey = false) => new KeyboardEvent('keydown', { key, ctrlKey: true, shiftKey });
+  assert.equal(shortcutActionForEvent(key('/'), preferences), 'start');
+  assert.equal(shortcutActionForEvent(key('/', true), preferences), windows ? 'start' : undefined);
+  assert.equal(shortcutActionForEvent(key('/', true), DEFAULT_SHORTCUT_PREFERENCES), windows ? 'assistant' : undefined);
+  assert.equal(shortcutActionForEvent(key('PageUp'), preferences), windows ? undefined : 'start');
+  assert.equal(shortcutActionForEvent(key('b'), preferences), windows ? 'assistant' : undefined);
+  const explicit = { ...preferences, bindings: { ...preferences.bindings, attention: ['Ctrl+Shift+/'] } };
+  assert.equal(shortcutActionForEvent(key('/', true), explicit), 'attention');
+  assert.equal(shortcutActionForEvent({ key: 'r', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    getModifierState: name => name === 'AltGraph' }, DEFAULT_SHORTCUT_PREFERENCES), windows ? undefined : 'start');
+});
+
+it.each(['Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'])('keeps Windows text navigation with %s in the editor', key => {
+  vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  for (const shiftKey of [false, true]) {
+    const event = { key, ctrlKey: true, shiftKey, metaKey: false, altKey: false };
+    const assistant = ['Meta+' + (shiftKey ? 'Shift+' : '') + key];
+    const preferences = { ...DEFAULT_SHORTCUT_PREFERENCES, bindings: { ...DEFAULT_SHORTCUT_PREFERENCES.bindings, assistant } };
+    assert.equal(shortcutActionForEvent(event, preferences), 'assistant');
+    assert.equal(shortcutActionForEvent({ ...event, target: document.createElement('textarea') }, preferences), undefined);
+  }
 });

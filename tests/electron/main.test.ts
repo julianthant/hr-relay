@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
+import { text } from "node:stream/consumers";
+import { finished } from "node:stream/promises";
 import { afterEach, expect, it, vi } from "vitest";
 
 const OWN_DATA = join(tmpdir(), "own-window");
@@ -131,6 +133,22 @@ it("starts the checkout sidecar from the locked selection and releases its pin o
   expect(remove).not.toHaveBeenCalled();
   child.emit("exit", 1, null);
   expect(remove).toHaveBeenCalledExactlyOnceWith("shell-pin", { force: true });
+});
+
+it("reports a crash immediately and logs trailing output until the backend pipes close", async () => {
+  const { child, log, loadURL } = await shell();
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  child.emit("exit", 1, null);
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend stopped unexpectedly.");
+  expect(log.writableEnded).toBe(false);
+  child.stdout.end("last output\n");
+  await finished(child.stdout);
+  child.stderr.end("last diagnostic\n");
+  await finished(child.stderr);
+  child.emit("close", 1, null);
+  expect(log.writableEnded).toBe(true);
+  expect(await text(log)).toBe("backend exited with code 1\nlast output\nlast diagnostic\n");
+  expect(loadURL).toHaveBeenCalledTimes(2);
 });
 
 it("replays a spawn failure raised before the backend watcher attaches", async () => {

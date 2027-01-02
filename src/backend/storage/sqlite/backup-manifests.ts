@@ -1,4 +1,8 @@
-import { dirname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { close, createReadStream, open, read } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { retainAuthoritySourceClosure } from "../source-closure.js";
+import { basename, dirname, join, resolve } from "node:path";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { readPrivateFile } from "../configuration/credential-safe-file.js";
@@ -11,6 +15,68 @@ import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 import { StoppedAuthorityBackupManifestSchema, type AuthorityBackupManifest, type StoppedAuthorityBackupManifest } from "./recovery-contracts.js";
 
 export const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
+
+export function assertWindowsBackupSelfContained(path: string): void {
+  if (process.platform === "win32" && sqliteCompanions.some(suffix => fileStatus(path + suffix, true) !== undefined)) {
+    throw new Error("windows-backup-stage-changed");
+  }
+}
+
+export function backupManifestToken(path: string) {
+  return /^authority-g\d+-\d+-([a-f0-9-]{36})(?:\.shutdown)?\.sqlite\.manifest\.json(?:\.retiring)?$/iu.exec(basename(path))?.[1].toLowerCase();
+}
+
+export function backupCounts(path: string): boolean {
+  if (process.platform !== "win32") return true;
+  const token = backupManifestToken(path);
+  return !token || fileStatus(join(dirname(path), ".authority-" + token + ".attempt"), true) === undefined;
+}
+
+class WindowsBackupPendingError extends Error {
+  override readonly name = "WindowsBackupPendingError";
+}
+
+export function requireCompletedBackup(path: string) {
+  if (!backupCounts(path)) throw new WindowsBackupPendingError("windows-backup-pending");
+}
+
+export function publishedBackup<T extends { backupFileName: string }>(path: string, manifest: T): T {
+  if (process.platform !== "win32") return manifest;
+  const expected = manifest.backupFileName + ".manifest.json";
+  const token = backupManifestToken(expected);
+  if (token ? basename(path) !== expected : /\.shutdown\.sqlite$/iu.test(manifest.backupFileName)) {
+    throw new WindowsBackupPendingError("windows-backup-pending");
+  }
+  requireCompletedBackup(path);
+  return manifest;
+}
+
+export async function sha256File(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  if (process.platform !== "win32") {
+    await pipeline(createReadStream(path), hash);
+    return hash.digest("hex");
+  }
+  let failure: { descriptor: number; error: Error } | undefined;
+  const closeStream = (descriptor: number, done: (error: Error | null) => void) => {
+    close(descriptor, error => {
+      if (error) failure = { descriptor, error };
+      done(error);
+    });
+  };
+  const stream = createReadStream(path, { fs: { open, read, close: closeStream } });
+  const closed = new Promise<void>(resolve => { stream.once("close", resolve); });
+  let primary: { error: unknown } | undefined;
+  try { await pipeline(stream, hash); }
+  catch (error) { primary = { error }; }
+  await closed;
+  if (failure) {
+    const errors = primary && primary.error !== failure.error ? [primary.error, failure.error] : [failure.error];
+    throw retainAuthoritySourceClosure(errors, { descriptor: { descriptor: failure.descriptor } });
+  }
+  if (primary) throw primary.error;
+  return hash.digest("hex");
+}
 
 export function expectedBackupLogs(manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">) {
   if (manifest.logFiles === undefined && manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION) throw new Error("backup-log-files-required");
@@ -49,6 +115,7 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
   const file = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
   if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
   const manifest = parseCurrentBackupManifest(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  publishedBackup(manifestPath, manifest);
   const expected = admission.upgrade.authorityBackupExpectedSource();
   assertExpectedBackupSource(expected, manifest);
   if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) throw new Error("profile-maintenance-backup-source-mismatch");
@@ -60,6 +127,7 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
       || privateFileNumber(status.size) !== byteSize
       || (rule === "owner" && sqliteCompanions.some(suffix => fileStatus(path + suffix, true) !== undefined))) throw new Error("profile-maintenance-backup-identity-invalid");
   }
+  assertWindowsBackupSelfContained(backupPath);
   return Object.freeze({ manifestPath, backupPath, manifest, files: members.map(member => member.path) });
 }
 

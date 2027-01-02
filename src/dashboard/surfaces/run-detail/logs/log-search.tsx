@@ -1,3 +1,4 @@
+import { nativeModifier } from "../../../lib/keyboard.js";
 import { useCallback, useRef } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
@@ -14,6 +15,7 @@ export function LogSearch({ tools, onClose }: { tools: LogTools; onClose: () => 
   const blocked = tools.searchBlocked;
   const none = tools.query.trim() !== "" && tools.total === 0;
   return <div role="search" className={cn("absolute right-4 top-full mt-1.5 w-88 max-w-[calc(100%-32px)] rounded-full", dsElev.mid, dsLayer.sticky)} onKeyDownCapture={event => {
+    if (nativeModifier(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

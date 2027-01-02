@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { it, vi } from "vitest";
+import { it, onTestFinished, vi } from "vitest";
 import { typeDateKeys } from "../../../support/helpers/dashboard/date-keys.js";
 import { JOB_END_DATE, savedJobEndDate } from "./settings.editor-harness.js";
 
@@ -84,13 +84,19 @@ it.each([
   assert.deepEqual([sent().slice(1), shown()], [[{ [JOB_END_DATE]: { set: "06/02/2027" } }], "06/02/2027"]);
 });
 
-it("does not send a job-end date taken back with Ctrl+Z when the field is left", async () => {
+it.each([
+  { platform: "MacIntel", shortcut: "Cmd+Z", modifier: { metaKey: true } },
+  { platform: "MacIntel", shortcut: "Ctrl+Z", modifier: { ctrlKey: true } },
+  { platform: "Win32", shortcut: "Ctrl+Z", modifier: { ctrlKey: true } },
+])("does not send a job-end date taken back with $shortcut on $platform when the field is left", async ({ platform, modifier }) => {
+  const system = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  onTestFinished(() => system.mockRestore());
   const { part, shown, sent } = await savedJobEndDate("06/19/2027");
   vi.useFakeTimers();
   await typeDateKeys(part("day"), ["2", "0"], false);
   assert.equal(shown(), "06/20/2027");
   await act(async () => {
-    part("day").dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    part("day").dispatchEvent(new KeyboardEvent("keydown", { key: "z", ...modifier, bubbles: true, cancelable: true }));
   });
   assert.equal(shown(), "06/19/2027");
   await typeDateKeys(part("day"), []);

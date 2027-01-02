@@ -21,6 +21,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/browser-owner.ts` | Builds the expected browser owner argument and starts a detached process that ignores SIGTERM for forced-stop tests. |
 | `helpers/owned-child.ts` | Owns the direct child and its POSIX group. Descendants that leave the group or start a new session are outside its scope. Release requires proof the group is gone and time left on the deadline. |
 | `helpers/owned-child-deadline.ts` | Runs one step of the owned child until its deadline and aborts it when the deadline passes. |
+| `helpers/windows-job-request.ts` | Starts and cleans up Windows job fixtures and checks worker replies. |
+| `helpers/windows-browser-peer.ts` | Connects two worker peers to a shared browser and checks their tabs. |
+| `processes/windows-job.ts` | Runs the Windows job tests’ child processes, including workers and browser launchers. |
 | `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
 | `helpers/separations-journey-ucpath.ts` | Fake UCPath for Separations journeys. It keeps its transactions and submit clicks in control files, so a restarted dashboard process reads the same state, and it can lose one submit. |
 | `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
@@ -151,6 +154,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/roster-conflict-run.ts` | the Onboarding run the browser gallery shows waiting on two roster rows that disagree, with its real stages, the same run when both rows share a row number, the same run when several values differ, and the same run waiting on four rows |
 | `helpers/exact-file-metadata.ts` | deferred Linux filesystem metadata overrides that inject exact high IDs into real file operations; restore before fixture cleanup |
 | `helpers/windows-private-path-fixture.ts` | deferred owned Windows private directory and DACL-only synthetic ACL mutation |
+| `helpers/windows-profile-template.ts` | Creates and closes one synthetic Windows profile per suite, then admits a fresh copy of that seed for each test case. |
+| `helpers/windows-runtime-job.ts` | Assigns staged Windows probes and IPC children to a job and confirms all descendants have exited before cleanup. |
 | `helpers/admission-fixture.ts` | admission fixture |
 | `helpers/fixture-onboarding.ts` | synthetic profile onboarding and sign-in |
 | `helpers/credential-keychain-fake.ts` | process-local fake keychain and child custody snapshots |

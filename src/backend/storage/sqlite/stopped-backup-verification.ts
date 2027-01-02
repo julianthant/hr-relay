@@ -8,7 +8,10 @@ import { descriptorStatus, fileStatus, privateFileNumber } from "../file-identit
 import { privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
 import { assertBackupLogFiles, inspectVerifiedBackupCopyReadOnly } from "./backup-inspection.js";
-import { assertBackupInspection, assertExpectedBackupSource, backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest } from "./backup-manifests.js";
+import {
+  assertBackupInspection, assertExpectedBackupSource, assertWindowsBackupSelfContained,
+  backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest, publishedBackup,
+} from "./backup-manifests.js";
 import { authoritySourceDatabaseIdentity, type AuthorityBackupExpectedSource } from "./database-identity.js";
 import { createReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
 import { UnboundPredecessorBackupManifestSchema, type StoppedAuthorityBackupManifest } from "./recovery-contracts.js";
@@ -72,10 +75,12 @@ export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmissi
   if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
   const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
   const manifest = expected.kind === "profile" ? parseCurrentBackupManifest(value) : UnboundPredecessorBackupManifestSchema.parse(value);
+  publishedBackup(manifestPath, manifest);
   assertExpectedBackupSource(expected, manifest);
   if (expected.kind === "profile" && manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) throw new Error("profile-maintenance-backup-source-mismatch");
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   assertPath(backupPath);
+  assertWindowsBackupSelfContained(backupPath);
   if (manifest.manifestVersion === 4) {
     if (manifest.logFiles !== undefined) backupLogPaths(backupPath).forEach(assertPath);
     assertBackupLogFiles(backupPath, expectedBackupLogs(manifest));
@@ -106,5 +111,6 @@ function verifySnapshot(admission: RuntimeAdmission, expected: AuthorityBackupEx
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures, "authority-backup-validation-failed", { cause: failures[0] });
   if (result === undefined) throw new Error("authority-backup-result-missing");
+  assertWindowsBackupSelfContained(backupPath);
   return result;
 }

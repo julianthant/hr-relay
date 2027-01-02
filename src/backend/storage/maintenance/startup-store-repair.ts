@@ -13,6 +13,8 @@ import { AuthorityFormatUnsupportedError } from "../sqlite/authority-errors.js";
 import { reconcileStartupAuthorityStages } from "../sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
+import { WindowsQueryCloseError } from "./windows-query-host.js";
+import { withWindowsBackupCustody } from "./windows-backup-custody.js";
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import {
@@ -84,6 +86,11 @@ function holdRepairFailure(context: StartupRun, profileId: string, error: unknow
   logHeldPerson(context, refusal, "profile-startup-repair");
 }
 
+function deferBackupCleanup(error: unknown) {
+  if (process.platform !== "win32" || hasUnprovedSourceClosure(error)) throw error;
+  process.stderr.write("[dashboard] Backup clean-up is not finished. Relay will try again.\n");
+}
+
 async function inspectProfiles(context: StartupRun) {
   const { dependencies, workspace, lifetime, clock, standings } = context;
   const { withStoppedMachineStorage } = dependencies;
@@ -91,26 +98,30 @@ async function inspectProfiles(context: StartupRun) {
     profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }),
     repairBeforeStartupConversion(context));
   let repaired = takeCanonicalCredentialStartupStageRepairs(lifetime);
-  const reconcileStages = (machine: RuntimeAdmission, profileId: string) => {
-    const operation = machine.machine.maintenanceOperation();
-    repaired += reclaimStartupArtifactStages(machine, profileId, operation);
-    repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
-  };
+  const reconcileStages = (machine: RuntimeAdmission, profileId: string) =>
+    withWindowsBackupCustody(machine, profileId, async () => {
+      const operation = machine.machine.maintenanceOperation();
+      repaired += reclaimStartupArtifactStages(machine, profileId, operation);
+      repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
+    }).catch((error: unknown) => {
+      if (!(error instanceof WindowsQueryCloseError)) throw error;
+      deferBackupCleanup(error);
+    });
   for (const profileId of profiles) {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async machine => {
         logStartupUpgradeStage(workspace, clock, "inspection");
-        if (!maintenanceCustodyAvailable() && hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
+        if (process.platform !== "win32" && !maintenanceCustodyAvailable() && hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
-        reconcileStages(machine, profileId);
+        await reconcileStages(machine, profileId);
         inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()));
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
       try {
         await repairRegisteredPerson(context, profileId, error);
-        await withStoppedMachineStorage(workspace, lifetime, async machine => { reconcileStages(machine, profileId); });
+        await withStoppedMachineStorage(workspace, lifetime, machine => reconcileStages(machine, profileId));
       }
       catch (repair) {
         holdRepairFailure(context, profileId, error, repair);
@@ -136,10 +147,18 @@ export async function prepareStartupUpgrades(context: StartupRun) {
   const profiles = await inspectProfiles(context);
   const registered = profiles.filter(profileId => !isStartupHeld(standings, profileId));
   const pendingLogouts = await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-    for (const profileId of registered) if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
-      assertMaintenanceCustodyAvailable("backup-retirement");
-      const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation()); owned.push(admission);
-      await resumeShutdownBackupRetirement(admission, clock);
+    for (const profileId of registered) {
+      try {
+        if (!hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) continue;
+        const resume = () => {
+          assertMaintenanceCustodyAvailable("backup-retirement");
+          const admission = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+          owned.push(admission);
+          return resumeShutdownBackupRetirement(admission, clock);
+        };
+        if (process.platform === "win32") await withWindowsBackupCustody(machine, profileId, resume);
+        else await resume();
+      } catch (error) { deferBackupCleanup(error); }
     }
     return machine.machine.requiresFlatStoreMigration() ? [] : machine.profiles.readPendingLogoutProfileIds();
   });

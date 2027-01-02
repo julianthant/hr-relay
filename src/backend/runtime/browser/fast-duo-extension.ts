@@ -5,12 +5,15 @@ import { fileStatus, privateFileNumber } from "../../storage/file-identity.js";
 import { privatePathRejects } from "../../storage/private-path.js";
 import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync, type Stats, type BigIntStats } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
 declare const RELAY_PACKAGED_FAST_DUO_DIGESTS: Readonly<Partial<Record<string, string>>> | undefined;
 
 class FastDuoExtensionError extends Error {
-  constructor() { super("Fast Duo extension files are unavailable or unsafe."); this.name = "FastDuoExtensionError"; }
+  constructor(options?: ErrorOptions) {
+    super("Fast Duo extension files are unavailable or unsafe.", options);
+    this.name = "FastDuoExtensionError";
+  }
 }
 
 const WORKFLOW_EXTENSION_FILES = ["workflow-manifest.json", "LICENSE", "THIRD_PARTY_NOTICES.md", "src/workflow-background.js",
@@ -51,18 +54,41 @@ function verifyExtensionFile(path: string, descriptor: number, before: Stats | B
   } finally { closeSync(check); }
 }
 
+function prepareExtension(sourceRoot: string, destination: string) {
+  if (process.platform !== "win32") {
+    mkdirSync(join(destination, "src", "icons"), { recursive: true, mode: 0o700 });
+    return;
+  }
+  for (const directory of [sourceRoot, dirname(destination)]) {
+    if (privatePathRejects(directory, fileStatus(directory), "directory-0700")) throw new FastDuoExtensionError();
+  }
+  for (const directory of [destination, join(destination, "src"), join(destination, "src", "icons")]) {
+    try {
+      mkdirSync(directory);
+    } catch (cause) {
+      throw new FastDuoExtensionError({ cause });
+    }
+    if (privatePathRejects(directory, fileStatus(directory), "directory-0700")) throw new FastDuoExtensionError();
+  }
+}
+
+function packagedExtension(sourceRoot: string) {
+  if (typeof RELAY_PACKAGED_FAST_DUO_DIGESTS === "undefined") return undefined;
+  if (process.platform === "win32" || sourceRoot === resolve(import.meta.dirname, "../../../../fast-duo")) return RELAY_PACKAGED_FAST_DUO_DIGESTS;
+  return undefined;
+}
+
 export function stageFastDuoExtension(sourceRoot: string, destination: string, mode: typeof PROFILE_ENROLLMENT_EXTENSION_MODE | "workflow"): void {
   if (realpathSync(sourceRoot) !== sourceRoot) throw new FastDuoExtensionError();
-  const packagedDigests = typeof RELAY_PACKAGED_FAST_DUO_DIGESTS !== "undefined"
-    && sourceRoot === resolve(import.meta.dirname, "../../../../fast-duo") ? RELAY_PACKAGED_FAST_DUO_DIGESTS : undefined;
-  mkdirSync(join(destination, "src", "icons"), { recursive: true, mode: 0o700 });
+  const packagedDigests = packagedExtension(sourceRoot);
+  prepareExtension(sourceRoot, destination);
   for (const name of mode === PROFILE_ENROLLMENT_EXTENSION_MODE ? RELAY_EXTENSION_FILES : WORKFLOW_EXTENSION_FILES) {
     const path = join(sourceRoot, name);
     if (realpathSync(path) !== path) throw new FastDuoExtensionError();
     const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const before = descriptorStat(descriptor);
-      const unsafe = packagedDigests === undefined ? privatePathRejects(path, before, "group-write") : (Number(before.mode) & 0o022) !== 0;
+      const unsafe = packagedDigests === undefined || process.platform === "win32" ? privatePathRejects(path, before, "group-write") : (Number(before.mode) & 0o022) !== 0;
       if (!before.isFile() || !singleLink(before.nlink) || unsafe) throw new FastDuoExtensionError();
       const bytes = readFileSync(descriptor);
       const digest = hash(bytes);

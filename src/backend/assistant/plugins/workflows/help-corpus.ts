@@ -65,8 +65,8 @@ export const helpTopics: readonly Topic[] = [
       "shows its own Stop control in the chat." },
   { title: "Keyboard shortcuts", source: "Settings → Keyboard",
     terms: "keyboard shortcut shortcuts hotkey keybind open assistant command j change send shortcut",
-    detail: `Open Settings → Keyboard (under Help) to search, edit or reset shortcuts including Search (${SEARCH_KEY}), Start run (${START_KEY}), Open assistant ` +
-      `(Command-J when unclaimed) and Send shortcut. The Assistant launcher tooltip shows the assigned shortcut.` },
+    detail: `Open Settings → Keyboard (under Help) to search, edit or reset shortcuts including Search (${SEARCH_KEY}), Start run (${START_KEY}), Open assistant and Send shortcut. ` +
+      `Assistant defaults to Command-J on Mac and Ctrl+/ on Windows. Its tooltip shows the active shortcut.` },
   { title: "ChatGPT and model settings", source: "Settings → General → Assistant",
     terms: "settings general chatgpt account openai api key subscription access model effort assistant model",
     detail: `In Settings → General → Assistant, connect or disconnect your ChatGPT account and choose the Connection (Subscription, or API key when available on ` +

@@ -8,6 +8,7 @@ import type { Clock } from "../../../rules/time/clock.js";
 import type { withStagedHistory } from "./isolated-history-import.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { isolatedBackupScratchRoot, withUpgradedBackupCopy } from "../sqlite/backup-inspection.js";
+import { publishedBackup } from "../sqlite/backup-manifests.js";
 import { readVerifiedBackupManifestAtPath } from "../sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
@@ -22,7 +23,8 @@ const NewerBackupManifestSchema = z.strictObject({ ...AuthorityBackupManifestSch
 const ImportBackupManifestSchema = AuthorityBackupManifestSchema.or(NewerBackupManifestSchema);
 
 export function parseIsolatedImportBackupManifest(manifestPath: string) {
-  return ImportBackupManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+  const manifest = ImportBackupManifestSchema.parse(JSON.parse(readFileSync(manifestPath, "utf8")));
+  return publishedBackup(manifestPath, manifest);
 }
 
 export class IsolatedLibraryImportRefusedError extends Error {

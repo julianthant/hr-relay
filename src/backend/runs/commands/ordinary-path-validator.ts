@@ -1,5 +1,8 @@
 import { lstatSync,readFileSync } from "node:fs";
-import { dirname,isAbsolute,join,resolve,sep } from "node:path";
+import { dirname,isAbsolute,join,parse,resolve,sep } from "node:path";
+import { privatePathRejects } from "../../storage/private-path.js";
+import { windowsLocalDrive } from "../../storage/windows-private-path.js";
+import { fileStatus } from "../../storage/file-identity.js";
 import type { Config } from "../../../models/config/schema.js";
 
 type PathKey = "paths.browserProfileRoot" | "paths.duoCredential" | "paths.duoExtensionDir";
@@ -17,6 +20,7 @@ function fail(key: PathKey, reason: string): never {
 
 function requiredPath(key: PathKey, path: string): void {
   if (!isAbsolute(path) || resolve(path) !== path || path === sep) fail(key, "canonical-absolute-path-required");
+  if (process.platform === "win32") return windowsExtensionDirectory(key, path);
   for (let cursor = dirname(path); cursor !== dirname(cursor); cursor = dirname(cursor)) {
     try {
       if (lstatSync(cursor).isSymbolicLink()) fail(key, "symlink-ancestor");
@@ -24,6 +28,19 @@ function requiredPath(key: PathKey, path: string): void {
       if (error instanceof OrdinaryPathValidationError) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") fail(key, "parent-unavailable");
     }
+  }
+}
+
+function windowsExtensionDirectory(key: PathKey, path: string): void {
+  const root = parse(path).root;
+  if (!/^[a-z]:\\$/iu.test(root) || path === root || path.slice(2).includes(":")) fail(key, "canonical-absolute-path-required");
+  try {
+    if (!windowsLocalDrive(root)) fail(key, "local-drive-required");
+    const directory = fileStatus(path);
+    if (!directory.isDirectory() || privatePathRejects(path, directory, "directory-0700")) fail(key, "owned-nonwritable-directory-required");
+  } catch (error) {
+    if (error instanceof OrdinaryPathValidationError) throw error;
+    fail(key, "directory-unavailable");
   }
 }
 
@@ -45,11 +62,12 @@ function ownedDirectory(key: PathKey, path: string, allowMissing: boolean): bool
 function validateExtension(path: string): void {
   const key = "paths.duoExtensionDir";
   requiredPath(key, path);
-  ownedDirectory(key, path, false);
+  if (process.platform !== "win32") ownedDirectory(key, path, false);
   const manifestPath = join(path, "workflow-manifest.json");
   try {
-    const metadata = lstatSync(manifestPath);
+    const metadata = fileStatus(manifestPath);
     if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > 64_000) fail(key, "unpacked-manifest-required");
+    if (process.platform === "win32" && privatePathRejects(manifestPath, metadata, "group-write")) fail(key, "unpacked-manifest-required");
     const manifest: unknown = JSON.parse(readFileSync(manifestPath, "utf8"));
     if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)
       || Reflect.get(manifest, "manifest_version") !== 3

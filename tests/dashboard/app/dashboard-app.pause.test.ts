@@ -56,6 +56,24 @@ async function mount(pause: "running" | "pause-pending" | "paused" = "running", 
   };
 }
 
+it("requests Windows quit only for unused Ctrl+Q", async () => {
+  const system = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  const f = await mount();
+  try {
+    for (const shiftKey of [true, false]) {
+      const key = new KeyboardEvent("keydown", { key: "q", ctrlKey: true, shiftKey, cancelable: true });
+      if (!shiftKey) key.preventDefault();
+      await act(async () => { window.dispatchEvent(key); });
+      assert.ok(!document.querySelector('[role="dialog"]'));
+    }
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", ctrlKey: true, cancelable: true })); });
+    assert.ok(f.button("Keep working"));
+  } finally {
+    system.mockRestore();
+    await f.close();
+  }
+});
+
 it("keyboard quit confirms without a run list and retains an uncertain request without a second dispatch", async () => {
   const f = await mount();
   try {

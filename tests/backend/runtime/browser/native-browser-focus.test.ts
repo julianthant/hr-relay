@@ -56,11 +56,14 @@ it("foregrounds the owned Windows process and preserves the original Relay windo
   const relay = await focus.captureRelay(); assert.ok(relay);
   assert.deepEqual(relay, { platform: "win32", processId: 72, windowHandle: "8192", workArea: { left: 0, top: 0, width: 1600, height: 950 } });
   await focus.show(owned.context, owned.page); await focus.returnToRelay(relay);
-  assert.ok(calls.every(call => call.file === "powershell.exe"));
+  assert.ok(calls.every(call => call.file === "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
   assert.match(calls[1].args[3], /\$relayProcessId = 421321/u);
   assert.match(calls[2].args[3], /\$relayProcessId = 72/u);
   assert.ok(calls[2].args[3].includes("[IntPtr]::new([long]'8192')"));
-  assert.deepEqual(owned.calls, ["SystemInfo.getProcessInfo", "detach"]);
+  for (const call of calls.slice(1)) {
+    assert.match(call.args[3], /GetForegroundWindow\(\) -ne \$relayWindowHandle/u);
+  }
+  assert.deepEqual(owned.calls, ["SystemInfo.getProcessInfo", "detach", "Browser.getWindowForTarget", "Browser.setWindowBounds", "Page.bringToFront", "window-detach"]);
 });
 
 it("uses the JXA property bridge for unhide before activating and verifying the owned app", async () => {

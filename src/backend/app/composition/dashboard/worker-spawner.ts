@@ -1,10 +1,12 @@
 import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
+import { backendEntry } from "../../host/backend-entry.js";
+import { createWindowsJob, spawnInWindowsJob } from "../../../runtime/windows-job.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import { connectWorkflowBrowserChild, type createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
 import { createIpcRouter, createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../runtime/workers/worker-ipc-router.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, type WorkerLogAck } from "../../../runtime/workers/worker-messages.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
-import { reconcileExitEffects } from "../../../runtime/workers/worker-pool-settlement.js";
+import { reconcileExitEffects, reconcileWorkerLog } from "../../../runtime/workers/worker-pool-settlement.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
@@ -56,16 +58,28 @@ export function profileCleanup(input: WorkerPoolCompositionInput, { profileId, c
   return { settleProfiles, removeProfiles };
 }
 
+export function spawnWorkerProcess(request: WorkerSpawnRequest) {
+  const spawn = (args: readonly string[]) => spawnChildProcess(request.command, args, {
+    cwd: request.cwd,
+    env: request.environment,
+    stdio: process.platform === "win32" ? ["inherit", "inherit", "inherit", "ipc", "pipe"] : ["inherit", "inherit", "inherit", "ipc"],
+  });
+  if (process.platform === "win32") {
+    const preload = backendEntry(new URL("../../host/windows-worker-job.js", import.meta.url));
+    return spawnInWindowsJob(createWindowsJob(), () => spawn([`--import=${preload.href}`, ...request.args]), "worker");
+  }
+  const child = spawn(request.args);
+  const kill: WorkerProcessPort["kill"] = signal => signal === undefined ? child.kill() : child.kill(signal);
+  return { child, kill, reconcileExit: undefined };
+}
+
 export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
   logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
   services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
-    const child = spawnChildProcess(request.command, [...request.args], {
-      cwd: request.cwd,
-      env: request.environment,
-      stdio: ["inherit", "inherit", "inherit", "ipc"],
-    });
+    const worker = spawnWorkerProcess(request);
+    const { child, kill, reconcileExit: closeJob } = worker;
     let workerMessage: (message: unknown) => void = () => undefined;
     let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {
@@ -74,25 +88,25 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       if (services?.readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, services.readOcrMode);
       const releaseBrowser = services?.browser === undefined ? undefined : connectWorkflowBrowserChild(services.browser, child,
         request.args[request.args.indexOf("--worker-id") + 1], { router, fail: failLog });
-      if (logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async ({ code, signal }) => {
-        const logged = logWriter === undefined || (logReceiver?.drained === true && code === 0 && signal === null) ? undefined
-          : logWriter.reconcile().catch((error: unknown) => { logWriter.reportFault(error); throw error; });
-        await reconcileExitEffects(releaseBrowser?.(), logged);
+      if (closeJob || logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async exit => {
+        const logged = reconcileWorkerLog(logWriter, logReceiver?.drained === true, exit);
+        await reconcileExitEffects(releaseBrowser?.(), logged, closeJob);
       };
       child.once("close", () => router.close());
       let transfer: Promise<void>;
       try { transfer = lock.share(child); lock.observeOwnedChildClosure(child); }
       catch (error) { transfer = Promise.reject(error instanceof Error ? error : new Error("worker lifetime transfer failed", { cause: error })); }
       void transfer.catch((error: unknown) => {
-        child.kill("SIGKILL");
+        kill("SIGKILL");
         child.emit("error", error);
       });
     }
     const port: ReturnType<WorkerProcessSpawner> = {
       nativeProcess: child,
+      ...("wasForced" in worker ? { wasForced: worker.wasForced, killFailure: worker.killFailure } : {}),
       pid: child.pid,
       send: (message, callback) => { child.send(message, error => { callback(error ?? null); }); },
-      kill: signal => signal === undefined ? child.kill() : child.kill(signal),
+      kill,
       disconnect: () => { if (child.connected) child.disconnect(); },
       onDisconnect: listener => { child.on("disconnect", listener); },
       onExit: listener => { child.once("exit", listener); },

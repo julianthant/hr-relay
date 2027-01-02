@@ -21,6 +21,8 @@ export interface WorkerProcessPort {
   send(message: WorkerParentMessage, callback: (error: Error | null) => void): void;
 
   kill(signal: "SIGTERM" | "SIGKILL" | undefined): boolean;
+  wasForced?(): boolean;
+  killFailure?(): unknown;
   disconnect(): void;
   onDisconnect(listener: () => void): void;
   onExit(listener: (code: number | null, signal: string | null) => void): void;
@@ -29,6 +31,7 @@ export interface WorkerProcessPort {
   onWorkerMessage(listener: (message: unknown) => void): void;
 }
 export type WorkerExitFact = Readonly<{
+  readonly forced?: true | undefined;
   readonly code: number | null;
   readonly signal: string | null;
   readonly at: string;

@@ -5,7 +5,7 @@ import type { z } from "zod";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
-import { readStoppedBackupMembership } from "../../../storage/sqlite/backup-manifests.js";
+import { backupCounts, readStoppedBackupMembership } from "../../../storage/sqlite/backup-manifests.js";
 import type { NotificationHealthSchema } from "../../../storage/sqlite/notification-publications.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import type { NotificationInbox } from "../../../runs/notifications/inbox.js";
@@ -94,7 +94,7 @@ async function readHeartbeats(database: AuthorityDatabase, reader: Pick<RunRecor
   return walked.heartbeats;
 }
 async function readFailedBackups(admission: RuntimeAdmission, root: string, signal?: AbortSignal): Promise<string[]> {
-  const files = existsSync(root) ? readdirSync(root).filter(name => name.endsWith(".manifest.json")) : [];
+  const files = existsSync(root) ? readdirSync(root).filter(name => name.endsWith(".manifest.json") && backupCounts(join(root, name))) : [];
   if (files.length === 0) return [];
   return admission.machine.withDashboardReadProof(() => files.filter(file => {
     signal?.throwIfAborted();

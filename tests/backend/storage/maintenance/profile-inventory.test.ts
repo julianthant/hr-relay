@@ -4,7 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "vitest";
 import { createBrowserRoots, workerProfileDirectory } from "../../../../src/backend/storage/browser-roots.js";
-import { assertSetupRootDraft, enumerateProfileCredentialMembership } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { assertSetupRootDraft } from "../../../../src/backend/storage/maintenance/profile-browser-inventory.js";
+import { enumerateProfileCredentialMembership } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 const profileId = randomUUID(), operationId = randomUUID(), accountId = randomUUID();

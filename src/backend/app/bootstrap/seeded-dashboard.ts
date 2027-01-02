@@ -97,6 +97,10 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
   const seeded = seededLaunchFromEnvironment();
   if (seeded === undefined) throw new SeededLaunchRefusedError("launch", "requires launch values");
   const { stop } = await serveSeededDashboard(seeded);
-  handleShutdown(stop);
-  process.send?.({ type: "hrauto-dashboard-ready" });
+  const shutdown = handleShutdown(stop);
+  if (process.platform === "win32" && process.send !== undefined) {
+    if (!process.connected) shutdown();
+    else process.once("disconnect", shutdown);
+  }
+  if (process.platform !== "win32" || process.connected) process.send?.({ type: "hrauto-dashboard-ready" });
 }

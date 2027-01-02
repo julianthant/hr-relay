@@ -41,13 +41,17 @@ vi.mock("../../../src/backend/runtime/browser/native-browser.js", () => ({ DEFAU
 
 beforeEach(() => {
   seams.home = initGitCheckout("development");
+  vi.stubEnv("LOCALAPPDATA", seams.home);
   mkdirSync(join(seams.home, "Projects"));
   const checkout = join(seams.home, "Projects", "hr-relay-dev");
   gitInCheckout(seams.home, ["worktree", "add", "--detach", checkout, "HEAD"]);
   recordCheckoutBranch(args => gitInCheckout(checkout, args), "development");
 });
 
-afterEach(() => { rmSync(seams.home, { recursive: true, force: true }); });
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(seams.home, { recursive: true, force: true });
+});
 
 it("refuses a profile argument that differs from the headless checkout before enrollment", async () => {
   seams.readRegistry.mockClear();
@@ -74,14 +78,14 @@ it.each([
 it("keeps the Windows data root and the branch binding in the headless children of a parent with no binding", () => {
   const id = randomUUID(), binding = { branch: "task/demo", profile: "development", folder: "branch-task-demo",
     backendPort: 18000, lockPort: 18001, launcherLockPort: 18002, frontendPort: 18003 } as const;
-  const env = headlessChildEnvironment({ LOCALAPPDATA: "C:\\Synthetic\\Local" }, { id, binding, workspace: "/synthetic/branch-task-demo" }, "nonce");
-  expect(env).toMatchObject({ LOCALAPPDATA: "C:\\Synthetic\\Local", [RUNTIME_PROFILE_ENV]: "branch:task/demo",
+  const env = headlessChildEnvironment({ LOCALAPPDATA: seams.home }, { id, binding, workspace: "/synthetic/branch-task-demo" }, "nonce");
+  expect(env).toMatchObject({ LOCALAPPDATA: seams.home, [RUNTIME_PROFILE_ENV]: "branch:task/demo",
     [BRANCH_BINDING_ENV]: JSON.stringify({ id, binding }), [DASHBOARD_LAUNCH_NONCE_ENV]: "nonce" });
 });
 
-it("keeps a parent's stray binding and Windows data root out of a development headless child", () => {
-  const env = headlessChildEnvironment({ LOCALAPPDATA: "C:\\Synthetic\\Local", [BRANCH_BINDING_ENV]: "{}" }, undefined, "nonce");
+it("drops a stray binding and forwards the local data root only on Windows", () => {
+  const env = headlessChildEnvironment({ LOCALAPPDATA: seams.home, [BRANCH_BINDING_ENV]: "{}" }, undefined, "nonce");
   expect(env[RUNTIME_PROFILE_ENV]).toBe("development");
   expect(env[BRANCH_BINDING_ENV]).toBeUndefined();
-  expect(env.LOCALAPPDATA).toBeUndefined();
+  expect(env.LOCALAPPDATA).toBe(process.platform === "win32" ? seams.home : undefined);
 });

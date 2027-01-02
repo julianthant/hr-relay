@@ -6,26 +6,31 @@ import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
 import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
-import { forceStop } from "./forced-stop.ts";
+import { forceStop, forceWindowsStop, reconcileBackendExit } from "./forced-stop.ts";
 import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
 const STOP_TIMEOUT_MS = 5 * 60_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
-
 const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-ready") });
-
 const CHECKOUT_PROFILE = /^(?:staging|development|branch:.+)$/u;
-
-const installedData = join(app.getPath("appData"), "Relay", "electron");
+const windows = app.isPackaged && process.platform === "win32";
+const installedData = windows ? undefined : join(app.getPath("appData"), "Relay", "electron");
 const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
+if (!windows) app.setName("Relay");
 
-app.setName("Relay");
-if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
+function startupFailure(error: unknown): "failed" {
+  dialog.showErrorBox("Relay stopped", error instanceof Error ? error.message : String(error));
+  app.exit(1);
+  return "failed";
+}
+
+const host = windows ? await import("./backend-launch.ts").then(({ prepareWindowsHost }) => prepareWindowsHost(app)).catch(startupFailure) : undefined;
+const windowsBackend = typeof host === "object" ? host : undefined;
+if (installedData !== undefined && app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
   mkdirSync(installedData, { recursive: true, mode: 0o700 });
   app.setPath("userData", installedData);
 }
-
-const bootLog = join(app.getPath("userData"), "backend.log");
+const bootLog = windows ? windowsBackend?.path : join(app.getPath("userData"), "backend.log");
 const mac = app.isPackaged && process.platform === "darwin" ? await import("./update/mac-updater.js") : undefined;
 const readinessAddress = mac !== undefined && app.commandLine.hasSwitch(mac.UPDATE_READY_SWITCH)
   ? app.commandLine.getSwitchValue(mac.UPDATE_READY_SWITCH) : undefined;
@@ -34,6 +39,8 @@ let trialBoot = updateStartup === "trial";
 let updater: InstanceType<NonNullable<typeof mac>["MacUpdater"]> | undefined;
 let window: BrowserWindow | undefined;
 let backend: ChildProcess | undefined;
+let desktop: ReturnType<typeof import("./windows-tray.ts").installWindowsTray> | undefined;
+let job: ReturnType<NonNullable<typeof windowsBackend>["start"]> | undefined;
 let origin: string | undefined;
 let asking = false;
 let stopping = false;
@@ -48,6 +55,7 @@ function hasOwnData(): boolean {
 }
 
 function claimStartup() {
+  if (host !== undefined) return typeof host === "string" ? host : "normal";
   if (!app.requestSingleInstanceLock()) return "blocked";
   return mac?.macUpdateStartup(app.getPath("userData"), readinessAddress) ?? "normal";
 }
@@ -65,12 +73,13 @@ function showBackupNotice(line: string): void {
   void window.loadURL(noticePage("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
 }
 
-function sidecar(): { node: string; root: string } {
-  if (app.isPackaged) {
-    const root = realpathSync(join(process.resourcesPath, "relay"));
-    return { node: join(process.resourcesPath, "node", "bin", "node"), root };
-  }
-  return { node: "node", root: join(import.meta.dirname, "..") };
+function sidecar() {
+  return app.isPackaged ? { node: join(process.resourcesPath, "node", "bin", "node"), root: realpathSync(join(process.resourcesPath, "relay")) } : { node: "node", root: join(import.meta.dirname, "..") };
+}
+
+function quitInstead(event: { preventDefault(): void }): void {
+  event.preventDefault();
+  void quit();
 }
 
 function openBackendWindow(address: string | undefined, ready: boolean): void {
@@ -91,6 +100,11 @@ function openBackendWindow(address: string | undefined, ready: boolean): void {
 }
 
 async function startBackend(): Promise<void> {
+  if (windowsBackend !== undefined) {
+    job = windowsBackend.start();
+    watchBackend(job.child, undefined, undefined);
+    return;
+  }
   const { node, root } = sidecar();
   const env = app.isPackaged ? (await import("../src/models/config/secrets.ts")).workerBootstrapEnvironment() : undefined;
   const outdir = join(root, "dist", "backend");
@@ -108,13 +122,12 @@ async function startBackend(): Promise<void> {
     showFailure(app.isPackaged ? "The installed app is missing its backend." : "The backend is not built. Run npm run build:backend, then start Relay again.");
     return;
   }
-  const { child, pin } = started;
-  watchBackend(child, pin, spawnError);
+  watchBackend(started.child, started.pin, spawnError);
 }
 
 function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: Error | undefined) {
   const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
-  const log = createWriteStream(bootLog, { mode: 0o600 });
+  const log = windowsBackend?.log ?? createWriteStream(bootLog!, { mode: 0o600 });
   backend = child;
   child.stderr?.pipe(log, { end: false });
   if (child.stderr) createInterface({ input: child.stderr }).on("line", showBackupNotice);
@@ -132,6 +145,11 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     receipt ??= DashboardStoppedSchema.safeParse(message).data;
     failure ??= DashboardFailedSchema.safeParse(message).data?.reason;
   });
+  desktop?.watch(child, () => {
+    if (receipt || backend !== child) return;
+    stopBackend(child);
+    showFailure("The backend control channel disconnected.");
+  });
   child.once("error", error => {
     if (child.pid === undefined) { backend = undefined; unpin(); log.end(`${error.message}\n`); }
     else log.write(`${error.message}\n`);
@@ -139,12 +157,18 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
   });
   child.once("exit", (code, signal) => {
     clearTimeout(forceTimer);
-    try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+    desktop?.stop();
+    const cleanupFailure = reconcileBackendExit(child, job);
+    if (cleanupFailure) failure = cleanupFailure;
     for (const failure of closureFailures) log.write(`${JSON.stringify(failure)}\n`);
-    log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
+    log.write(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
+    child.once("close", () => { log.end(); });
     backend = undefined;
     unpin();
-    if (code === 0 && signal === null && receipt !== undefined) { void finishShutdown(receipt.state === "clean"); return; }
+    if (code === 0 && signal === null && receipt !== undefined && cleanupFailure === undefined && (!job || !job.wasForced())) {
+      void finishShutdown(receipt.state === "clean");
+      return;
+    }
     const stopFailed = stopping;
     stopping = false;
     showFailure(failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
@@ -164,10 +188,11 @@ function stopBackend(child: ChildProcess): void {
   if (stopping) return;
   stopping = true;
   if (child.connected) child.send(DashboardStopSchema.parse({ type: "relay-dashboard-stop" }));
-  else child.kill("SIGTERM");
+  else if (!windows) child.kill("SIGTERM");
   forceTimer = setTimeout(() => {
     if (backend !== child) return;
-    closureFailures = forceStop(child);
+    desktop?.stop();
+    closureFailures = job ? forceWindowsStop(job) : forceStop(child);
   }, STOP_TIMEOUT_MS).unref();
 }
 
@@ -194,6 +219,14 @@ async function quit(): Promise<void> {
   stopBackend(child);
 }
 
+function reportUpdateRecovery(target: BrowserWindow, restored: boolean): boolean {
+  const interrupted = updateStartup === "interrupted";
+  if (interrupted || restored) void dialog.showMessageBox(target, { type: "warning", message: interrupted
+    ? `Relay's last update did not finish. Relay ${app.getVersion()} is running.`
+    : "Relay restored its previous version because the update did not start." });
+  return restored || interrupted;
+}
+
 async function restartForUpdate(): Promise<void> {
   if (asking || stopping || exiting) return;
   asking = true;
@@ -205,35 +238,43 @@ if (updateStartup === "refused") {
   process.stderr.write("A checkout never opens the installed Relay's data. Start this checkout's window with npm run app.\n");
   app.exit(1);
 } else if (updateStartup === "blocked") app.exit(0);
-else {
+else if (updateStartup !== "failed") {
   app.on("second-instance", () => {
+    if (windows && (stopping || exiting)) {
+      void dialog.showMessageBox({ type: "info", message: "Relay is closing. Open it again once it closes." });
+      return;
+    }
+    if (desktop) return desktop.open();
     if (trialBoot || window === undefined || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
     app.focus({ steal: true });
     window.focus();
   });
-  app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
+  app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) quitInstead(event); });
   app.on("window-all-closed", () => { void quit(); });
-  void app.whenReady().then(() => {
+  const opening = app.whenReady().then(async () => {
     if (trialBoot) process.on("SIGTERM", stopTrial);
-    window = openDashboardWindow({ show: !trialBoot, origin: () => origin, onCredential: credential => {
+    const shell = windowsBackend && await import("./windows-tray.ts");
+    window = openDashboardWindow({ frame: shell?.windowsFrame(), show: !trialBoot, origin: () => origin, onCredential: credential => {
       if (credential === sessionCredential) return;
       sessionCredential = credential;
       updater?.offer();
     } });
-    window.on("close", event => { if (backend !== undefined) { event.preventDefault(); void quit(); } });
-    void window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
+    if (windowsBackend && shell) desktop = shell.installWindowsTray(window, windowsBackend.iconPath, () => { void quit(); }, () => {
+      if (backend) stopBackend(backend);
+      else void quit();
+    });
+    else window.on("close", event => { if (backend !== undefined) quitInstead(event); });
+    const starting = window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
+    if (desktop) void desktop.initialize(starting);
+    if (windows && exiting) return;
     startBackend().catch((error: unknown) => { showFailure(error instanceof Error ? error.message : String(error)); });
     if (mac !== undefined) {
-      const restored = app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH);
-      const interrupted = updateStartup === "interrupted";
-      if (interrupted || restored) void dialog.showMessageBox(window, { type: "warning", message: interrupted
-        ? `Relay's last update did not finish. Relay ${app.getVersion()} is running.`
-        : "Relay restored its previous version because the update did not start." });
+      const recovered = reportUpdateRecovery(window, app.commandLine.hasSwitch(mac.UPDATE_ROLLBACK_SWITCH));
       updater = new mac.MacUpdater({ executable: process.execPath, resources: process.resourcesPath, version: app.getVersion(),
         userData: app.getPath("userData"), userDataOverride: app.commandLine.hasSwitch("user-data-dir") ? app.commandLine.getSwitchValue("user-data-dir") : undefined,
-        defer: trialBoot || restored || interrupted,
+        defer: trialBoot || recovered,
         canOffer: async () => !asking && !stopping && !exiting && await activeRuns() === 0,
         confirmRestart: async version => {
           if (window === undefined || window.isDestroyed() || asking || stopping || exiting) return false;
@@ -249,4 +290,11 @@ else {
       });
     }
   });
+  if (windowsBackend) {
+    windowsBackend.log.on("error", error => { showFailure(error.message); });
+    void opening.catch((error: unknown) => {
+      windowsBackend.log.destroy();
+      startupFailure(error);
+    });
+  }
 }

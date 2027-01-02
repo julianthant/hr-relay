@@ -20,7 +20,7 @@ the same way. Task titles, labels and source paths stay outside those declared s
 generated and no source is read, so compilation stays browser-safe, and shared code edits never
 invalidate Retry, Recover or claims.
 
-The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+The bundled backend uses precomputed workflow fingerprints. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
 `compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
@@ -29,7 +29,7 @@ The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable 
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+The prebuilt bundle computes its id without reading source or loading tsx. Its id hashes the name of its `dist/backend/`
 generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
 version. The build writes `build-id.json` before naming the generation. It lists the packages the bundle imports, and
 the id resolves their `package-lock.json` entries at run time, so a changed module gives a new generation and an
@@ -53,9 +53,43 @@ Only Windows observer calls validate the metadata's confined public source/depen
 artifact SHA256; the child checks its artifact again before loading the shared native policy. Missing,
 stale or changed assets refuse explicitly. There is no runtime build or TypeScript loader. POSIX
 children retain plain CommonJS and never read this Windows asset. Restart source tools after changing
-canonical policy inputs. Future desktop packaging must embed and bind expected metadata, ship the
-artifact and Koffi, and validate independently before bundling; absent source files never imply a
-packaged mode. That packaging mode is not implemented by this source build.
+canonical policy inputs.
+
+On Windows x64, `node --import tsx scripts/build/windows-runtime.ts <new-folder>` stages the pinned
+Node executable, dashboard, backend and Electron entry. The build keeps the external packages in the
+esbuild output lists and their locked dependencies. It includes Koffi because the app loads it by
+name at runtime. It keeps the tracked sources and configuration for dashboard identity, the lock for
+build identity, Fast Duo and the observer inputs, including the esbuild package description.
+Offline staging reads each archive by digest from npm’s bundled cacache. A cache miss stops the
+build. Online staging uses npm’s bundled pacote to read the cache or fetch the locked URL.
+The builder checks the archive against the lock’s SHA-512 digest before extracting
+it in a fresh directory with scripts disabled. It checks the package name and version before staging.
+The staged Playwright CLI downloads full Chromium into a fresh
+`relay/node_modules/playwright-core/.local-browsers` directory at build time.
+The build checks the installation marker, revision, version manifest and required assets
+before the startup inventory hashes the browser files. The npm lock authenticates the installer
+and revision metadata. The browser download relies on HTTPS and has no independent digest in
+the lock. The packaged backend uses this local copy through `PLAYWRIGHT_BROWSERS_PATH=0`.
+The Windows browser test sets the same value, loads Playwright from the staged runtime and checks
+that the worker starts the staged executable.
+
+The trusted Electron entry and the packaged `relay-backend.js` each check the startup inventory
+before importing their application code. It covers `node` and `relay`, including Chromium and Fast Duo.
+Each entry checks `relay/dist/backend` separately by generation hash. Workers skip the full inventory.
+Each backend and worker checks its generation, module list
+and observer files. A worker that needs job assignment waits first. Each process checks module paths
+and bytes when resolving dependencies, including nested CommonJS loads. The native loaders use
+the checked Windows x64 binaries. The backend pins the observer metadata digest. Each fresh SQLite
+observer checks its artifact and the Koffi files bound into that artifact before loading the bridge.
+A failed check stops startup or refuses the observation. The Windows test reports staged file and
+byte counts.
+
+Setup and updates must authenticate the release and protect the installed files through the last
+child exit. This includes Electron itself, its resource selection, `app/package.json` and
+`app/main.mjs`. Windows loads `node.exe` and its DLLs before the first JavaScript check. The launcher
+must control DLL search paths and clear unsafe startup options, preloads and compile cache settings
+before Electron or Node starts. A directly launched stub cannot authenticate itself or reverse an
+earlier load.
 
 ## 1. Test layers and ownership
 
@@ -88,7 +122,8 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
-Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for long-running test processes.
+For a bounded Node command, `captureNode` accepts a staged executable and working directory.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
 Set `env` to supply the full child environment. Standard streams use pipes. With
 `stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends
@@ -183,7 +218,7 @@ Scenario declarations in workflow contracts supply graph metadata. The configure
 | `npm run test:coverage` | `vitest run --coverage --project unit --project integration --project architecture`. The staging-to-main release check uses shard reports instead of this package command. |
 | `npm run test:perf` | `vitest run --project perf --passWithNoTests=false`. |
 | `npm run test:watch` | Interactive `vitest` on unit, integration, architecture and perf. |
-| `npm run perf:dashboard` | `TZ=UTC tsx tests/perf/dashboard-benchmark.ts`. |
+| `npm run perf:dashboard` | `node --import ./tests/perf/dashboard-utc.ts --import tsx tests/perf/dashboard-benchmark.ts`. |
 
 Package scripts pass extra arguments through to Vitest.
 `scripts/test/project-policy.ts` rejects empty, duplicate, orphaned, and multiply owned listings;
@@ -300,10 +335,14 @@ Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
-storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
-`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
-registration or a registered proof is missing from Vitest. The gate requires success for matching
-changes and a skipped job otherwise.
+storage, native picker, Windows fixtures or runner inputs select a Windows job with two slices that run side by side.
+`balance()` splits the registered `.windows-native.integration.test.ts` files from `NATIVE_FILES` and
+`SERIAL_FILES` across the slices by their Windows times in `ci-durations.json`, so the custody file runs alone.
+Each slice runs its files one at a time, and every registered file runs in exactly one slice. Selection fails
+if a listed Windows proof has no registration or a registered proof is missing from Vitest. The Windows job
+uploads no timings. A timing refresh keeps Windows proof times only from Windows reports, and macOS
+balancing counts those skipped files at the minimum weight. The gate requires success of both slices for
+matching changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute
 budgets; macOS jobs use a RAM disk with Spotlight indexing off and have 30-minute budgets. Budgets are
@@ -427,8 +466,8 @@ integration shards publish no timing map.
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
 `tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
-Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
-and rejects a Windows proof without an eligible runner.
+Ubuntu and macOS both select the forced shutdown test. It verifies that the two Windows slices together select every native and serial Windows proof once,
+that the custody file has a slice to itself, and that a Windows proof without an eligible runner is rejected.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
 `tests/scripts/test/ci-files.fifo.workflow.test.ts` checks CodeQL supersession and the Staging and Production queues.
@@ -457,6 +496,16 @@ or test-created sources are compiled on first use. A new run rebuilds the cache 
 compiler and configuration. Worker threads and child processes started by `workerExecArgv` use the
 loader file their parent runs on, so a dashboard in a test child does not compile its modules again.
 Product launch commands and the explicit tsx serialization test keep tsx.
+
+On Windows the same setup also builds the backend bundle once per run with `buildBackend`, the
+build `npm run build` uses, into a new `dist/windows-test-workers-*` folder. Teardown removes it,
+so no bundle survives into another run. `tests/support/windows-worker-bundle.ts` owns the build.
+A Windows native file opts in with one `vi.mock` of `backend-entry.js` that wraps the real
+module. Backup inspection, the Windows query reader, the log writer, the witness writer and the
+storage doctor then start from the bundle. Every other entry, and every child process, still
+starts from source. Spies on `backendEntry` keep wrapping the real function, and main-thread
+spies on `Worker` still see every worker. Worker threads keep the parent's loader flag, which
+passes the bundled JavaScript through unchanged.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,

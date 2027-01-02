@@ -12,6 +12,7 @@ const ENTRY_URL = new URL("../../src/backend/app/composition/dashboard/read-lane
 export const G2_LIMITS = { readyMs: READY_LIMIT_MS, addedRssMiB: ADDED_RSS_LIMIT_BYTES / 1024 / 1024, firstReadMs: FIRST_READ_LIMIT_MS };
 
 const FIRST_READ_CATALOG = [
+  { id: "../../../storage/sqlite/dashboard-background-read-worker.js", group: "navigation", name: "dashboard-timeline-page" },
   { id: "../../../runs/queries/bootstrap.js", group: "navigation", name: "authority-meta" },
   { id: "./activity.js", group: "navigation", name: "activity" },
   { id: "./queue.js", group: "navigation", name: "assistant-session" },
@@ -159,6 +160,7 @@ async function loadMeasuredProbes(): Promise<readonly Probe[]> {
   });
   return FIRST_READ_CATALOG.map(row => {
     switch (row.name) {
+      case "dashboard-timeline-page": return bindRow(row, stub(row.id, row.name, row.group, "background"));
       case "authority-meta": return bindRow(row, stub(row.id, row.name, row.group, "interactive"));
       case "activity": return bindRow(row, activity.activityLaneRead);
       case "assistant-session": return bindRow(row, queue.assistantSessionRead);
@@ -179,6 +181,7 @@ function factsFor(name: LaneName): ((ctx: Ctx) => unknown) | undefined {
 
 function argsFor(name: LaneName, ctx: Ctx): unknown {
   switch (name) {
+    case "dashboard-timeline-page": return { after: 0, limit: 100, nowMs: systemClock.nowMs() };
     case "authority-meta": return {};
     case "activity": return { signingKey: ctx.signingKey, request: { kind: "report", from: ctx.day, to: ctx.day } };
     case "assistant-session": return { kind: "session", runId: ctx.runId, label: "Run", meta: "Queue" };

@@ -65,16 +65,21 @@ export function stoppedWorkerToasts(day: DashboardDayWire, workflowLabel: (workf
   const waiting = day.queueSurfaces.filter(row => row.status === "queued" && row.pause === undefined && row.parent === null);
   return [...new Set(waiting.map(row => row.workflowId))].flatMap(workflowId => {
     const workers = day.workerCards.filter(card => card.workflowId === workflowId);
-    const stopped = workers.some(card => card.state !== "failed") ? undefined : workers[0]?.stopReason;
+    if (workers.some(card => card.state !== "failed")) return [];
+    const stopped = workers.some(card => card.stopReason === "forced") ? "forced" : workers[0]?.stopReason;
     const none = workers.length === 0 && day.workerAuthority.state === "present" && !day.workerAuthority.members.some(member => member.workflow === workflowId);
     const runs = waiting.filter(row => row.workflowId === workflowId && (!none || row.surfaceKind !== "preview")).length;
     if (runs === 0 || (stopped === undefined && !none)) return [];
     const refusal = workers.find(card => card.stopReason === "setup-refused")?.failureCode;
     const name = workflowLabel(workflowId);
-    if (stopped !== undefined && refusal !== undefined) {
-      return [{ tone: "warning" as const, name, title: toastSentence(operatorFailureSentence(refusal), `${name} worker could not finish setup`) }];
+    const warnings: WorkerStartupToast[] = [];
+    if (stopped === "forced" || refusal === undefined) {
+      const title = stopped === undefined ? `${name} has no worker, open Sessions` : `${name} worker ${WORKER_STOP_REASON_LABEL[stopped]}, open Sessions`;
+      warnings.push({ tone: "warning", name, title });
     }
-    return [{ tone: "warning" as const, name, title: stopped === undefined ? `${name} has no worker, open Sessions`
-      : `${name} worker ${WORKER_STOP_REASON_LABEL[stopped]}, open Sessions` }];
+    if (refusal !== undefined) {
+      warnings.push({ tone: "warning", name, title: toastSentence(operatorFailureSentence(refusal), `${name} worker could not finish setup`) });
+    }
+    return warnings;
   });
 }

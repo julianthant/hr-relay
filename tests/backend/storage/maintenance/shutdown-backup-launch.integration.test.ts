@@ -9,8 +9,10 @@ import { withStoppedMachineStorage } from "../../../../src/backend/app/compositi
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { currentBuildId } from "../../../../src/backend/runtime/build-id.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import * as installation from "../../../../src/backend/storage/admission/installation.js";
+import * as custody from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { retainCleanShutdownBackups } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
-import { AutomaticShutdownBackupError, createShutdownBackupLaunch } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { AutomaticShutdownBackupError, createShutdownBackupLaunch, readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { isStartupProfileHeld } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
@@ -22,7 +24,91 @@ import { runRecordOf } from "../../../support/helpers/backend/dashboard-harness.
 
 vi.mock("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js", async importOriginal => {
   const original = await importOriginal<typeof import("../../../../src/backend/storage/maintenance/clean-shutdown-backups.js")>();
-  return { ...original, retainCleanShutdownBackups: vi.fn(original.retainCleanShutdownBackups) };
+  return { ...original, retainCleanShutdownBackups: vi.fn(original.retainCleanShutdownBackups.bind(original)) };
+});
+
+function failContextRead() {
+  const census = custody.windowsClosureCensus.bind(custody);
+  return vi.spyOn(custody, "windowsClosureCensus").mockImplementationOnce((...args) => {
+    const check = installation.assertInstallationLease.bind(installation);
+    const lease = vi.spyOn(installation, "assertInstallationLease")
+      .mockImplementationOnce(check)
+      .mockImplementationOnce(() => { throw new Error("context read failed"); });
+    try { return census(...args); }
+    finally { lease.mockRestore(); }
+  });
+}
+
+it.each([
+  "machine", "build", "busy", "abort", "lost operation", "context read", "aggregate", "aggregate busy", "wrapped unproved",
+] as const)("preserves the pending shutdown note after %s", async fault => {
+  const f = await createBoundProfileFixture();
+  const id = f.admission.profileBinding.profileId;
+  f.admission.release();
+  f.machine.release();
+  const unproved = new Error("windows-root-unproved");
+  const busy = new Error("windows-root-busy");
+  const reason = fault === "aggregate" || fault === "wrapped unproved" ? unproved : busy;
+  const failure = fault === "aggregate" || fault === "aggregate busy"
+    ? new AggregateError([new Error("unexpected failure"), reason], reason.message, { cause: reason })
+    : reason;
+  if (fault === "abort") failure.name = "AbortError";
+  const launch = createShutdownBackupLaunch({
+    withStoppedMachineStorage: fault === "machine" ? async () => { throw failure; } : withStoppedMachineStorage,
+    isStartupProfileHeld: () => false,
+    startupBuild() {
+      if (fault === "build") throw failure;
+      return currentBuildId();
+    },
+    profileBrowserClosure: {
+      ...profileBrowserClosure,
+      async probeClosed(options) {
+        await profileBrowserClosure.probeClosed(options);
+        if (fault === "wrapped unproved") return;
+        if (fault === "lost operation") {
+          assert.ok("assertLive" in options.owner);
+          options.owner.machine.maintenanceOperation().release();
+        }
+        throw failure;
+      },
+    },
+  });
+  const warnings = vi.spyOn(process.stderr, "write");
+  const context = fault === "context read" && process.platform === "win32" ? failContextRead() : undefined;
+  try {
+    writePendingShutdownBackup(f.workspace, [id]);
+    if (fault === "wrapped unproved") vi.mocked(retainCleanShutdownBackups).mockRejectedValueOnce(failure);
+    const stop = launch.backupNotedPeopleAtCleanShutdown(f.workspace, f.lifetime, manualClock(new Date("2026-11-02T12:00:00.000Z")));
+    if (process.platform === "win32" && fault === "busy") {
+      await stop;
+      assert.equal(warnings.mock.calls.filter(([line]) => String(line).includes("Backup not made. A file is busy.")).length, 1);
+    } else {
+      await assert.rejects(stop, error => {
+        assert.ok(error instanceof AutomaticShutdownBackupError);
+        if (context) {
+          assert.ok(error.cause instanceof Error);
+          assert.equal(error.cause.message, "windows-root-unproved");
+          assert.equal(error.cause.cause, undefined);
+        } else if (fault === "wrapped unproved" && process.platform === "win32") {
+          assert.ok(error.cause instanceof Error);
+          assert.equal(error.cause.message, "windows-backup-published");
+          assert.ok(error.cause.cause === failure);
+        } else if (fault === "lost operation" && process.platform === "win32") {
+          assert.ok(error.cause instanceof Error && "code" in error.cause);
+          assert.equal(error.cause.code, "RUNTIME_OFFLINE_OPERATION_UNAVAILABLE");
+        } else assert.ok(error.cause === failure);
+        return true;
+      });
+      assert.equal(warnings.mock.calls.some(([line]) => String(line).includes("Backup not made.")), false);
+      assert.equal(warnings.mock.calls.some(([line]) => /Backup could not be confirmed|Backup made|context read failed/u.test(String(line))), false);
+    }
+    assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
+    f.lifetime.assertHeld();
+  } finally {
+    context?.mockRestore();
+    warnings.mockRestore();
+    await f.close();
+  }
 });
 
 const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.probeClosed) => createShutdownBackupLaunch({
@@ -128,7 +214,7 @@ const evidenceScan = "SELECT * FROM run_checkpoints ORDER BY run_id,node_id";
 
 async function restartScans(workspace: string, profileId: string) {
   const lifetime = await RuntimeLifetimeLock.acquire(0);
-  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup;
+  const inspect = AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup.bind(AuthorityDatabase.stopped);
   const sql = vi.spyOn(DatabaseSync.prototype, "prepare");
   let full: number | undefined;
   const startup = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup").mockImplementation((...args) => {

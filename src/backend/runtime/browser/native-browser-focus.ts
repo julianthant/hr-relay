@@ -62,7 +62,8 @@ const ACTIVATE_APP = `function run(args) {
   return 'focused';
 }`;
 
-const WINDOWS_API = `Add-Type -TypeDefinition @'
+const WINDOWS_API = `$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class RelayBrowserFocus {
@@ -121,7 +122,7 @@ async function bringToFront(context: BrowserContext, page: Page) {
 export function createDuoBrowserFocus(timeoutMs: number, platform: NodeJS.Platform = process.platform,
   run: FocusCommandRunner = runFocusCommand): DuoBrowserFocus {
   const command = (file: string, args: readonly string[]) => run(file, args, timeoutMs);
-  const powershell = (script: string) => command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
+  const powershell = (script: string) => command("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script]);
   async function activate(processId: number, windowHandle?: string): Promise<void> {
     const id = ProcessIdSchema.parse(processId);
     let result: string;
@@ -135,6 +136,10 @@ if ($relayWindowHandle -eq [IntPtr]::Zero) { throw 'duo-browser-focus-refused' }
 if ($relayActualProcessId -ne $relayProcessId) { throw 'duo-browser-focus-refused' }
 if ([RelayBrowserFocus]::IsIconic($relayWindowHandle)) { [void][RelayBrowserFocus]::ShowWindowAsync($relayWindowHandle, 9) }
 if (-not [RelayBrowserFocus]::SetForegroundWindow($relayWindowHandle)) { throw 'duo-browser-focus-refused' }
+for ($attempt = 0; $attempt -lt 20 -and [RelayBrowserFocus]::GetForegroundWindow() -ne $relayWindowHandle; $attempt++) {
+  Start-Sleep -Milliseconds 25
+}
+if ([RelayBrowserFocus]::GetForegroundWindow() -ne $relayWindowHandle) { throw 'duo-browser-focus-refused' }
 Write-Output 'focused'
 `);
     else throw new DuoBrowserFocusError();
@@ -152,9 +157,7 @@ Write-Output 'focused'
     async show(context, page) {
       if (platform !== "darwin" && platform !== "win32") return;
       const processId = await browserProcessId(context);
-      if (platform === "darwin") {
-        await bringToFront(context, page);
-      }
+      await bringToFront(context, page);
       await activate(processId);
     },
     async returnToRelay(target) {

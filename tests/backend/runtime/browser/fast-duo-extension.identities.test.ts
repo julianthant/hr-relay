@@ -11,7 +11,7 @@ vi.mock("../../../../src/backend/storage/private-path.js", async load => ({
   ...await load<typeof import("../../../../src/backend/storage/private-path.js")>(),
   privatePathRejects(_path: string, stat: fs.Stats | fs.BigIntStats) {
     assert.equal(typeof stat.ino, process.platform === "win32" ? "bigint" : "number");
-    return policy.refuse;
+    return stat.isFile() && policy.refuse;
   },
 }));
 const high = 21_110_623_253_370_482n;
@@ -36,7 +36,10 @@ function windows(change?: (stat: fs.BigIntStats, kind: "fd" | "path", count: num
   });
   vi.spyOn(fs, "lstatSync").mockImplementation((path, options) => {
     assert.equal(typeof options === "object" && options.bigint, true, "Windows path observation must request bigint");
-    const status = actualLstat(path, { bigint: true }); status.ino = high; change?.(status, "path", ++paths); return status;
+    const status = actualLstat(path, { bigint: true });
+    status.ino = high;
+    if (status.isFile()) change?.(status, "path", ++paths);
+    return status;
   });
   syncBuiltinESMExports();
 }

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { type WorkflowModule } from "../../../workflow-kit/workflow-definition.js";
 import { workflowProjections } from "../../../workflow-kit/workflow.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -67,7 +68,7 @@ export const WORKFLOW_IDS_BY_CODE = workflowCodeRegistry(DESCRIPTORS);
 export const PENDING_IMPL_BINDINGS_PATH = "src/backend/app/registries/pending-impl-bindings.json";
 
 export function readPendingImplBindings(repoRoot: string): PendingImplBindings {
-  const parsed: unknown = JSON.parse(readFileSync(`${repoRoot}/${PENDING_IMPL_BINDINGS_PATH}`, "utf8"));
+  const parsed: unknown = JSON.parse(readFileSync(join(repoRoot, PENDING_IMPL_BINDINGS_PATH), "utf8"));
   const bindings = PendingImplBindingsSchema.parse(parsed);
   const ids = bindings.tasks.map(({ taskId }) => taskId);
   if (new Set(ids).size !== ids.length) throw new Error(`${PENDING_IMPL_BINDINGS_PATH} repeats a task id`);

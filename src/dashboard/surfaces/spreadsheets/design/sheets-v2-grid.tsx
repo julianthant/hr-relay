@@ -1,3 +1,4 @@
+import { primaryKey } from "../../../lib/keyboard.js";
 import { EmptyState, Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
@@ -106,7 +107,6 @@ function gridBindings(bound: readonly (readonly [string, string])[] | undefined,
 function gridDescription(notice?: MappingNotice) {
   return notice?.readOnly ? notice.reason : undefined;
 }
-
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
@@ -145,7 +145,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   };
   return <section aria-label="Preview" onKeyDown={event => {
     if (!(event.target instanceof Node && wrap.current?.contains(event.target))) return;
-    if (!onMap || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== 'c' || !box) return;
+    if (!onMap || !primaryKey(event) || event.shiftKey || event.key.toLowerCase() !== 'c' || !box) return;
     event.preventDefault();
     void copyCells();
   }}>

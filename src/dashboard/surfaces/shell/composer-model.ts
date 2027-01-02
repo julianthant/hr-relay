@@ -1,3 +1,4 @@
+import { nativeModifier } from "../../lib/keyboard.js";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { fileProblem, type FileProblem } from './assistant-file-model.js';
 import type { AssistantFile } from './assistant-panel-model.js';
@@ -21,8 +22,8 @@ interface ComposerDraft { readonly text: string; readonly files: readonly Assist
 type DropFailed = (pending: readonly PendingFile[]) => readonly PendingFile[];
 export type ComposerDraftPort = ReturnType<typeof createSessionDraft>;
 
-export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'], key: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'metaKey' | 'ctrlKey' | 'isComposing'>): 'send' | 'new-line' | 'native' {
-  if (key.key !== 'Enter' || key.shiftKey || key.isComposing) return 'native';
+export function composerEnterAction(shortcut: PersonPreferences['sendShortcut'], key: KeyboardEvent): 'send' | 'new-line' | 'native' {
+  if (key.key !== 'Enter' || key.shiftKey || key.isComposing || nativeModifier(key)) return 'native';
   const modified = key.metaKey || key.ctrlKey;
   if (shortcut === 'enter') return modified ? 'new-line' : 'send';
   return modified ? 'send' : 'native';

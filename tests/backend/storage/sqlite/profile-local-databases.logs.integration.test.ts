@@ -93,7 +93,9 @@ it("removes both predecessor log tables after verifying the copied rows", async 
     using timeline = new DatabaseSync(join(fixture.root, "timeline.db"), { readOnly: true });
     using dashboard = new DatabaseSync(join(fixture.root, "dashboard.db"), { readOnly: true });
     assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_notes_fts WHERE timeline_notes_fts MATCH 'cutover'").get()?.n, 1);
+    assert.equal(timeline.prepare("SELECT count(*) AS n FROM timeline_events WHERE kind='note'").get()?.n, 1);
     assert.equal(dashboard.prepare("SELECT count(*) AS n FROM debug_events").get()?.n, 1);
+    assert.match(String(dashboard.prepare("SELECT payload_json FROM debug_events").get()?.payload_json), /log-cutover/u);
   } finally { await fixture.dispose(); }
 });
 

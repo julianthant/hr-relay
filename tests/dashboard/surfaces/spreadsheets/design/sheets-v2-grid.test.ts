@@ -106,6 +106,15 @@ it('copies the selected filtered cells and clears their selection when the searc
       window.dispatchEvent(new MouseEvent('mouseup'));
     });
     expect([...host.querySelectorAll('button')].map(button => button.textContent?.trim())).not.toContain('Copy');
+    const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    try {
+      const altGr = new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+      await act(async () => maple.dispatchEvent(altGr));
+      expect(altGr.defaultPrevented).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+    } finally {
+      system.mockRestore();
+    }
     await act(async () => {
       maple.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true, cancelable: true }));
     });

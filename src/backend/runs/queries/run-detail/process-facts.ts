@@ -10,7 +10,7 @@ import { WorkerActivitySchema, WorkerStopReasonSchema } from "../../../runtime/w
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 
 const workerExitBase = {
-  code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: WorkerExitSettlementSchema,
+  forced: z.literal(true).optional(), code: z.int().nullable(), signal: z.string().nullable(), at: IsoInstantSchema, settlement: WorkerExitSettlementSchema,
 };
 const WorkerExitSchema = z.discriminatedUnion("outcome", [
   z.strictObject({ ...workerExitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),

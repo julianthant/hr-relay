@@ -6,3 +6,8 @@ import { isStartupProfileHeld } from "../../storage/maintenance/startup-person-s
 
 export const { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, detachedShutdownBackup, noteShutdownBackup } =
   createShutdownBackupLaunch({ isStartupProfileHeld, profileBrowserClosure, startupBuild: currentBuildId, withStoppedMachineStorage });
+
+export function dashboardShutdownBackup(platform: NodeJS.Platform, launch: Parameters<typeof detachedShutdownBackup>[0]) {
+  if (platform === "win32") return {};
+  return { shutdownBackup: detachedShutdownBackup(launch) };
+}

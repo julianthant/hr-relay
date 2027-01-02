@@ -1,30 +1,20 @@
 import { descriptorStatus, fileStatus, privateFileNumber, sameDirectory, type DirectoryIdentity } from "../file-identity.js";
+import { backupPublication, reconcileWindowsBackups } from "../maintenance/windows-backup-custody.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import type { ProfileBrowserClosure } from "../maintenance/profile-inventory.js";
 import { AuthorityDatabase } from "./authority-database.js";
 import { authoritySourceDatabaseIdentity, type AuthorityBackupExpectedSource } from "./database-identity.js";
-import { privatePathRejects } from "../private-path.js";
+import { createPrivateDirectory, fsyncPath as flushPrivatePath, privatePathRejects } from "../private-path.js";
 import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } from "../source-closure.js";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
-  closeSync,
-  createReadStream,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
+  chmodSync, closeSync, existsSync, fsyncSync, openSync,
+  readdirSync, readFileSync, rmdirSync, rmSync, statSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
-import { openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
-import { pipeline } from "node:stream/promises";
+import {
+  openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot
+} from "./readonly-authority-snapshot.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { AuthorityUpgradeRecordSchema, type AuthorityUpgradeRecord } from "../../../models/config/authority.js";
@@ -34,10 +24,15 @@ import {
   assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline,
   type AuthorityBackupSourceReadOnly, type BackupCopyInspection,
 } from "./backup-inspection.js";
-import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
+import {
+  backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread
+} from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
 import { verifyStoppedBackupManifestAtPath, type VerifiedBackup } from "./stopped-backup-verification.js";
-import { assertBackupInspection, assertExpectedBackupSource, backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
+import {
+  assertBackupInspection, assertExpectedBackupSource, backupLogPaths, expectedBackupLogs, parseCurrentBackupManifest,
+  assertWindowsBackupSelfContained, publishedBackup, sha256File, sqliteCompanions,
+} from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -66,6 +61,7 @@ export type AuthorityBackupSource = Pick<
 >;
 
 function removeReadOnlyInspectionCompanions(backupPath: string): void {
+  if (process.platform === "win32") return assertWindowsBackupSelfContained(backupPath);
   const walPath = `${backupPath}-wal`;
   if (existsSync(walPath)) {
     const size = statSync(walPath).size;
@@ -84,6 +80,7 @@ function removeReadOnlyInspectionCompanions(backupPath: string): void {
 export { backupLogPaths, verifyStoppedBackupManifestAtPath, type VerifiedBackup };
 
 function fsyncPath(path: string): void {
+  if (process.platform === "win32") return flushPrivatePath(path);
   const descriptor = openSync(path, "r");
   let primary: { error: unknown } | undefined;
   let descriptorIdentity: ReturnType<typeof descriptorStatus> | undefined;
@@ -93,12 +90,6 @@ function fsyncPath(path: string): void {
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
     { descriptor: { descriptor, ...(descriptorIdentity === undefined ? {} : { identity: descriptorIdentity }) } }); }
   if (primary !== undefined) throw primary.error;
-}
-
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(path), hash);
-  return hash.digest("hex");
 }
 
 export async function verifyBackupBytesAtPath(
@@ -113,6 +104,7 @@ export async function verifyBackupBytesAtPath(
     throw new Error(`${description} byte size does not match verified manifest`);
   }
   const digest = await sha256File(path);
+  if (basename(path) === manifest.backupFileName) assertWindowsBackupSelfContained(path);
   if (digest !== manifest.sha256) {
     throw new Error(`${description} checksum does not match verified manifest`);
   }
@@ -154,7 +146,8 @@ export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<Au
 }
 
 export function parseBackupManifestFile(manifestPath: string): AuthorityBackupManifest {
-  return parseCurrentBackupManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+  const manifest = parseCurrentBackupManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+  return publishedBackup(manifestPath, manifest);
 }
 
 export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmission, manifestPathInput: string,
@@ -169,6 +162,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
   }
   assertExpectedBackupSource(source, manifest);
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
+  assertWindowsBackupSelfContained(backupPath);
   const copy = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   try {
     const { inspection, value } = withVerifiedBackupTimeline(backupPath, expectedBackupLogs(manifest), timelinePath => withAuthorityDatabaseReadOnly(copy, backupPath, database => {
@@ -183,6 +177,7 @@ export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmis
     }));
     copy.assertLive();
     assertBackupInspection(manifest, inspection, source);
+    assertWindowsBackupSelfContained(backupPath);
     return Object.freeze({ manifestPath, backupPath, manifest, value });
   } finally { copy.release(); }
 }
@@ -204,6 +199,7 @@ export async function verifyBackupManifestAtPath(
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
   await verifyBackupBytesAtPath(backupPath, manifest);
   await verifyBackupLogFiles(backupPath, manifest);
+  assertWindowsBackupSelfContained(backupPath);
   const copyAdmission = admission.copies.verifiedReadOnlyCopy(backupPath, manifest.sha256);
   let inspection: BackupCopyInspection;
   try { inspection = inspectVerifiedBackupCopyReadOnly(copyAdmission, backupPath, manifest.schemaVersion); }
@@ -284,6 +280,7 @@ export function reconcileStartupAuthorityStages(machine: RuntimeAdmission, profi
 
 function reconcileAbandonedBackups(root: string, assertHeld: () => void, readUpgrades: () => readonly AuthorityUpgradeRecord[]): number {
   const directory = join(root, "backups", "authority");
+  if (process.platform === "win32") return reconcileWindowsBackups(directory, assertHeld);
   const ancestry = new Map<string, DirectoryIdentity>();
   if (!noSymlinkAncestry(directory, ancestry)) return 0;
   const names = new Set(readdirSync(directory));
@@ -482,12 +479,14 @@ export class AuthorityBackupService {
   async #createOne(upgrading: boolean): Promise<StoppedAuthorityBackupManifest> {
     this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const expected = this.#admission.upgrade.authorityBackupExpectedSource();
-    mkdirSync(this.#directory, { recursive: true, mode: 0o700 });
+    createPrivateDirectory(this.#directory, { recursive: true, mode: 0o700 });
+    const files = backupPublication();
     const token = randomUUID();
-    const temporaryBackupPath = join(this.#directory, `.authority-${token}.sqlite.tmp`);
-    const temporaryManifestPath = join(this.#directory, `.authority-${token}.manifest.json.tmp`);
     const temporaryLogRoot = join(this.#directory, `.authority-${token}.logs.tmp`);
+    const temporaryManifestPath = join(this.#directory, `.authority-${token}.manifest.json.tmp`);
+    const temporaryBackupPath = files.statePath(temporaryLogRoot, token);
     const temporaryPaths = [temporaryBackupPath, temporaryManifestPath];
+    const checkLogStage = () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
     const finalPaths: string[] = [];
     let finalManifestPath: string | undefined;
     let result: StoppedAuthorityBackupManifest | undefined;
@@ -496,7 +495,7 @@ export class AuthorityBackupService {
       const withLogs = expected.kind === "profile" && this.#source.getMeta().schemaVersion >= LOG_DATABASE_CUTOVER_VERSION;
       let stopped = false;
       if (withLogs) {
-        mkdirSync(temporaryLogRoot, { mode: 0o700 });
+        files.prepareLogs(temporaryLogRoot, temporaryBackupPath);
         stopped = await this.#snapshotProfile(temporaryBackupPath, temporaryLogRoot);
       } else await this.#source.onlineBackupTo(temporaryBackupPath);
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
@@ -526,7 +525,7 @@ export class AuthorityBackupService {
       const backupFileName = `${stem}${backupSuffix(this.#purpose)}.sqlite`;
       const finalBackupPath = join(this.#directory, backupFileName);
       let logFiles: z.input<typeof AuthorityBackupManifestSchema>["logFiles"];
-      renameSync(temporaryBackupPath, finalBackupPath);
+      files.publish(temporaryBackupPath, finalBackupPath);
       finalPaths.push(finalBackupPath);
       if (withLogs) {
         const publish = async (name: typeof LOG_DATABASE_NAMES[number]) => {
@@ -537,12 +536,12 @@ export class AuthorityBackupService {
           fsyncPath(source);
           const byteSize = statSync(source).size, sha256 = await sha256File(source);
           this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
-          renameSync(source, target);
+          files.publish(source, target);
           finalPaths.push(target);
           return { byteSize, sha256 };
         };
         logFiles = { timeline: await publish("timeline"), dashboard: await publish("dashboard") };
-        removeLogStage(temporaryLogRoot, () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory));
+        files.removeLogs(temporaryLogRoot, checkLogStage, removeLogStage);
       }
       const stats = statSync(finalBackupPath);
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
@@ -584,12 +583,12 @@ export class AuthorityBackupService {
       await verifyBackupBytesAtPath(finalBackupPath, manifest);
       if (manifest.manifestVersion === 4) await verifyBackupLogFiles(finalBackupPath, manifest);
       const manifestFileName = `${backupFileName}.manifest.json`, manifestText = `${canonicalJsonStringify(manifest)}\n`;
-      writeFileSync(temporaryManifestPath, manifestText, { encoding: "utf8", mode: 0o600, flag: "wx" });
+      files.manifest(temporaryManifestPath, manifestText);
       fsyncPath(temporaryManifestPath);
       if (readFileSync(temporaryManifestPath, "utf8") !== manifestText) throw new Error("backup-manifest-readback-mismatch");
       this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory);
+      files.publish(temporaryManifestPath, join(this.#directory, manifestFileName));
       finalManifestPath = join(this.#directory, manifestFileName);
-      renameSync(temporaryManifestPath, finalManifestPath);
       finalPaths.push(finalManifestPath);
       fsyncPath(this.#directory);
       if (expected.kind !== "profile") verifyStoppedBackupManifestAtPath(this.#admission, finalManifestPath);
@@ -598,20 +597,20 @@ export class AuthorityBackupService {
     if (primary?.error instanceof AuthoritySourceClosureUnprovedError) throw primary.error;
     const cleanupFailures: unknown[] = [];
     try {
-      if (existsSync(temporaryLogRoot)) removeLogStage(temporaryLogRoot, () => this.#admission.upgrade.assertAuthorityBackupWrite(this.#directory));
+      if (existsSync(temporaryLogRoot)) files.removeLogs(temporaryLogRoot, checkLogStage, removeLogStage);
     } catch (error) { cleanupFailures.push(error); }
     if (primary !== undefined) {
-      try { if (finalManifestPath !== undefined && existsSync(finalManifestPath)) rmSync(finalManifestPath); }
+      try { if (finalManifestPath !== undefined && existsSync(finalManifestPath)) files.remove(finalManifestPath); }
       catch (error) { cleanupFailures.push(error); }
       for (const finalPath of finalPaths.reverse()) {
         for (const path of [finalPath, `${finalPath}-wal`, `${finalPath}-shm`]) {
-          try { if (existsSync(path)) rmSync(path); } catch (error) { cleanupFailures.push(error); }
+          try { if (existsSync(path)) files.remove(path); } catch (error) { cleanupFailures.push(error); }
         }
       }
     }
     for (const temporaryPath of temporaryPaths) {
       for (const path of [temporaryPath, `${temporaryPath}-wal`, `${temporaryPath}-shm`]) {
-        try { if (existsSync(path)) rmSync(path); } catch (error) { cleanupFailures.push(error); }
+        try { if (existsSync(path)) files.remove(path); } catch (error) { cleanupFailures.push(error); }
       }
     }
     if (cleanupFailures.length > 0) {
@@ -619,6 +618,7 @@ export class AuthorityBackupService {
       if (cleanupFailures.length === 1) throw cleanupFailures[0];
       throw new AggregateError(cleanupFailures, "authority-backup-cleanup-failed", { cause: cleanupFailures[0] });
     }
+    files.finish();
     if (primary !== undefined) throw primary.error;
     if (result === undefined) throw new Error("authority-backup-result-missing");
     return result;

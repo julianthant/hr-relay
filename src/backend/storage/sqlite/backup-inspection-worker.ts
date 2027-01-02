@@ -1,3 +1,4 @@
+import { windowsBackupScope } from "../maintenance/windows-backup-custody.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -131,6 +132,13 @@ export async function copyAuthorityOffThread(admission: RuntimeAdmission, source
 }
 
 export function copyLiveLogsOffThread(live: string, destination: string, stopped: boolean, signal?: AbortSignal): Promise<void> {
+  const scope = stopped ? windowsBackupScope() : undefined;
+  if (scope) {
+    signal?.throwIfAborted();
+    LogBackupRequestSchema.parse({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped });
+    if (scope.root !== live || !scope.createLog) throw new Error("windows-backup-log-custody-required");
+    return copyLiveLogDatabases(live, destination, true, scope.createLog);
+  }
   return runLogBackup({ protocol: LOG_BACKUP_PROTOCOL, step: "copy", live, destination, stopped }, signal);
 }
 

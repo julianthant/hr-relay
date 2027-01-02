@@ -10,8 +10,10 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
-import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
-import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
+import { dashboardStop, writeStopNotice } from "./dashboard-stop.js";
+import {
+  AutomaticShutdownBackupError, FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup,
+} from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
@@ -19,9 +21,9 @@ import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } fr
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, clearStopMarker, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
-import { noteWorkspaceStop, stopMarker } from "./workspace-stop.js";
+import { stopMarker } from "./workspace-stop.js";
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
@@ -171,37 +173,6 @@ export async function runSecureEnvironmentBootstrap(
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
 }
 
-function writeStopNotice(message: string): void {
-  process.stderr.write(`${message}\n`);
-}
-
-function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let marker: string | undefined;
-  const begin = () => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      try { lock.terminateOwnedChildren(); }
-      finally { exit(STOP_TIMEOUT_EXIT); }
-    }, BACKEND_STOP_MS);
-    marker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
-  };
-  const dispose = processShutdownSignals(undefined).subscribe(() => {
-    begin();
-    controller.abort(new Error("dashboard-stop-requested"));
-  });
-  const unregister = registerDashboardStopSignal(controller.signal, begin);
-  return () => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      if (marker !== undefined) clearStopMarker(marker, writeStopNotice);
-    }
-    unregister();
-    dispose();
-  };
-}
-
 async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
   hostFacts: () => Promise<HostConfigFacts>, { dashboard, controller, exit }: { dashboard: boolean; controller: AbortController; exit: (code: number) => never },
 ): Promise<void> {
@@ -257,7 +228,10 @@ export async function initializeDashboard(workspace: string, rootLifetime: () =>
   await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
     write: remaining => { writePendingShutdownBackup(workspace, remaining); },
     backup: people => { process.stderr.write("[dashboard] finishing the last quit-time backup.\n"); return backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people); },
-    warn: error => { process.stderr.write(`[dashboard] the last quit-time backup is unfinished: ${error instanceof Error ? error.message : String(error)}\n`); } });
+    warn: error => {
+      if (process.platform === "win32" && error instanceof AutomaticShutdownBackupError) return error.reportWindowsFailure();
+      process.stderr.write(`[dashboard] the last quit-time backup is unfinished: ${error instanceof Error ? error.message : String(error)}\n`);
+    } });
 }
 
 function writeStorageOutcome({ output, exitCode }: Readonly<{ output: string; exitCode: number }>): void {

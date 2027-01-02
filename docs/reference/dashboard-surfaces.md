@@ -1220,14 +1220,27 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
-Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
-free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
-tooltip.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to ⌘J on Mac and Ctrl+/ on
+Windows when the shortcut is free. Ctrl+J stays available for Downloads in Edge. Edit or remove the
+shortcut in Keyboard settings. The Assistant, Search and Start run hints show the first active key.
+An exact saved key takes priority over a translated key. Keyboard shows reserved or displaced
+keys as Inactive in the list and the editor. They stay saved until the operator changes or removes
+them. Editing another shortcut leaves those saved keys in place. Shortcut search matches command
+names and the key labels shown on the current system, such as ⌘J on Mac and Ctrl+/ on Windows.
+
+Windows displays saved Command bindings with Ctrl and leaves the stored values intact. The keyboard
+editor and dashboard skip Windows and browser shortcuts and Ctrl+Alt combinations used by AltGr.
+Text fields keep their editing keys. In Logs, Ctrl+↑ and Ctrl+↓ jump to the first and last entries
+on Windows, as ⌘↑ and ⌘↓ do on Mac. Home and End work on both systems.
 
 Each command row has one pencil. Its dialog has one field and one bin for each key. A key press fills
 the focused field; Tab moves on and Escape closes the dialog. The bin empties its field, and Save drops
 empty fields and applies all changes together. A command without keys reads Unassigned. A refused key
 is reported in the dialog, which stays open. Closing the dialog returns focus to the pencil.
+
+If another window changes the same shortcut while Save waits, Relay keeps the newer binding.
+The original dialog shows the conflict once when its draft differs from the newer binding.
+If that dialog has closed, a warning appears once and any reopened draft stays intact.
 
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
@@ -1775,7 +1788,9 @@ shutdown pauses after startup recovery. Pauses from older stores migrate as oper
 pauses. Parked or unknown writes keep their existing resolution flow.
 A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
 result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
-worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
+worker stopped and points to Retry in Sessions. A forced Windows stop reads “was forced to stop” even when the process returned zero.
+It takes precedence over ordinary stops in the same workflow. A setup refusal appears separately.
+When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
 that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
