@@ -244,18 +244,20 @@ function holdFrames() {
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(handle => {
     if (!pending.delete(handle)) cancel(handle);
   });
+  const drain = () => {
+    for (const [handle, callback] of pending) {
+      pending.delete(handle);
+      callback(performance.now());
+    }
+  };
   return {
     passNewFrames() { holding = false; },
-    deliver: () => act(async () => {
-      for (const [handle, callback] of pending) {
-        pending.delete(handle);
-        callback(performance.now());
-      }
-    }),
+    drain,
+    deliver: () => act(async () => { drain(); }),
   };
 }
 
-async function openRunWithHeldFrames() {
+async function openRunWithHeldFrames(watchClose?: (frames: ReturnType<typeof holdFrames>) => () => Element | null | undefined) {
   const { prepare, notificationId, runId, day } = notificationJourney();
   const relay = await world.open(undefined, undefined, prepare);
   const reads = controlledReads(relay.origin);
@@ -267,12 +269,14 @@ async function openRunWithHeldFrames() {
   await relay.press(panel, /Run failed/u);
   await relay.waitFor(() => detail.request, "the verified run detail response");
   const frames = holdFrames();
+  const closed = watchClose?.(frames);
   await act(async () => {
     detail.release.resolve();
     await detail.decoded.promise;
   });
   await relay.waitFor(() => selected() === runId || undefined, "the opened run route");
-  await relay.waitFor(() => document.activeElement?.closest('button[aria-label^="Notifications,"]'), "the closed panel's focus return to its bell");
+  if (closed === undefined) await relay.waitFor(() => document.activeElement?.closest('button[aria-label^="Notifications,"]'), "the closed panel's focus return to its bell");
+  else await relay.waitFor(closed, "the panel's close event after the focus frame");
   frames.passNewFrames();
   await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"] [aria-label="Run logs"]')
     ?.closest('[aria-label="Selected run logs"]')?.textContent?.includes(header.title) || undefined, "the opened run's Logs");
@@ -294,6 +298,27 @@ it("moves focus from the bell to the main region when an opened run's focus fram
   const { relay, frames, main, acknowledgedOnce } = await openRunWithHeldFrames();
   await frames.deliver();
   await relay.waitFor(() => document.activeElement === main || undefined, "focus on the active main region");
+  acknowledgedOnce();
+}, 120_000);
+
+it("keeps focus on the main region when an opened run's focus frame arrives before the panel's close event", async () => {
+  const focus: { beforeFrame?: Element | null; afterFrame?: Element | null; afterClose?: Element | null } = {};
+  const { main, acknowledgedOnce } = await openRunWithHeldFrames(frames => {
+    const dialog = panel();
+    assert.ok(dialog);
+    dialog.addEventListener("focusScope.autoFocusOnUnmount", () => {
+      focus.beforeFrame = document.activeElement;
+      frames.passNewFrames();
+      frames.drain();
+      focus.afterFrame = document.activeElement;
+      queueMicrotask(() => { focus.afterClose = document.activeElement; });
+    }, { capture: true, once: true });
+    return () => focus.afterClose;
+  });
+  assert.equal(focus.beforeFrame === main, false);
+  assert.equal(focus.afterFrame === main, true);
+  assert.equal(focus.afterClose === main, true);
+  assert.equal(document.activeElement === main, true);
   acknowledgedOnce();
 }, 120_000);
 
