@@ -174,8 +174,7 @@ export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedW
   const { choice: _choice, ticketNumber, ...payload } = answer.payload;
   if (answer.reason?.startsWith("Checked by staff · ")) return stale;
   if (ticketNumber !== undefined && (journaled !== undefined || payload.transactionId !== undefined)) return stale;
-  const name = ticketNumber === undefined ? undefined : deps.operatorName?.();
-  if (ticketNumber !== undefined && !name?.trim()) return stale;
+  const name = deps.operatorName?.()?.trim() || answer.requestedBy;
   const reason = ticketNumber === undefined ? {} : { reason: `Checked by staff · ${ticketNumber} · ${name}` };
   const request = parseCommand({ ...answer, ...reason, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
   if (journaled !== undefined) {
