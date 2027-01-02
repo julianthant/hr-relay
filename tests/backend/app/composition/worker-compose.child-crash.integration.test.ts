@@ -5,7 +5,7 @@ import { testProcessImport } from "../../../support/compiled-process.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
+import { interruptedAttempt, interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { randomUUID, createHash } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
@@ -216,12 +216,13 @@ async function killOwned(owned: Awaited<ReturnType<typeof launch>>): Promise<voi
   await owned.reconcile();
 }
 
-function assertCommandsRefused(
+function assertRetryAndCascadeRefused(
   kernel: ReturnType<typeof commands>["kernel"],
-  runs: readonly { envelope: { runId: string }; version: number }[],
+  runs: readonly { envelope: { runId: string; parent?: unknown }; version: number }[],
 ) {
   for (const run of runs) {
-    for (const type of ["retry", "cancel"] as const) {
+    const commands = run.envelope.parent === undefined ? ["retry", "cancel"] as const : ["retry"] as const;
+    for (const type of commands) {
       const result = kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
         requestedAt: systemClock.now().toISOString(), target: { runId: run.envelope.runId, expectedVersion: run.version } });
       assert.equal(result.state, "rejected"); assert.ok(result.state === "rejected"); assert.equal(result.code, "invalid-state");
@@ -423,7 +424,9 @@ it("parks a real attempting child after its owned OS process dies without retry 
     assert.equal(message.kind, "attempting"); assert.ok(message.kind === "attempting");
     assert.equal(message.pid, child.child.pid); assert.equal(message.clicks, 1);
     const observed = f.open();
-    let version: number, intentBytes: string, attemptBytes: string;
+    let version: number;
+    let before: Parameters<typeof interruptedIntent>[0];
+    let attempt: Parameters<typeof interruptedAttempt>[0];
     try {
       const run = observed.authority.runs.get(message.runId); assert.ok(run?.lifecycle.state === "running");
       assert.equal(run.envelope.parent?.runId, f.rootRunId);
@@ -431,7 +434,9 @@ it("parks a real attempting child after its owned OS process dies without retry 
       assert.ok(intent.status === "attempting"); assert.equal(intent.runId, message.runId);
       const attempts = observed.authority.writeAttempts.listByIntent(intent.writeIntentId);
       assert.equal(attempts.length, 1);
-      intentBytes = canonicalJsonStringify(intent); attemptBytes = canonicalJsonStringify(attempts); version = run.version;
+      before = intent;
+      attempt = attempts[0];
+      version = run.version;
       assert.equal(child.child.exitCode, null); assert.equal(child.child.signalCode, null);
       assert.equal(observed.authority.runResults.get(message.runId), undefined);
     } finally { observed.close(); }
@@ -451,29 +456,23 @@ it("parks a real attempting child after its owned OS process dies without retry 
       const parked = database.authority.runs.get(message.runId); assert.ok(parked?.lifecycle.state === "parked-write");
       assert.equal(parked.lifecycle.code, "unknown"); assert.equal(parked.lifecycle.writeIntentId, message.writeIntentId);
       assert.equal(runClaim(parked), undefined);
-      assert.equal(canonicalJsonStringify(database.authority.writeIntents.get(message.writeIntentId)), intentBytes);
-      assert.equal(canonicalJsonStringify(database.authority.writeAttempts.listByIntent(message.writeIntentId)), attemptBytes);
+      assert.deepEqual(database.authority.writeIntents.get(message.writeIntentId), interruptedIntent(before, request.now));
+      assert.deepEqual(database.authority.writeAttempts.listByIntent(message.writeIntentId), [interruptedAttempt(attempt, request.now)]);
       const audit = database.authority.lifecycleJournal.findAuditByCommand(commandId); assert.ok(audit);
       const generation = database.getMeta().authorityGeneration;
       assert.equal(lifecycle.recoverCrash(request, lock).state, "applied-already");
       assert.equal(database.getMeta().authorityGeneration, generation);
       assert.deepEqual(database.authority.lifecycleJournal.findAuditByCommand(commandId), audit);
       const root = database.authority.runs.get(f.rootRunId); assert.ok(root?.lifecycle.state === "queued");
-      assertCommandsRefused(kernel, [parked, root]);
+      assertRetryAndCascadeRefused(kernel, [parked, root]);
       assert.equal(database.authority.runs.listChildren(f.rootRunId).length, 1);
       assert.equal(database.authority.runResults.get(f.rootRunId), undefined);
       assert.equal(database.authority.runResults.get(message.runId), undefined);
       assert.deepEqual(database.authority.runs.get(message.runId), parked);
       assert.equal(database.authority.dependencies.listByParentRun(f.rootRunId).length, 1);
       assert.equal(child.child.signalCode, "SIGKILL");
-      const unresolvedIntent = database.authority.writeIntents.get(message.writeIntentId);
-      assert.ok(unresolvedIntent?.status === "attempting");
-      const durableParked = database.authority.writeIntents.parkAttempt({ writeIntentId: unresolvedIntent.writeIntentId,
-        generation: unresolvedIntent.generation, expectedVersion: unresolvedIntent.version, code: "unknown",
-        message: "controlled unknown", authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "controlled unknown"),
-        now: systemClock.now().toISOString() });
-      assert.equal(durableParked.status, 'parked');
-      if (durableParked.status !== 'parked') throw new Error('canonical parked successor required');
+      const durableParked = database.authority.writeIntents.get(message.writeIntentId);
+      assert.ok(durableParked?.status === "parked");
       const durableAttempt = database.authority.writeAttempts.get(durableParked.currentAttemptId);
       assert.ok(durableAttempt?.outcome.state === "parked");
       const durableGeneration = database.getMeta().authorityGeneration;
@@ -481,6 +480,13 @@ it("parks a real attempting child after its owned OS process dies without retry 
       assert.deepEqual(database.authority.writeIntents.get(message.writeIntentId), durableParked);
       assert.deepEqual(database.authority.writeAttempts.get(durableParked.currentAttemptId), durableAttempt);
       assert.deepEqual(database.authority.runs.get(message.runId), parked);
+      const cancelled = kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard", requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+        requestedAt: systemClock.now().toISOString(), target: { runId: message.runId, expectedVersion: parked.version } });
+      assert.equal(cancelled.state, "applied");
+      const stopped = database.authority.runs.get(message.runId);
+      assert.ok(stopped?.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "cancelled");
+      assert.deepEqual(database.authority.writeIntents.get(message.writeIntentId), durableParked);
+      assert.deepEqual(database.authority.writeAttempts.get(durableParked.currentAttemptId), durableAttempt);
       retainedUnknownProved = true;
     } finally { database.close(); }
   } catch (error) { primary = { error }; }

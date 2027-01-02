@@ -423,17 +423,23 @@ it.each(["intact", "missing payload"])("upgrades a schema-64 history archive onl
       CREATE TABLE authority_changes AS SELECT * FROM prior.authority_changes`);
     if (fault === "missing payload") archive.exec("DELETE FROM workbook_payloads");
   }
+  upgrade64(source);
+  const index = "SELECT sql FROM sqlite_schema WHERE name='commands_target_write_attempt_idx'";
+  const nativeIndex = source.prepare(index).get();
+  assert.ok(nativeIndex);
   const upgrade = () => checkStagedHistory(sourcePath, path, binding);
   if (fault === "missing payload") {
     assert.throws(upgrade, z.ZodError);
     using original = new DatabaseSync(path);
     assert.equal(original.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 64);
+    assert.equal(original.prepare(index).get(), undefined);
     assert.equal(original.prepare("SELECT count(rowid) AS rows FROM workbook_run_versions").get()?.rows, 2);
     return;
   }
   upgrade();
   using archive = new DatabaseSync(path);
-  assert.equal(archive.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 65);
+  assert.equal(archive.prepare("SELECT schema_version FROM history_header").get()?.schema_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  assert.deepEqual(archive.prepare(index).get(), nativeIndex);
   assert.equal(archive.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest)?.payload_json, json);
   const versions = "SELECT id,payload_json FROM workbook_run_versions ORDER BY id";
   assert.deepEqual(archive.prepare(versions).all(), source.prepare(versions).all());
