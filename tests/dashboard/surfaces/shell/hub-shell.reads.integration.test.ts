@@ -213,13 +213,24 @@ it("keeps History open on a newer choice until the earlier request settles, then
   }
 });
 
-it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
-  vi.useFakeTimers();
+async function editEvidence(client: Pick<ReturnType<typeof assistantHistoryServer>["client"], "assistantHistory">) {
+  const row = (await client.assistantHistory()).chats.find(chat => chat.id === OTHER);
+  assert.ok(row);
+  return { expectedRevision: row.revision, expectedEditToken: row.editToken };
+}
+
+function historyFeed() {
   const rows = createRowStore(), { binding } = commandBindingFixture(), serverId = randomUUID();
   const commands: DashboardCommandBinding = { ...binding, authority: { ...binding.authority, dayState: { ...binding.authority.dayState, rows } } };
   const report = (other: number) => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
     value: { serverId, change: other, chats: [{ id: CHAT, change: 1 }, { id: OTHER, change: other }] } } }]);
   report(1);
+  return { commands, report };
+}
+
+it("pauses conversation polling in Chat History and keeps the visible history list current", async () => {
+  vi.useFakeTimers();
+  const { commands, report } = historyFeed();
   try {
     const view = await shell(true, commands, true);
     try {
@@ -236,7 +247,7 @@ it("pauses conversation polling in Chat History and keeps the visible history li
       const now = view.server.now(), other = view.server.repository.conversation(OTHER, now);
       assert.ok(other);
       await view.server.client.assistantHistoryWrite({
-        operation: "rename", conversationId: OTHER, expectedRevision: other.revision, title: "Updated chat",
+        operation: "rename", conversationId: OTHER, ...await editEvidence(view.server.client), title: "Updated chat",
       });
       await act(async () => report(2));
       await view.settle();
@@ -268,6 +279,12 @@ async function reportOtherChat(rows: ReturnType<typeof createRowStore>) {
   await settleShell();
 }
 
+async function openChatEdit(selector: string) {
+  await click(selector);
+  await settleShell();
+  assert.ok(document.querySelector('[role="dialog"]'), selector);
+}
+
 async function confirmChatEdit() {
   const field = document.querySelector<HTMLInputElement>('[aria-label="Chat title"]');
   if (field) await act(async () => {
@@ -281,20 +298,20 @@ async function confirmChatEdit() {
 it.each(["rename", "clear"] as const)("requires a fresh choice for %s after another window updates an unselected History row", async operation => {
   const rows = createRowStore(), view = await shell(true, servedRows(rows)), { client, writes } = view.server;
   const action = operation === "rename" ? "Rename" : "Delete";
-  const edit = (title: string) => click(`[aria-label="${action} chat ${title}"]`);
+  const edit = (title: string) => openChatEdit(`[aria-label="${action} chat ${title}"]`);
   try {
     await openHistory();
     await view.settle();
     expect(document.querySelector(otherChat)?.textContent).toContain("Other chat");
-    const { revision } = await client.assistantConversation(OTHER);
+    const evidence = await editEvidence(client);
     await edit("Other chat");
-    const updated = await client.assistantHistoryWrite({ operation: "rename", conversationId: OTHER, expectedRevision: revision, title: "Updated chat" });
+    const updated = await client.assistantHistoryWrite({ operation: "rename", conversationId: OTHER, ...evidence, title: "Updated chat" });
     assert.ok(updated.state === "saved");
     const before = writes.length;
     await reportOtherChat(rows);
     expect(historyText()).toContain("Updated chat");
     await confirmChatEdit();
-    expect(writes.slice(before)).toEqual([{ operation, conversationId: OTHER, expectedRevision: revision,
+    expect(writes.slice(before)).toEqual([{ operation, conversationId: OTHER, ...evidence,
       ...(operation === "rename" ? { title: "Reviewed chat" } : {}) }]);
     expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Updated chat", revision: updated.revision });
     expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
@@ -320,19 +337,19 @@ it("pins header Rename after selection and preserves a newer saved message throu
     await click(otherChat);
     await view.settle();
     expect(chatTitle()).toBe("Other chat");
-    const { revision } = await client.assistantConversation(OTHER);
-    await click(".hub-chat-title");
+    const evidence = await editEvidence(client);
+    await openChatEdit(".hub-chat-title");
     const messageId = randomUUID();
-    const saved = await client.assistantHistoryWrite({ operation: "local", conversationId: OTHER, expectedRevision: revision, messageId, text: "Saved elsewhere" });
+    const saved = await client.assistantHistoryWrite({ operation: "local", conversationId: OTHER, expectedRevision: evidence.expectedRevision, messageId, text: "Saved elsewhere" });
     assert.ok(saved.state === "saved");
     const before = writes.length;
     await reportOtherChat(rows);
     expect(document.querySelector("[data-hub-assistant-slot]")?.textContent).toContain("Saved elsewhere");
     await confirmChatEdit();
-    expect(writes.slice(before)).toEqual([{ operation: "rename", conversationId: OTHER, expectedRevision: revision, title: "Reviewed chat" }]);
+    expect(writes.slice(before)).toEqual([{ operation: "rename", conversationId: OTHER, ...evidence, title: "Reviewed chat" }]);
     expect(chatTitle()).toBe("Other chat");
     expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Other chat", revision: saved.revision, messages: [{ id: messageId }] });
-    await click(".hub-chat-title");
+    await openChatEdit(".hub-chat-title");
     await confirmChatEdit();
     expect(chatTitle()).toBe("Reviewed chat");
     expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Reviewed chat", messages: [{ id: messageId }] });
@@ -343,12 +360,12 @@ it("refreshes History when the other window deletes the chat before confirmation
   const view = await shell(true), { client, writes } = view.server;
   try {
     await openHistory();
-    await click('[aria-label="Delete chat Other chat"]');
-    const { revision } = await client.assistantConversation(OTHER);
-    await client.assistantHistoryWrite({ operation: "clear", conversationId: OTHER, expectedRevision: revision });
+    await openChatEdit('[aria-label="Delete chat Other chat"]');
+    const evidence = await editEvidence(client);
+    await client.assistantHistoryWrite({ operation: "clear", conversationId: OTHER, ...evidence });
     const before = writes.length;
     await confirmChatEdit();
-    expect(writes.slice(before)).toEqual([{ operation: "clear", conversationId: OTHER, expectedRevision: revision }]);
+    expect(writes.slice(before)).toEqual([{ operation: "clear", conversationId: OTHER, ...evidence }]);
     expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
     expect(historyText()).not.toContain("Other chat");
     expect(document.querySelector('[role="dialog"]')).toBeNull();

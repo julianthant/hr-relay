@@ -1,3 +1,4 @@
+import { historyEditToken } from "../../support/helpers/assistant-m1-history-fixture.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
@@ -60,7 +61,7 @@ it("counts retained native sends once by Pacific acceptance day across DST whate
   w.send("2026-11-04T08:00:00.000Z");
   w.send("2026-10-01T12:00:00.000Z");
   const cleared = w.send("2026-11-02T12:00:00.000Z");
-  w.history.apply({ operation: "clear", conversationId: cleared.conversationId, expectedRevision: 3 }, "2026-11-02T13:00:00.000Z");
+  w.history.apply({ operation: "clear", conversationId: cleared.conversationId, expectedRevision: 3, expectedEditToken: historyEditToken(w.history, cleared.conversationId, "2026-11-02T13:00:00.000Z") }, "2026-11-02T13:00:00.000Z");
   w.history.apply({ operation: "local", conversationId: first.conversationId, expectedRevision: 3, messageId: randomUUID(), text: "Private local text" }, "2026-11-02T12:00:00.000Z");
   w.history.apply({ operation: "import", conversationId: randomUUID(), title: "Private imported chat", draft: "", composer: "", notice: null, total: 1, start: 1,
     messages: [{ messageId: randomUUID(), role: "operator", text: "Private imported question" }] }, "2026-11-02T12:00:00.000Z");

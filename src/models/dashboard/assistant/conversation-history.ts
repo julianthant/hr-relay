@@ -14,6 +14,7 @@ export const ASSISTANT_HISTORY_BODY_MAX_BYTES = 1024 * 1024;
 
 export const ASSISTANT_HISTORY_METADATA_MAX_UNITS = 2_000_000;
 const Revision = z.number().int().positive();
+const HistoryDigest = z.string().length(64).regex(/^[0-9a-f]+$/u);
 const Title = z.string().trim().min(1).max(200);
 const Draft = z.string().max(4000);
 
@@ -35,7 +36,7 @@ export const AssistantMessageRecordSchema = z.strictObject({
   && (value.actionId !== null) === (value.kind === "proposal" || value.kind === "decision"), "assistant message fields disagree with its kind");
 export type AssistantMessageRecord = z.infer<typeof AssistantMessageRecordSchema>;
 
-const AssistantChatSummarySchema = z.strictObject({ id: z.uuid(), title: Title, revision: Revision, createdAt: z.iso.datetime(), expiresAt: z.iso.datetime() });
+const AssistantChatSummarySchema = z.strictObject({ id: z.uuid(), title: Title, revision: Revision, editToken: HistoryDigest, createdAt: z.iso.datetime(), expiresAt: z.iso.datetime() });
 const AssistantHistoryViewSchema = z.strictObject({ chats: z.array(AssistantChatSummarySchema).max(ASSISTANT_CHATS_MAX), selectedId: z.uuid().nullable() });
 export type AssistantHistoryView = z.infer<typeof AssistantHistoryViewSchema>;
 
@@ -46,13 +47,15 @@ export const AssistantConversationViewSchema = z.strictObject({
 });
 const Target = { conversationId: z.uuid() };
 const Cas = { ...Target, expectedRevision: Revision };
+const EditCas = { ...Cas, expectedEditToken: HistoryDigest };
 const AssistantImportMessageSchema = z.strictObject({ messageId: z.uuid(), role: AssistantMessageRoleSchema, text: DisplayText });
 export const AssistantHistoryOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("create"), ...Target, title: Title }),
-  z.strictObject({ operation: z.literal("rename"), ...Cas, title: Title }),
+  z.strictObject({ operation: z.literal("rename"), ...EditCas, title: Title }),
   z.strictObject({ operation: z.literal("select"), ...Cas }),
-  z.strictObject({ operation: z.literal("clear"), ...Cas }),
-  z.strictObject({ operation: z.literal("draft"), ...Target, draft: Draft, composer: Draft }),
+  z.strictObject({ operation: z.literal("clear"), ...EditCas }),
+  z.strictObject({ operation: z.literal("draft"), ...Target, draft: Draft, composer: Draft,
+    previousDigest: HistoryDigest.optional() }),
   z.strictObject({ operation: z.literal("local"), ...Cas, messageId: z.uuid(), text: DisplayText.min(1) }),
   z.strictObject({ operation: z.literal("import"), ...Target, title: Title, draft: Draft, composer: Draft, notice: AssistantImportNoticeSchema.nullable(),
     total: z.number().int().min(0).max(ASSISTANT_MESSAGES_MAX), start: z.number().int().min(1),

@@ -84,8 +84,18 @@ function schema56LogTableObjects(): Readonly<{ tables: readonly string[]; object
   } finally { reference.close(); }
 }
 
-export function restoreSchema56LogTables(database: DatabaseSync): void {
+export function removeChatIncarnations(database: DatabaseSync): void {
+  database.exec("UPDATE assistant_conversations SET payload_json=json_remove(payload_json,'$.incarnation')");
+}
+
+export function restoreSchema65AssistantChats(database: DatabaseSync): void {
   assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, CURRENT_AUTHORITY_SCHEMA_VERSION);
+  removeChatIncarnations(database);
+  database.exec("UPDATE database_states SET schema_version=65; PRAGMA user_version=65");
+}
+
+export function restoreSchema56LogTables(database: DatabaseSync): void {
+  restoreSchema65AssistantChats(database);
   using reference = new DatabaseSync(":memory:");
   restoreSchema58WorkbookTables(database, reference);
   const { tables, objects } = schema56LogTableObjects();

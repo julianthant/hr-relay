@@ -129,10 +129,11 @@ it('does not serialize a corrupt preference failure or private details', async (
 
 it("serves history reads with no-store, guards history writes before the body and passes refusals through as data", async () => {
   const chat = "33333333-3333-4333-8333-333333333333";
+  const editToken = "a".repeat(64);
   const conversation = { id: chat, title: "Chat", revision: 2, draft: "", composer: "", importTotal: 0, importNotice: null, messages: [], sessions: [] };
   const app: DashboardApp = new Hono(); const writes: unknown[] = [];
   registerAssistantRoutes(app, { async respond() { throw new Error("unexpected inference"); },
-    historyView: () => ({ chats: [{ id: chat, title: "Chat", revision: 2, createdAt: "2026-11-06T12:00:00.000Z", expiresAt: "2026-12-06T12:00:00.000Z" }], selectedId: chat, needsYou: 0 }),
+    historyView: () => ({ chats: [{ id: chat, title: "Chat", revision: 2, editToken, createdAt: "2026-11-06T12:00:00.000Z", expiresAt: "2026-12-06T12:00:00.000Z" }], selectedId: chat, needsYou: 0 }),
     conversation: id => id === chat ? conversation : undefined,
     history(input) { writes.push(input); return { state: "refused", code: "ASSISTANT_CONVERSATION_STALE" }; } });
   const list = await app.request("http://127.0.0.1:3938/api/v1/assistant/history");
@@ -141,11 +142,14 @@ it("serves history reads with no-store, guards history writes before the body an
   assert.equal(read.status, 200); assert.deepEqual(await read.json(), conversation);
   assert.equal((await app.request("http://127.0.0.1:3938/api/v1/assistant/conversations/44444444-4444-4444-8444-444444444444")).status, 404);
   const headers = { host: "127.0.0.1:3938", origin: "http://127.0.0.1:3938", "content-type": "application/json" }, url = "http://127.0.0.1:3938/api/v1/assistant/history";
-  const rename = JSON.stringify({ operation: "rename", conversationId: chat, expectedRevision: 1, title: "Renamed" });
+  const rename = JSON.stringify({ operation: "rename", conversationId: chat, expectedRevision: 1, expectedEditToken: editToken, title: "Renamed" });
   for (const patch of [{ origin: "https://foreign.example" }, { host: "foreign.example" }, { "content-type": "text/plain" }]) {
     assert.ok([403, 415].includes((await app.request(url, { method: "POST", headers: { ...headers, ...patch }, body: rename })).status));
   }
-  for (const body of ["malformed", JSON.stringify({ operation: "rename", conversationId: chat, title: "No revision" }), JSON.stringify({ operation: "unknown" }),
+  for (const body of ["malformed", JSON.stringify({ operation: "rename", conversationId: chat, expectedEditToken: editToken, title: "No revision" }),
+    JSON.stringify({ operation: "rename", conversationId: chat, expectedRevision: 2, title: "No token" }),
+    JSON.stringify({ operation: "clear", conversationId: chat, expectedRevision: 2 }),
+    JSON.stringify({ operation: "clear", conversationId: chat, expectedEditToken: editToken }), JSON.stringify({ operation: "unknown" }),
     JSON.stringify({ operation: "draft", conversationId: chat, draft: "", composer: "", modelText: "forged" })]) {
     assert.equal((await app.request(url, { method: "POST", headers, body })).status, 400);
   }

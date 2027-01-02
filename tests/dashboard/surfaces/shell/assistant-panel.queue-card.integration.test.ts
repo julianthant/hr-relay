@@ -44,7 +44,7 @@ async function mountQueue(historyNotice?: string) {
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
       ...served, canCompose: true, onAction() {},
       state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: items[0] === FIRST ? 1 : 2, activeId: 'active', items } },
-      queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
+      queue: { displayedRevision: () => 1, reconcile() {}, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));

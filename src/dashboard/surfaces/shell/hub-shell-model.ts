@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
+import type { AssistantFailureCode, AssistantHistoryOperation } from "../../../models/dashboard/assistant.js";
 
-export interface HubChat { readonly id: string; readonly title: string; readonly revision?: number; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
-export type ChatEdit = { readonly expectedRevision: number | undefined };
+export type AssistantEditPrecondition = Readonly<Pick<Extract<AssistantHistoryOperation, { operation: "clear" }>, "expectedRevision" | "expectedEditToken">>;
+export interface HubChat {
+  readonly id: string; readonly title: string; readonly edit?: AssistantEditPrecondition; readonly replaceDraft?: object;
+  readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier";
+}
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
-  rename(id: string, title: string, edit?: ChatEdit): Promise<void>;
-  remove(id: string, edit?: ChatEdit): Promise<void>;
+  prepareEdit?(this: void, chat: HubChat, automatic?: boolean): Promise<AssistantEditPrecondition>;
+  rename(id: string, title: string, edit?: AssistantEditPrecondition | null): Promise<void>;
+  remove(id: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   create(signal?: AbortSignal): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string, signal?: AbortSignal): Promise<void>;
+  select?(id: string, signal?: AbortSignal, replaceDraft?: object, shownId?: string): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -56,6 +60,29 @@ function replaceChoice(choice: RefObject<Choice | undefined>, next?: Choice): vo
   choice.current?.abort.abort();
   choice.current = next;
 }
+type ChatSelection = Readonly<{ port: HubChatsPort; currentId: string | undefined }>;
+function chatEdits({ port, currentId }: ChatSelection, shown: () => boolean, setError: (text: string) => void, redraw: () => void) {
+  const prepare = async (chat: HubChat, automatic = false) => port.prepareEdit?.(chat, automatic) ?? chat.edit ?? null;
+  return {
+    prepareEdit: async (chat: HubChat, active: () => boolean, open: (edit: AssistantEditPrecondition | null) => void) => {
+      const result = await attempt(async () => {
+        const edit = await prepare(chat);
+        if (active() && shown()) open(edit);
+      });
+      if (active() && shown()) setError(refusalText(result, 'Chat could not be opened for editing.'));
+    },
+    nameAutomatically: async (id: string, title: string) => {
+      const chat = port.read().find(row => row.id === id);
+      if (chat?.title !== 'New chat' || currentId !== id) return;
+      const result = await attempt(async () => {
+        const edit = await prepare(chat, true);
+        if (shown()) await port.rename(id, title, edit);
+      });
+      if (shown() && !result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
+      if (shown()) redraw();
+    },
+  };
+}
 export function useHubChats(supplied?: HubChatsPort) {
   const port = useMemo(() => supplied ?? createLocalHubChatsPort(), [supplied]);
   useSyncExternalStore(port.subscribe ?? noSubscribe, port.version ?? noVersion);
@@ -65,10 +92,14 @@ export function useHubChats(supplied?: HubChatsPort) {
   const currentId = chats.some(chat => chat.id === openId) ? openId : port.selectedId?.() ?? chats[0]?.id;
   const [error, setError] = useState('');
   const choice = useRef<Choice>(undefined);
+  const selection = useMemo(() => ({ port, currentId }), [port, currentId]);
+  const selected = useRef(selection);
+  selected.current = selection;
+  const redraw = () => setSettled(count => count + 1);
   const settle = async (work: () => Promise<void>, fallback: string, current = () => true) => {
     const result = await attempt(work);
     if (current()) setError(refusalText(result, fallback));
-    setSettled(count => count + 1);
+    redraw();
     return result.saved && current();
   };
   const choose = async (selecting: string | undefined, work: (signal: AbortSignal) => Promise<string>, fallback: string) => {
@@ -83,10 +114,12 @@ export function useHubChats(supplied?: HubChatsPort) {
     if (opened) choice.current = undefined;
     return opened;
   };
-  return { chats, currentId, error, source: port.source,
-    select: (id: string) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
+  return { chats, currentId, error, selection, source: port.source, ...chatEdits(selection, () => selected.current === selection, setError, redraw),
+    rename: (id: string, title: string, edit?: AssistantEditPrecondition | null) => settle(() => port.rename(id, title, edit), 'Chat could not be renamed.'),
+    remove: (id: string, edit?: AssistantEditPrecondition | null) => settle(() => port.remove(id, edit), 'Chat could not be deleted.'),
+    select: (id: string, replaceDraft?: object) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
       : choose(id, async signal => {
-        await port.select?.(id, signal);
+        await port.select?.(id, signal, replaceDraft, currentId);
         return id;
       }, 'Chat could not be opened.'),
     dropSelection: () => {
@@ -94,13 +127,6 @@ export function useHubChats(supplied?: HubChatsPort) {
       replaceChoice(choice);
       setError('');
     },
-    rename: (id: string, title: string, expectedRevision?: number) => settle(() => port.rename(id, title, { expectedRevision }), 'Chat could not be renamed.'),
-    nameAutomatically: async (id: string, title: string) => {
-      const result = await attempt(() => port.rename(id, title));
-      if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
-      setSettled(count => count + 1);
-    },
-    remove: (id: string, expectedRevision?: number) => settle(() => port.remove(id, { expectedRevision }), 'Chat could not be deleted.'),
     create: () => choose(undefined, async signal => (await port.create(signal)).id, 'Chat could not be created.'),
   };
 }

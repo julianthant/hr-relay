@@ -23,6 +23,7 @@ import { ASSISTANT_RUN_WATCH_SEED_ID, ASSISTANT_RUN_WATCHES_SCHEMA_VERSION, ASSI
 import { RUN_STATE_FACTS_SCHEMA_VERSION } from "./run-state-facts.js";
 import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_TABLES, AUTHORITY_TABLE_REGISTRY, AuthorityTableNameSchema, type AuthorityTableName, type TableName, type TableSpec, RETIRED_WORKBOOK_TABLES } from "../../../models/config/authority.js";
 import {
+  ASSISTANT_INCARNATION_SCHEMA_VERSION,
   ASSISTANT_SHORTCUT_SCHEMA_VERSION,
   QUEUE_FACTS_SCHEMA_VERSION,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
@@ -1333,6 +1334,10 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
   { version: QUEUE_FACTS_SCHEMA_VERSION, statements: ["SELECT 'run-state-queue-facts:v1'"] },
   WORKBOOK_GUARDS_MIGRATION,
+  { version: ASSISTANT_INCARNATION_SCHEMA_VERSION, statements: [
+    `UPDATE assistant_conversations SET payload_json=json_insert(payload_json,'$.incarnation',
+      lower(hex(randomblob(4))||'-'||hex(randomblob(2))||'-4'||substr(hex(randomblob(2)),2)||'-8'||substr(hex(randomblob(2)),2)||'-'||hex(randomblob(6))))`,
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,

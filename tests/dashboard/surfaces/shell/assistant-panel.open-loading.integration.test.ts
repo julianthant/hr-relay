@@ -32,7 +32,8 @@ async function served(parts: AssistantReplyPart[]) {
   assert.ok(accepted.state === "accepted");
   assert.ok(server.repository.settle(accepted, { delivery: "answered", usage, reply: { id: randomUUID(), kind: "answer", parts, modelText: "x" } }, now));
   const conversation = await server.client.assistantConversation(CHAT);
-  return { history: { chats: [{ id: CHAT, title: "Filed forms", revision: conversation.revision, createdAt: NOW, expiresAt: LATER }], selectedId: CHAT, needsYou: 0 }, conversation };
+  return { history: { chats: [{ id: CHAT, title: "Filed forms", revision: conversation.revision, editToken: "a".repeat(64),
+    createdAt: NOW, expiresAt: LATER }], selectedId: CHAT, needsYou: 0 }, conversation };
 }
 
 beforeEach(() => { vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver); sessionStorage.clear(); });

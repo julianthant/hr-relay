@@ -23,18 +23,22 @@ function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
   buttons[next]?.focus();
 }
 
-function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat | undefined) {
+function chatRow(chat: ChatModel["chats"][number], current: boolean, onOpen: () => void, edit: EditChat | undefined) {
+  const { id, title, minutes } = chat;
   return <div className="hub-chat-row" key={id} data-current={current} onKeyDown={event => {
     if (edit !== undefined && (event.key === "Delete" || event.key === "Backspace")) {
       event.preventDefault();
-      edit("delete", id);
+      edit("delete", chat);
     }
-  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{shortAge(minutes)}{current && " · Current"}</small></button>
-    {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", id), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", id), edit === undefined)}</div>;
+  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}>
+    <strong>{title}</strong>
+    {!current && chat.replaceDraft ? <span>Replace unsaved text with saved text</span> : <small>{shortAge(minutes)}{current && " · Current"}</small>}
+  </button>
+    {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", chat), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", chat), edit === undefined)}</div>;
 }
 
-async function openChat(model: ChatModel, id: string, onLeave: () => void): Promise<void> {
-  if (await model.select(id)) onLeave();
+async function openChat(model: ChatModel, chat: ChatModel["chats"][number], onLeave: () => void): Promise<void> {
+  if (await model.select(chat.id, chat.id === model.currentId ? undefined : chat.replaceDraft)) onLeave();
 }
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
@@ -44,7 +48,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void openChat(model, chat.id, onLeave);
+      void openChat(model, chat, onLeave);
     }, edit))}</section>;
   });
 }
@@ -78,22 +82,29 @@ export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], m
   </div></>;
 }
 
-function restoreEditFocus(target: HTMLElement | null): void {
-  (target?.isConnected ? target : document.querySelector<HTMLElement>(".hub-chat-open") ?? document.querySelector<HTMLElement>("[data-assistant-launcher]"))?.focus({ preventScroll: true });
+function takeFocus(target: HTMLElement | null | undefined): boolean {
+  if (!target?.isConnected || target === document.body || target.closest("[hidden], [inert]")) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
 }
 
-type EditChatProps = { editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+function restoreEditFocus(trigger: HTMLElement | null, heading: HTMLElement | null): void {
+  const chat = heading?.closest(".hub-slot")?.querySelector<HTMLElement>(".hub-chat-open");
+  [trigger, chat, heading, document.querySelector<HTMLElement>("[data-assistant-launcher]")].some(takeFocus);
+}
 
-export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
+type EditChatProps = { heading: RefObject<HTMLDivElement | null>; editor: ChatEditor; model: ChatModel; onSaved: (id: string, renamed: boolean) => void };
+
+export function EditChatDialog({ heading, editor: [editing, setEditing, title, setTitle, returnFocus], model, onSaved }: EditChatProps) {
   const [saving, setSaving] = useState(false);
   const writable = useDashboardReadOnlyReason() === undefined;
   const rename = editing?.[0] === "rename";
   const close = () => setEditing(undefined);
   const submit = () => {
     if (!writable || !editing || saving) return;
-    const [, id, revision] = editing;
+    const [, id, precondition] = editing;
     setSaving(true);
-    void (rename ? model.rename(id, title, revision) : model.remove(id, revision)).then(saved => {
+    void (rename ? model.rename(id, title, precondition) : model.remove(id, precondition)).then(saved => {
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);
@@ -103,7 +114,7 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
     description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
     onCloseAutoFocus={event => {
       event.preventDefault();
-      restoreEditFocus(returnFocus.current);
+      restoreEditFocus(returnFocus.current, heading.current);
     }}>
     <form className="contents" onSubmit={event => {
       event.preventDefault();

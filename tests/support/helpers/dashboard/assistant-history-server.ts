@@ -1,16 +1,24 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { AssistantHistoryRefusal } from "../../../../src/backend/storage/sqlite/assistant-history.js";
 import type { AssistantQueries } from "../../../../src/dashboard/client/index.js";
+import type { AssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import {
   AssistantM1ConversationWireSchema, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, AssistantHistoryWireSchema,
+  type AssistantHistoryOperation,
 } from "../../../../src/models/dashboard/assistant.js";
 import { assistantM1HistoryFixture } from "../assistant-m1-history-fixture.js";
 
-/** The served history routes over the real turn-accounting repository in one in-memory database; each write is one transaction. */
+export function captureHistoryEdit({ chats }: AssistantHistory, id: string) {
+  const row = chats.read().find(chat => chat.id === id);
+  assert.ok(row && chats.prepareEdit);
+  return chats.prepareEdit(row);
+}
+
 export function assistantHistoryServer(profileId: string = randomUUID(), now: () => string = () => new Date().toISOString()) {
   const stamp = now(), storage = assistantM1HistoryFixture({ now: stamp, acceptedAt: stamp, profileId });
   const { database, history: repository } = storage;
-  const writes: unknown[] = [];
+  const writes: AssistantHistoryOperation[] = [];
   let failWrite: ((input: unknown) => "before" | "after" | undefined) | undefined;
   const client: Required<Pick<AssistantQueries, "assistantHistory" | "assistantConversation" | "assistantHistoryWrite">> = {
     async assistantHistory() { return AssistantHistoryWireSchema.parse({ ...repository.list(now()), needsYou: storage.proposals().needsYou(now()) }); },
@@ -33,7 +41,6 @@ export function assistantHistoryServer(profileId: string = randomUUID(), now: ()
     },
   };
   return { profileId, database, repository, client, writes, now,
-    /** Lose the request or its response for the writes the predicate selects. */
     fail(predicate: typeof failWrite) { failWrite = predicate; },
     close() { database.close(); } };
 }

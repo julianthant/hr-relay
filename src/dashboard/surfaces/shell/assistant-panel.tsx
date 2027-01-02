@@ -130,7 +130,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { messages, turn, turnQueue } = state;
   const queued = turnQueue?.items ?? NO_ITEMS;
   const panel = useRef<HTMLElement>(null);
-  const newTitle = automaticTitle(title, messages);
+  const newTitle = busy ? undefined : automaticTitle(title, messages);
   useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
   const waiting = replyWaits(state), phase = activityOf(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);

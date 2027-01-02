@@ -1,53 +1,35 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantReceipt } from '../../../models/dashboard/assistant.js';
 import {
-  changed, flagNotice, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
+  changed, flagNotice, inTurn, observe, pruneChats, readServedChat, readServedList, refresh, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
+import { flagUnsaved, saveDraft } from './assistant-history-drafts.js';
+import { rememberAnswer, rememberDetail, rememberSummaries, rememberTurn } from './assistant-history-edit-evidence.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
-const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
 const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
 async function followList(store: HistoryStore): Promise<void> {
-  const { client, signal, conversations } = store;
+  const { signal, conversations } = store;
   signal.throwIfAborted();
   const list = await readServedList(store);
   const listed = (id: string | null) => list.chats.some(chat => chat.id === id);
   const kept = store.view.selectedId;
   const selectedId = listed(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
+  const started = store.detailVersion;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
-    : await readBounded(store, current => client.assistantConversation(selectedId, current));
+    : await readServedChat(store, selectedId);
+  if (missing !== undefined && missing.id !== selectedId) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   signal.throwIfAborted();
   reportServed(store, list);
-  if (missing !== undefined) conversations.set(missing.id, missing);
-  for (const id of conversations.keys()) if (!listed(id)) conversations.delete(id);
+  pruneChats(store, list.chats);
   store.view = { ...list, selectedId: listed(store.view.selectedId) ? store.view.selectedId : selectedId };
-  if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE && !store.blocked) store.notice = '';
+  rememberSummaries(store);
+  if (missing !== undefined && !conversations.has(missing.id)) {
+    conversations.set(missing.id, missing);
+    rememberDetail(store, list.chats.find(row => row.id === missing.id), missing, { started });
+  }
   changed(store);
-}
-
-async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): Promise<void> {
-  entry.inFlight = true;
-  try {
-    while (entry.next !== undefined) {
-      const next = entry.next;
-      entry.next = undefined;
-      await write(store, { operation: 'draft', conversationId: id, ...next });
-    }
-    if (store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED && !store.blocked) flagNotice(store, '');
-  } catch { flagUnsaved(store); }
-  finally { entry.inFlight = false; }
-}
-
-function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {
-  const { blocked, conversations, drafts } = store;
-  const conversation = conversations.get(id);
-  if (store.readOnlyReason !== undefined || blocked || conversation === undefined || conversation.draft === draft && conversation.composer === composer) return;
-  conversations.set(id, { ...conversation, draft, composer });
-  const entry = drafts.get(id) ?? { inFlight: false };
-  entry.next = { draft, composer };
-  drafts.set(id, entry);
-  if (!entry.inFlight) void flushDraft(store, id, entry);
 }
 
 function replyIdOf(rows: AssistantM1ConversationWire['messages'], turn: AssistantM1ConversationWire['messages'][number]): string | undefined {
@@ -73,8 +55,12 @@ function receipt(store: HistoryStore, { conversationId, revision }: AssistantRec
 
 async function local(store: HistoryStore, id: string, text: string): Promise<void> {
   try {
-    await write(store, { operation: 'local', conversationId: id, expectedRevision: requireRevision(store, id), messageId: crypto.randomUUID(), text });
+    const messageId = crypto.randomUUID(), expectedRevision = requireRevision(store, id);
+    const saved = await write(store, { operation: 'local', conversationId: id, expectedRevision, messageId, text });
+    const confirmed = saved.state === 'saved' && saved.conversationId === id && saved.revision === expectedRevision + 1;
+    if (confirmed) store.localAnswers.add(messageId);
     await refresh(store, id);
+    if (confirmed) rememberAnswer(store, messageId, saved);
   } catch { flagUnsaved(store); }
 }
 
@@ -109,7 +95,10 @@ export function historyApi(store: HistoryStore) {
       return conversation && restoredState(conversation);
     },
     revision: (id: string) => requireRevision(store, id),
-    observe: (conversation: AssistantM1ConversationWire) => observe(store, conversation),
+    displayedTurn: (view: AssistantM1ConversationWire, origins: ReadonlyMap<string, unknown>) => rememberTurn(store, store.conversations.get(view.id) ?? view, origins),
+    detailVersion: () => store.detailVersion,
+    reconciled: (id: string) => store.reconciled.get(id),
+    observe: (conversation: AssistantM1ConversationWire, started?: number) => observe(store, conversation, started),
     refresh: (id: string) => refresh(store, id),
     receipt: (served: AssistantReceipt) => receipt(store, served),
     outcome: (id: string, messageId: string) => outcome(store, id, messageId),
@@ -117,6 +106,7 @@ export function historyApi(store: HistoryStore) {
     retain: (id: string, state: AssistantState) => saveDraft(store, id, state.draft, conversations.get(id)?.composer ?? ''),
     draft: (id: string) => ({
       read: () => conversations.get(id)?.composer ?? '',
+      reconciled: () => store.reconciled.get(id),
       retain: (text: string, settled = false) => saveDraft(store, id, settled ? conversations.get(id)?.draft ?? '' : text, text),
     }),
     unsaved: () => flagUnsaved(store),

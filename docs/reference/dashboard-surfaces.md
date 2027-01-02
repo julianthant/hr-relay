@@ -977,10 +977,14 @@ Clearing the box after confirmation leaves the controller prompt intact.
 Rename and Delete use the chat revision shown when the operator opens the dialog, including for
 other rows in History. If the chat changed or disappeared, Relay refuses the edit, refreshes History
 and shows the conflict. The operator must reopen the dialog to try again.
+When the dialog closes, keyboard focus returns to the control that opened it. If that control is
+unavailable, Relay moves focus to the first chat in History or to the History heading when the
+list is empty. If neither the control nor History is available, focus returns to the Assistant launcher.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript
-loads. The transcript must include the saved revision and be as new as the chat's list entry.
+loads. The transcript must include the saved revision. Its title and revision must match the
+selection list and any newer list reported during the read.
 Otherwise History keeps the prior chat with the reason, and the chat can be chosen again.
 The read-only dashboard checks the list entry and skips saving the choice and checking the server's selection.
 In both modes, History stays open if the chat or its message queue is older than the copy in the window.
@@ -1003,6 +1007,38 @@ The chat list, run notices and attention count are read when the server reports 
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
 leaves out a chat whose served expiry has passed. An expired open chat stays until the next list read.
+
+Rename and Delete wait for the target chat’s local draft saves to settle before opening a dialog.
+If the draft changed, Relay checks the saved chat against the displayed chat before capturing its
+revision and opaque edit token. A failed save leaves the dialog closed. Other chats can still be
+edited. The dialog keeps its captured values through submission. Automatic naming also waits for
+the first send’s composer clear and captures the pair before it attempts the rename once.
+The displayed reply to this window’s turn can advance the reviewed transcript. Relay checks the
+transcript and waiting messages against the current summary before opening either dialog.
+Draft saves can settle at the same conversation revision. An earlier detail read preserves the
+text from a newer confirmed local save. Failed saves keep the latest local text. Relay drops a deleted chat's
+failed draft only after a served list confirms its removal. After a failed save,
+a manual edit request reads the stored chat between matching summaries and keeps the dialog closed.
+A matching attempted pair confirms the save. Newer typing stays local. If the stored pair differs
+from the attempted and previous pairs, History offers **Replace unsaved text with saved text**
+on the chat after the operator switches away. The choice applies to the checked local text,
+including typing queued during the failed save. A later edit requires a new check.
+Relay verifies the selected detail again against the stored chat and summary before replacing
+the local text. A mismatch keeps the local text and requires a fresh choice. The next save
+uses the pair shown on return, including any peer change made while the operator was away.
+A delayed reply uses the current cached draft and composer. When the operator returns to a chat
+with no pending or failed save, Relay restores the composer from the matching History read.
+Relay compares the choice with the chat on screen, even after a reload adopts a selection saved
+by another window.
+The next save checks both restored text fields, even on the first edit in this window.
+Rename and Delete still use the displayed chat evidence. Reselecting a chat checks the entire displayed
+transcript and queue, including any reviewed local reply.
+A change to the saved draft, composer or waiting messages can invalidate the token at the same
+conversation revision. If opening or submitting an edit finds stale evidence, confirmation stays
+unavailable while Relay reads the chat detail between matching History summaries. Relay refreshes
+the composer and waiting messages without saving them again. A local edit during that read
+takes precedence. The operator opens a fresh dialog to act on the updated chat.
+
 A typed yes uses the displayed conversation revision captured before spreadsheet registration.
 The help tool uses the screen identifier to disambiguate close matches. Navigation, sessions and
 proposals use their separate action checks.

@@ -71,6 +71,28 @@ Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. Fr
 dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Assistant turns continue when I close the panel or hide the window.
+
+Rename and Delete wait for this window to save the chat’s draft before opening the dialog.
+If that save fails, Relay keeps my latest text and leaves the dialog closed. A later edit can
+start a new save. If a save response went missing, Relay checks both saved text fields before
+saving my next change. I choose Rename or Delete to check the save. The dialog stays closed.
+If another window saves text while I’m away, returning to the chat shows the saved composer
+once my local saves have settled. If the title or revision changes between the list and detail
+reads, History keeps my current chat and shows a message. I choose the chat again to read its latest version.
+After a conflict, I copy any local text I want to keep and switch to another chat.
+In History I choose **Replace unsaved text with saved text** on the original chat.
+Relay checks the saved text again and shows it without saving my local changes.
+If I type again after the check, I use Rename or Delete to check the new text first.
+I review the saved text before typing or confirming an edit.
+A successful History read clears the failed draft of a chat deleted in another
+window. The save notice stays visible while any chat still has a failed draft.
+If another window saves text first, Relay keeps that saved text and shows my unsaved text here.
+I can open Rename or Delete on the first click after switching between unchanged chats or
+seeing the answer to my own message.
+If Rename or Delete finds a change from another window, Relay tells me the chat changed and
+refreshes the chat and its History entry together. This includes a saved draft or a changed
+waiting message. I review the updated chat and open Rename or Delete again.
+
 Relay follows pending replies while the conversation is visible. Opening Chat History pauses the
 conversation's progress checks and keeps the list current. Server updates still refresh the chat
 when the panel is closed and the window is visible. Changes received while the

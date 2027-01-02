@@ -98,6 +98,8 @@ html[data-motion=off] :is(#hub-panel-assistant,.hub-assistant-menu) *,html[data-
 .hub-slot .hub-chat-row{position:relative;margin:0 -8px 2px;padding:0;border-radius:8px}
 .hub-slot .hub-chat-open{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:36px;padding:0 8px;border-radius:8px}
 .hub-slot .hub-chat-open strong{min-width:0}
+.hub-slot .hub-chat-open:has(>span){display:grid;grid-template-columns:minmax(0,1fr);gap:2px;padding:6px 64px 6px 8px}
+.hub-slot .hub-chat-open>span{font-size:12px;color:var(--ui-muted)}
 .hub-slot .hub-chat-open small{flex:none;min-width:56px;text-align:right;font-variant-numeric:tabular-nums}
 .hub-slot .hub-chat-row:is(:hover,:focus-within) .hub-chat-open small{opacity:0}
 .hub-slot .hub-chat-row[data-current=true] .hub-chat-open strong{font-weight:500}

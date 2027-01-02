@@ -7,7 +7,7 @@ import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assis
 import { createHistoryStore, reload } from '../../../../src/dashboard/surfaces/assistant/assistant-history-store.js';
 import { assistantNeeds } from '../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js';
 import { ASSISTANT_CHAT_TTL_MS, ASSISTANT_FAILURES } from '../../../../src/models/dashboard/assistant.js';
-import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
+import { assistantHistoryServer, captureHistoryEdit } from '../../../support/helpers/dashboard/assistant-history-server.js';
 
 let server: ReturnType<typeof assistantHistoryServer>;
 const openWindow = (client = server.client, signal = new AbortController().signal) =>
@@ -26,14 +26,14 @@ it('shows chats created, renamed and deleted in a second window and keeps its ow
   assert.ok(own);
   const second = await openWindow();
   const created = await second.chats.create();
-  await second.chats.rename(created.id, 'From the second window');
+  await second.chats.rename(created.id, 'From the second window', await captureHistoryEdit(second, created.id));
   const heard = vi.fn();
   first.chats.subscribe?.(heard);
   await first.poll();
   expect(heard).toHaveBeenCalled();
   expect(titles(first)).toEqual(['From the second window', 'New chat']);
   expect(first.chats.selectedId?.()).toBe(own);
-  await second.chats.remove(created.id);
+  await second.chats.remove(created.id, await captureHistoryEdit(second, created.id));
   await first.poll();
   expect(titles(first)).toEqual(['New chat']);
 });
@@ -44,7 +44,7 @@ it('opens a loaded chat when the open one was deleted in a second window', async
   assert.ok(own);
   const second = await openWindow();
   const created = await second.chats.create();
-  await second.chats.remove(own);
+  await second.chats.remove(own, await captureHistoryEdit(second, own));
   await first.poll();
   expect(first.chats.selectedId?.()).toBe(created.id);
   expect(first.has(created.id)).toBe(true);
@@ -92,10 +92,10 @@ it('selects, renames and deletes a loaded chat that changed while another one wa
   const own = first.chats.selectedId?.();
   assert.ok(own);
   await first.chats.create();
-  const second = await openWindow();
   const changeElsewhere = async (title: string) => {
+    const second = await openWindow();
     await second.poll();
-    await second.chats.rename(own, title);
+    await second.chats.rename(own, title, await captureHistoryEdit(second, own));
     await first.poll();
   };
   await changeElsewhere('Changed once');
@@ -103,10 +103,10 @@ it('selects, renames and deletes a loaded chat that changed while another one wa
   expect(first.chats.selectedId?.()).toBe(own);
   await first.chats.create();
   await changeElsewhere('Changed twice');
-  await first.chats.rename(own, 'Renamed here');
+  await first.chats.rename(own, 'Renamed here', await captureHistoryEdit(first, own));
   expect(titles(first)).toContain('Renamed here');
   await changeElsewhere('Changed again');
-  await first.chats.remove(own);
+  await first.chats.remove(own, await captureHistoryEdit(first, own));
   expect(first.has(own)).toBe(false);
 });
 
@@ -143,8 +143,8 @@ it.each([['writable', undefined], ['read-only', 'Read only']])('refuses a transc
   const chats = historyChats(store);
   assistantConversation.mockImplementationOnce(id => {
     const read = server.client.assistantConversation(id);
-    const { revision } = server.repository.conversation(id, server.now()) ?? assert.fail();
-    server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, title: 'Renamed elsewhere' }, server.now());
+    const { revision, editToken } = server.repository.list(server.now()).chats.find(row => row.id === id) ?? assert.fail();
+    server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, expectedEditToken: editToken, title: 'Renamed elsewhere' }, server.now());
     return read;
   });
   await expect(chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -163,8 +163,8 @@ it('refuses a selected chat that was deleted before its readback list', async ()
   const created = await history.chats.create();
   assistantConversation.mockImplementationOnce(id => {
     const read = server.client.assistantConversation(id);
-    const { revision } = server.repository.conversation(id, server.now()) ?? assert.fail();
-    server.repository.apply({ operation: 'clear', conversationId: id, expectedRevision: revision }, server.now());
+    const { revision, editToken } = server.repository.list(server.now()).chats.find(row => row.id === id) ?? assert.fail();
+    server.repository.apply({ operation: 'clear', conversationId: id, expectedRevision: revision, expectedEditToken: editToken }, server.now());
     return read;
   });
   await expect(history.chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -325,7 +325,7 @@ it('keeps checking a typed answer against the displayed revision of a chat that 
   assert.ok(own);
   const displayed = first.revision(own);
   const second = await openWindow();
-  await second.chats.rename(own, 'Changed elsewhere');
+  await second.chats.rename(own, 'Changed elsewhere', await captureHistoryEdit(second, own));
   await first.poll();
   expect(first.revision(own)).toBe(displayed);
 });
