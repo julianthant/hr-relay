@@ -49,10 +49,12 @@ it("sizes the loading timeline from the selected run's served step groups", asyn
   const { queueSurfaces } = await relay.client.dashboardDay(day);
   const pending = new Map<string, () => void>();
   const released = new Set<string>();
+  const runDetail = vi.fn<DashboardClient["runDetail"]>((...args) => relay.client.runDetail(...args));
+  const runSection = vi.fn<DashboardClient["runSection"]>((...args) => relay.client.runSection(...args));
   const client: DashboardClient = {
     ...relay.client,
-    runDetail: vi.fn(relay.client.runDetail),
-    runSection: vi.fn(relay.client.runSection),
+    runDetail,
+    runSection,
     subscribeDay: input => {
       const { rows } = input;
       assert.ok(rows);
@@ -75,11 +77,11 @@ it("sizes the loading timeline from the selected run's served step groups", asyn
     assert.equal(loading.getAttribute("role"), "status");
     assert.equal(loading.getAttribute("aria-busy"), "true");
     assert.equal(logs()?.querySelectorAll('[aria-hidden="true"] > .log-strip > .log-cell').length, row.pipeline.length);
-    assert.equal(runTimeline(), null);
+    assert.ok(runTimeline() === null);
     released.add(runId);
     await act(async () => release());
     await relay.waitFor(runTimeline, "the recorded timeline");
-    assert.equal(logs()?.querySelector('[aria-label="Loading logs"]'), null);
+    assert.ok(logs()?.querySelector('[aria-label="Loading logs"]') === null);
     return row.pipeline.length;
   };
   window.history.replaceState(null, "", pathFor(separation));
@@ -93,8 +95,8 @@ it("sizes the loading timeline from the selected run's served step groups", asyn
       window.dispatchEvent(new PopStateEvent("popstate", { state }));
     });
     assert.notEqual(await checkLoading(lookup), firstCount);
-    assert.equal(vi.mocked(client.runDetail).mock.calls.length, 0);
-    assert.equal(vi.mocked(client.runSection).mock.calls.length, 0);
+    assert.equal(runDetail.mock.calls.length, 0);
+    assert.equal(runSection.mock.calls.length, 0);
     assert.deepEqual(relay.stored.runs(), stored);
     assert.deepEqual(relay.stored.writeAttempts(), []);
   } finally { await screen.dispose(); }
