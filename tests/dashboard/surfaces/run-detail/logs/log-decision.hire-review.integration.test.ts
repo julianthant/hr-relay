@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
-import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE } from "../../../../support/helpers/onboarding-journey-data.js";
+import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE, JOURNEY_OTHER_PERSON } from "../../../../support/helpers/onboarding-journey-data.js";
 
 const TRANSACTION = "T009000001";
 const HIRE_ROW = [JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null];
@@ -116,7 +117,7 @@ describe("a hire the operator reviews before anything is filed", () => {
 
 type Relay = Awaited<ReturnType<typeof world.open>>;
 const profileCard = () => document.querySelector<HTMLFormElement>('[data-decision-state="parked"] form[aria-label="Did the I-9 profile save in I-9?"]');
-const correctedRow = [JOURNEY_HIRE_EMAIL, "Person Other", null, null, null];
+const correctedRow = [JOURNEY_HIRE_EMAIL, JOURNEY_OTHER_PERSON.name, null, null, null];
 const hireInput = (email: string) => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" });
 
 async function approveNewHire(relay: Relay) {
@@ -146,7 +147,9 @@ async function loseSave(save: "hire" | "profile", duplicate = false) {
 async function rerunHire(relay: Awaited<ReturnType<typeof loseSave>>) {
   const before = relay.stored.runs();
   await relay.show(relay.runId);
-  await relay.press(() => document.querySelector(`[data-demo-row-id="${relay.runId}"]`), /^Rerun$/u);
+  await relay.press(() => document.querySelector('[aria-label="Selected run logs"]'), /^More actions$/u);
+  const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+  await act(async () => { rerun.click(); });
   await relay.press(confirmDialog, /^Next$/u);
   await relay.press(confirmDialog, /^Start (?:live )?run$/u);
   const next = await relay.waitFor(() => relay.stored.runs()[before.length], "the Rerun");
@@ -200,7 +203,7 @@ describe("an I-9 profile that may already have saved", () => {
     assert.equal(onboarding.saves(), 1);
     await relay.show(runId);
     await relay.waitFor(() => document.body.textContent?.includes("Check and finish it in I-9.") || undefined, "the instruction to check I-9");
-    const other = await startAnother(relay, "another@example.test", "Person Other");
+    const other = await startAnother(relay, "another@example.test", JOURNEY_OTHER_PERSON.name);
     await approveNewHire(relay);
     await relay.ends(other, "done");
     await relay.waitFor(answered(/new hire/u), "the other person's confirmed review");
@@ -216,7 +219,7 @@ describe("an I-9 profile that may already have saved", () => {
     const { stored, onboarding, intent } = relay;
     await relay.markFailed(relay.runId);
     await relay.ends(relay.runId, "failed");
-    const next = rerun ? await rerunHire(relay) : await startAnother(relay, JOURNEY_HIRE_EMAIL, "Person Other");
+    const next = rerun ? await rerunHire(relay) : await startAnother(relay, JOURNEY_HIRE_EMAIL, JOURNEY_OTHER_PERSON.name);
     const review = await relay.waitFor(reviewCard, "the new hire review");
     assert.ok(review.textContent?.includes("last Other, first Person"));
     relay.restoreEarlierAbsence(intent.writeIntentId, "now");
