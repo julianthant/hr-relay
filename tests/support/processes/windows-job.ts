@@ -201,6 +201,13 @@ function targetId(reply: unknown) {
   return info.targetId;
 }
 
+function answerBrowserMessage(message: unknown) {
+  assert.ok(message && typeof message === "object" && "kind" in message);
+  if (message.kind === "workflow-browser-response" && "outcome" in message) process.send?.({ kind: "fixture-answer", value: message.outcome });
+  if (message.kind !== "workflow-browser-message" || !("message" in message)) return;
+  process.send?.({ kind: "fixture-answer", value: targetId(message.message) });
+}
+
 if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await backend();
 else if (mode === "bundled") {
   try {
@@ -228,12 +235,7 @@ else if (mode === "middle") {
       } });
     } else if (message === "read") {
       process.send?.({ kind: "workflow-browser-send", attachment: id, command: { id: 1, method: "Target.getTargetInfo" } });
-    } else {
-      assert.ok(message && typeof message === "object" && "kind" in message);
-      if (message.kind === "workflow-browser-response" && "outcome" in message) process.send?.({ kind: "fixture-answer", value: message.outcome });
-      if (message.kind !== "workflow-browser-message" || !("message" in message)) return;
-      process.send?.({ kind: "fixture-answer", value: targetId(message.message) });
-    }
+    } else answerBrowserMessage(message);
   });
   process.send?.("ready");
 } else {
