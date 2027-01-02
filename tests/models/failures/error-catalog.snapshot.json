@@ -30,7 +30,7 @@
   {"code":"ASSISTANT_CONTEXT_STALE","text":"The assistant is out of date. Reload the page, then ask again.","parameterKeys":[]},
   {"code":"ASSISTANT_CONTEXT_UNAVAILABLE","text":"Workflow details did not load, so there was no reply. Send again.","parameterKeys":[]},
   {"code":"ASSISTANT_CONVERSATION_BUSY","text":"This chat is still waiting for a reply.","parameterKeys":[]},
-  {"code":"ASSISTANT_CONVERSATION_STALE","text":"This chat changed elsewhere. Check History before trying again.","parameterKeys":[]},
+  {"code":"ASSISTANT_CONVERSATION_STALE","text":"This chat is out of date. Check History before trying again.","parameterKeys":[]},
   {"code":"ASSISTANT_EARLIER_MESSAGE_RECEIVED","text":"Your earlier message was received. Send again only if you want to send it a second time.","parameterKeys":[]},
   {"code":"ASSISTANT_EDIT_REFUSED","text":"Relay could not apply this edit.","parameterKeys":[]},
   {"code":"ASSISTANT_EDIT_STALE","text":"This changed since I read it. Ask again to use the current value.","parameterKeys":[]},
