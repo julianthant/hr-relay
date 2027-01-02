@@ -6,11 +6,15 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 
 $mt = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\mt.exe" |
     Sort-Object FullName -Descending | Select-Object -First 1
-$manifest = Join-Path $env:TEMP 'setup.manifest'
-& $mt.FullName -nologo "-inputresource:$Setup;#1" "-out:$manifest"
-if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Setup manifest' }
-$level = Select-Xml -Path $manifest -XPath "//*[local-name()='requestedExecutionLevel']"
-if ($level.Count -ne 1 -or $level.Node.level -ne 'asInvoker') { throw 'Setup must run asInvoker' }
+$manifest = [IO.Path]::GetTempFileName()
+try {
+    & $mt.FullName -nologo "-inputresource:$Setup;#1" "-out:$manifest"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot extract Setup manifest' }
+    $level = Select-Xml -Path $manifest -XPath "//*[local-name()='requestedExecutionLevel']"
+    if ($level.Count -ne 1 -or $level.Node.level -ne 'asInvoker') { throw 'Setup must run asInvoker' }
+} finally {
+    Remove-Item -LiteralPath $manifest -Force
+}
 
 $probe = {
     $ErrorActionPreference = 'Stop'
@@ -36,19 +40,24 @@ $probe = {
     $app = Start-Process "$install\Relay.exe" -PassThru
     try {
         $log = "$data\electron\backend.log"
-        for ($i = 0; $i -lt 120; $i++) {
+        $stage = 18
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        while ($deadline.ElapsedMilliseconds -lt 60000) {
             if ($app.HasExited) { exit 15 }
             if ((Test-Path $log) -and (Select-String -Path $log -Pattern '^dashboard BFF listening on 127\.0\.0\.1:\d+')) {
+                $stage = 16
                 $node = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'node.exe'"
-                if (@($node).Count -ne 1 -or (Get-Process -Id $node.ProcessId).Path -ne "$install\resources\node\node.exe") { exit 16 }
-                if (!(Get-ChildItem $data -Force -Recurse -File -Filter state.db)) { exit 17 }
-                exit 0
+                if (@($node).Count -eq 1 -and (Get-Process -Id $node.ProcessId).Path -eq "$install\resources\node\node.exe") {
+                    $stage = 17
+                    if (Test-Path "$data\.tracker\data\profiles\*\state.db" -PathType Leaf) { exit 0 }
+                }
             }
             Start-Sleep -Milliseconds 500
         }
-        exit 18
+        exit $stage
     } finally {
-        if (!$app.HasExited) { $app.Kill() }
+        if (!$app.HasExited) { $app.Kill($true) }
+        $app.WaitForExit()
     }
 }
 
@@ -62,7 +71,7 @@ try {
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe.ToString()))
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
     $launch = @{
-        FilePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        FilePath = "$PSHOME\pwsh.exe"
         Credential = $credential
         LoadUserProfile = $true
         WorkingDirectory = $directory.FullName
@@ -79,6 +88,13 @@ try {
         }
     }
 } finally {
-    Remove-LocalUser -SID $user.SID
-    if ($directory) { Remove-Item -LiteralPath $directory.FullName -Recurse -Force }
+    $failures = @()
+    foreach ($cleanup in @(
+        { Get-CimInstance Win32_UserProfile -Filter "SID = '$($user.SID.Value)'" | Remove-CimInstance }
+        { Remove-LocalUser -SID $user.SID }
+        { if ($directory) { Remove-Item -LiteralPath $directory.FullName -Recurse -Force } }
+    )) {
+        try { & $cleanup } catch { $failures += $_.Exception }
+    }
+    if ($failures.Count) { throw [AggregateException]::new('Setup proof cleanup failed', [Exception[]]$failures) }
 }

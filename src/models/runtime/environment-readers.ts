@@ -19,6 +19,12 @@ export const EXACT_ENVIRONMENT_READER_OWNERS = deepFreeze(ExactEnvironmentReader
   { key: "CI", paths: ["scripts/bench/speed-profile.ts"] },
   { key: "INTEGRATION_RUN", paths: ["scripts/test/affected-tests.ts"] },
   { key: "RUNNER_TEMP", paths: ["scripts/test/affected-tests.ts"] },
+  { key: "GITHUB_ACTIONS", paths: ["scripts/build/windows-package.ts"] },
+  { key: "RUNNER_ENVIRONMENT", paths: ["scripts/build/windows-package.ts"] },
+  { key: "GITHUB_JOB", paths: ["scripts/build/windows-package.ts"] },
+  { key: "GITHUB_EVENT_NAME", paths: ["scripts/build/windows-package.ts"] },
+  { key: "GITHUB_REF", paths: ["scripts/build/windows-package.ts"] },
+  { key: "GITHUB_WORKFLOW_REF", paths: ["scripts/build/windows-package.ts"] },
   { key: "RELAY_TEST_NATIVE", paths: ["vitest.config.ts"] },
 ]));
 

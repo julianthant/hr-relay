@@ -24,6 +24,7 @@ async function packageWindows(stage: string): Promise<void> {
     config: {
       appId: builder.appId, productName: builder.productName, publish: builder.publish,
       forceCodeSigning: !proof, electronVersion: project.devDependencies.electron,
+      ...(proof ? { compression: "store" as const } : {}),
       extraMetadata: { name: builder.productName },
       directories: { output: artifacts }, files: ["main.mjs", "package.json"], asar: false,
       win: { requestedExecutionLevel: "asInvoker" },

@@ -28,6 +28,7 @@ const SINGULAR_PROVIDER_MODEL_ENVIRONMENT_KEYS = [
 const TEST_ONLY_ENVIRONMENT_KEYS = [
   "TZ", "NODE_OPTIONS", "RELAY_TEST_KEYCHAIN", "RELAY_TEST_NATIVE", "RELAY_TEST_TIME_SCALE", "RELAY_TEST_PROCESS_IMPORT",
   "CI", "INTEGRATION_RUN", "RUNNER_TEMP", "PR_BODY",
+  "GITHUB_ACTIONS", "RUNNER_ENVIRONMENT", "GITHUB_JOB", "GITHUB_EVENT_NAME", "GITHUB_REF", "GITHUB_WORKFLOW_REF",
   "TMPDIR", "TMP", "TEMP", "KEEP_TEST_TMP",
 ] as const;
 
@@ -61,6 +62,12 @@ const TEST_ONLY_ENVIRONMENT_OWNERS = {
   CI: ["scripts/bench/speed-profile.ts"],
   INTEGRATION_RUN: ["scripts/test/affected-tests.ts"],
   RUNNER_TEMP: ["scripts/test/affected-tests.ts"],
+  GITHUB_ACTIONS: ["scripts/build/windows-package.ts"],
+  RUNNER_ENVIRONMENT: ["scripts/build/windows-package.ts"],
+  GITHUB_JOB: ["scripts/build/windows-package.ts"],
+  GITHUB_EVENT_NAME: ["scripts/build/windows-package.ts"],
+  GITHUB_REF: ["scripts/build/windows-package.ts"],
+  GITHUB_WORKFLOW_REF: ["scripts/build/windows-package.ts"],
   TMPDIR: [
     "tests/support/private-temp-setup.ts",
     "tests/backend/app/composition/dashboard/compose.public-profile-shell.integration.test.ts",
