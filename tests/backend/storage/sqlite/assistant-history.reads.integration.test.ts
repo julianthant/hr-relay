@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
+import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { ASSISTANT_HISTORY_METADATA_MAX_UNITS } from "../../../../src/models/dashboard/assistant.js";
 import { historyEditToken, assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
@@ -107,6 +108,20 @@ it("rejects consent after identical recreation while another window can still ed
     ...clear, operation: "rename", title: "Peer", conversationId: other, expectedEditToken: otherToken,
   }, NOW).state, "saved");
   assert.equal(w.history.apply({ ...clear, expectedEditToken: fresh }, NOW).state, "cleared");
+});
+
+it("edits a retained chat with a title-only payload and rejects its consent for a recreation", () => {
+  const w = world(), conversationId = w.create();
+  w.database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
+    .run(JSON.stringify({ title: "Chat" }), conversationId);
+  const migration = SQLITE_MIGRATIONS.find(entry => entry.version === 66);
+  assert.ok(migration);
+  for (const statement of migration.statements) w.database.exec(statement);
+  const clear = { operation: "clear" as const, conversationId, expectedRevision: 1,
+    expectedEditToken: historyEditToken(w.history, conversationId, NOW) };
+  assert.equal(w.history.apply(clear, NOW).state, "cleared");
+  w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+  assert.throws(() => w.history.apply(clear, NOW), /ASSISTANT_CONVERSATION_STALE/u);
 });
 
 it("refuses to read or edit a chat whose stored incarnation is missing or malformed", () => {
