@@ -183,7 +183,7 @@
     "src/dashboard/state/use-dashboard-day.ts": 2,
     "src/dashboard/surfaces/activity/activity-drilldown.tsx": 1,
     "src/dashboard/surfaces/activity/analytics-charts.tsx": 1,
-    "src/dashboard/surfaces/assistant/assistant-controller-model.ts": 7,
+    "src/dashboard/surfaces/assistant/assistant-controller-model.ts": 6,
     "src/dashboard/surfaces/assistant/assistant-history-model.ts": 1,
     "src/dashboard/surfaces/notifications/notification-rail-model.ts": 1,
     "src/dashboard/surfaces/notifications/notifications-popover.tsx": 1,

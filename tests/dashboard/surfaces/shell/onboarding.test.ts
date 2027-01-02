@@ -37,8 +37,20 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     await act(async () => cancel.click());
     assert.equal(cancellations, 1);
     assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay, reload to check");
-    await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true));
+    await vi.waitFor(() => assert.ok(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]')));
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);
+    const skip = host.querySelector<HTMLAnchorElement>("a.skip");
+    assert.ok(skip);
+    skip.focus();
+    assert.ok(document.activeElement === skip);
+    const refreshed = { ...port, onboarding: { ...onboarding }, cancel: port.cancel.bind(port), reopenBrowser: port.reopenBrowser.bind(port) };
+    await act(async () => root.render(createElement(Onboarding, { port: refreshed, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
+    assert.ok(document.activeElement === skip);
+    const refreshedReopen = button(host.querySelector("footer")!, "Reopen");
+    assert.equal(refreshedReopen.disabled, true);
+    await act(async () => refreshedReopen.click());
+    assert.equal(reopens, 0);
+    assert.equal(cancellations, 1);
     for (const unproved of [{ ...port, readRevision: 2, unavailable: true }, { ...port, readRevision: 2, onboarding: { ...onboarding, profileId: "00000000-0000-4000-8000-000000000003" } }]) {
       await act(async () => root.render(createElement(Onboarding, { port: unproved, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
       assert.equal(button(host.querySelector("footer")!, "Reopen").disabled, true);
