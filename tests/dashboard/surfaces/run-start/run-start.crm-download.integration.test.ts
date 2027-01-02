@@ -32,8 +32,11 @@ async function startBatch(relay: Relay) {
   const invalid = await relay.waitFor(() => [...document.querySelectorAll('[role="menuitem"]')]
     .find(item => item.textContent?.includes("Incomplete roster")), "the incompatible spreadsheet");
   assert.equal(invalid.getAttribute("aria-disabled"), "true");
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a spreadsheet"]');
+  assert.ok(search);
   await act(async () => {
-    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    search.focus();
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
   await chooseReference("Contact roster");
   await relay.waitFor(() => button("Next")?.disabled === false ? true : undefined, "the compatible roster");
@@ -43,8 +46,8 @@ async function startBatch(relay: Relay) {
   });
   await relay.waitFor(() => button("Start run")?.disabled === false ? true : undefined, "Start run");
   assert.match(dialog()?.textContent ?? "", /This workflow does not support dry runs/u);
-  assert.equal(button("Dry run"), undefined);
-  assert.equal(dialog()?.querySelector('[role="switch"][aria-label="Dry run"]'), null);
+  assert.ok(button("Dry run") === undefined);
+  assert.ok(dialog()?.querySelector('[role="switch"][aria-label="Dry run"]') === null);
   await relay.press(dialog, /^Start run$/u);
   const first = await relay.waitFor(() => relay.stored.runs()[0], "one CRM batch");
   await relay.ends(first.runId, "done");
