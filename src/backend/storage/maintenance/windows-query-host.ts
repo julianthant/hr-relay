@@ -13,11 +13,21 @@ function queryFailure(code: "ETIMEDOUT" | "ESPAWN") {
   return { signal: null, stderr: "", status: null, stdout: "", error: Object.assign(new Error("windows-query-failed"), { code }) };
 }
 
-async function bounded<T>(operation: Promise<T>, failure: Error) {
+export class WindowsQueryCloseError extends Error {
+  constructor(cause?: unknown) {
+    super("windows-query-host-failed", { cause });
+  }
+}
+
+async function boundedClose(worker: Worker, closed: Promise<Error | undefined>, compiled: boolean) {
   const deadline = Promise.withResolvers<never>();
-  const timer = setTimeout(() => deadline.reject(failure), 10_000);
+  const timer = setTimeout(() => deadline.reject(new Error("windows-query-close-timeout")), 10_000);
   try {
-    return await Promise.race([operation, deadline.promise]);
+    worker.postMessage(compiled ? "close" : "abort");
+    return await Promise.race([closed, deadline.promise]);
+  } catch (error) {
+    void worker.terminate();
+    return new WindowsQueryCloseError(error);
   } finally {
     clearTimeout(timer);
   }
@@ -32,7 +42,7 @@ function startHost() {
   worker.once("error", error => { failure = error; });
   const closed = new Promise<Error | undefined>(resolve => {
     worker.once("exit", code => {
-      resolve(failure !== undefined || code !== 0 ? new Error("windows-query-host-failed", { cause: failure }) : undefined);
+      resolve(failure !== undefined || code !== 0 ? new WindowsQueryCloseError(failure) : undefined);
     });
   });
   return { worker, closed, ready };
@@ -80,11 +90,7 @@ class QueryHost {
     this.stopped = true;
     if (!this.host) return;
     const { worker, closed } = this.host;
-    worker.postMessage(this.compiled ? "close" : "abort");
-    const error = await bounded(closed, new Error("windows-query-host-failed")).catch((failure: unknown) => {
-      void worker.terminate();
-      throw failure;
-    });
+    const error = await boundedClose(worker, closed, this.compiled);
     if (error && this.compiled) throw error;
   }
 }

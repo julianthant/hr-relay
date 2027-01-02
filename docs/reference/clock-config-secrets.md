@@ -601,8 +601,10 @@ Reconciliation with no interrupted attempt starts no reader. A failed start defe
 leaves the attempt in place. Backup still requires a successful census. Reader startup and
 each request have separate ten-second deadlines. Every request takes a fresh command and owner
 snapshot and checks mappings again. Relay closes the host when the backup scope ends. If the
-worker fails to exit within ten seconds, Relay terminates it and reports failure. No compiled
-reader is loaded from a persistent cache.
+worker fails to exit within ten seconds, Relay terminates it. An aborted startup keeps its original
+failure. During startup reconciliation a failed reader close warns and allows profile inspection
+to continue. An explicit or shutdown backup fails on a reader close error, even after publication.
+No compiled reader is loaded from a persistent cache.
 
 The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
 to process IDs and creation times. It compiles the reader before listing processes and opens the

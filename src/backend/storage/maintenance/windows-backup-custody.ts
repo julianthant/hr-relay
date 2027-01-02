@@ -101,15 +101,17 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
     if (!checked) { census(); checked = true; }
   };
   const scope: Scope = { root, active: true, held, census, checkFolder, sources: new Map() };
-  try {
-    return await withWindowsQueryHost(() => backup.run(scope, work));
-  } catch (error) {
-    if (scope.published) throw new PublicationFailure("windows-backup-published", { cause: error });
-    if (scope.moved) throw new PublicationFailure("windows-backup-pending", { cause: error });
-    throw error;
-  } finally {
-    scope.active = false;
-  }
+  return withWindowsQueryHost(async () => {
+    try {
+      return await backup.run(scope, work);
+    } catch (error) {
+      if (scope.published) throw new PublicationFailure("windows-backup-published", { cause: error });
+      if (scope.moved) throw new PublicationFailure("windows-backup-pending", { cause: error });
+      throw error;
+    } finally {
+      scope.active = false;
+    }
+  });
 }
 
 export function verifyWindowsBackup() {

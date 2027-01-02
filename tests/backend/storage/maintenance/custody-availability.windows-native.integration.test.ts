@@ -300,9 +300,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
   });
-  it.each([false, true])("starts the Windows reader only for interrupted cleanup %s", async interrupted => {
+  it.each(["empty", "launch", "cleanup close", "shutdown close"] as const)("checks Windows reader custody during %s", async scenario => {
     await using f = await openProfile();
-    await checkReaderStartup(f, clock, interrupted);
+    await checkReaderStartup(f, clock, scenario);
   });
   it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
     await using f = await openProfile();

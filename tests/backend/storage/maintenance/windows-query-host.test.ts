@@ -69,6 +69,25 @@ it.each(["55", "timeout", "spawn"])("refuses the first query at startup stage %s
   expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("abort");
 });
 
+it("keeps the failed startup result when the worker ignores abort", async () => {
+  using wait = vi.spyOn(Atomics, "wait").mockReturnValueOnce("timed-out");
+  worker.postMessage.mockImplementationOnce(() => undefined);
+  const result = withWindowsQueryHost(async () => {
+    const failures: string[] = [];
+    assert.equal(windowsCommandState("root", "volume", failure => failures.push(failure)), "unproved");
+    assert.deepEqual(failures, ["timeout"]);
+    return "deferred";
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(wait).toHaveBeenCalledOnce();
+  expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("abort");
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(worker.terminate).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  assert.equal(await result, "deferred");
+  expect(worker.terminate).toHaveBeenCalledOnce();
+});
+
 it("terminates a stuck worker and refuses an unconfirmed close", async () => {
   const refusal = assert.rejects(withWindowsQueryHost(async () => {
     assert.deepEqual(windowsCommandState("root", "volume"), { protected: "clear" });
