@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
+import { act, createElement, Fragment, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -20,22 +20,67 @@ const props: RecordReviewProps = { runId: 'run', subject: 'Scan.pdf', readOnly: 
   cards: [{ name: 'Jordan Lee', pages: [{ page: 1, imageUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }],
     record: { id: 'r1', page: 1, kind: 'oath', selected: true, warnings: [], fields: [{ key: 'firstName', label: 'First name', value: 'Jordan' }] } }] };
 
-it('full screen hides the record column, the first Escape leaves it and the second closes the dialog', () => {
+function pressEscape() {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+}
+
+async function finishFocusFrame() {
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+}
+
+function EscapeOnLayout() {
+  useLayoutEffect(pressEscape, []);
+  return null;
+}
+
+it('full screen hides the record column, the first Escape leaves it and the second closes the dialog', async () => {
   const onOpenChange = vi.fn();
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-  const escape = () => act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
   try {
     act(() => root.render(createElement(TooltipProvider, null, createElement(ReviewDialog, { open: true, onOpenChange, subject: 'Scan.pdf', children: createElement(RecordReview, props) }))));
     assert.equal(document.querySelector('button[aria-label="Add record"]') === null, true);
-    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]')!.click());
-    assert.ok(document.querySelector('[data-review-fullscreen] button[aria-label="Exit full screen"]'));
+    const enter = document.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]');
+    assert.ok(enter);
+    act(() => enter.click());
+    const exit = document.querySelector('[data-review-fullscreen] button[aria-label="Exit full screen"]');
+    assert.ok(exit);
     assert.equal(document.querySelector('[aria-label="Record review cards"]')!.classList.contains('hidden'), true);
-    escape();
+    await finishFocusFrame();
+    assert.ok(document.activeElement === exit);
+    act(pressEscape);
     assert.equal(onOpenChange.mock.calls.length, 0);
     assert.equal(document.querySelector('[data-review-fullscreen]') === null, true);
-    escape();
-    assert.deepEqual(onOpenChange.mock.calls[0], [false]);
+    await finishFocusFrame();
+    assert.ok(document.activeElement === enter);
+    act(pressEscape);
+    assert.deepEqual(onOpenChange.mock.calls, [[false]]);
   } finally { act(() => root.unmount()); host.remove(); }
+});
+
+it.each([
+  { transition: 'the run changes', nextRun: 'next-run' },
+  { transition: 'Review unmounts', nextRun: undefined },
+])('lets the dialog handle Escape as soon as the preview detaches when $transition', ({ nextRun }) => {
+  const onOpenChange = vi.fn();
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const show = (runId: string | undefined, pressOnLayout = false) => act(() => {
+    const review = runId === undefined ? null : createElement(RecordReview, { ...props, runId, key: runId });
+    const children = createElement(Fragment, null, review, pressOnLayout && createElement(EscapeOnLayout));
+    root.render(createElement(TooltipProvider, null, createElement(ReviewDialog, { open: true, onOpenChange, subject: 'Scan.pdf', children })));
+  });
+  try {
+    show(props.runId);
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Full screen"]')!.click());
+    assert.ok(document.querySelector('[data-review-fullscreen]'));
+    assert.equal(onOpenChange.mock.calls.length, 0);
+    show(nextRun, true);
+    assert.equal(document.querySelector('[data-review-fullscreen]') === null, true);
+    assert.deepEqual(onOpenChange.mock.calls, [[false]]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
 });
 
 it('is named Review records and described by the workflow', () => {

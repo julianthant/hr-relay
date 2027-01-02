@@ -93,11 +93,12 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   const escape = useContext(ReviewEscape);
   const [fullscreenId, setFullscreenId] = useState<string>();
   const fullscreen = cards.find(card => card.record.id === fullscreenId);
-  useEffect(() => {
-    if (escape === undefined) return;
-    escape.current = fullscreen === undefined ? undefined : () => setFullscreenId(undefined);
-    return () => { escape.current = undefined; };
-  }, [escape, fullscreen]);
+  const fullscreenRef = useCallback((node: HTMLElement | null) => {
+    if (node === null || escape === undefined) return;
+    const exit = () => setFullscreenId(undefined);
+    escape.current = exit;
+    return () => { if (escape.current === exit) escape.current = undefined; };
+  }, [escape]);
   useEffect(() => {
     if (fullscreenId !== undefined) lastFullscreen.current = fullscreenId;
     const frame = requestAnimationFrame(() => {
@@ -121,7 +122,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     return () => cancelAnimationFrame(frame);
   }, [runId, requestedFocus, cards, fullscreenId, discarded, control]);
   return {
-    body, fullscreen,
+    body, fullscreen, fullscreenRef,
     setFullscreen: setFullscreenId,
     trackFocus, trackBlur,
     openProblem: (id: string) => {

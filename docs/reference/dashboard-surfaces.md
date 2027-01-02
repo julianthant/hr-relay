@@ -749,6 +749,9 @@ refresh removes that button, focus returns to that record’s heading. When Disc
 records, focus returns once the last one finishes. Moving to a control that
 remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
 
+While the full-screen preview is attached, Escape returns to the record's Full screen button.
+With the preview closed, Escape closes Records and keeps the draft.
+
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
 Closing the Records dialog returns to the same Logs panel.
