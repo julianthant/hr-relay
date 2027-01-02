@@ -25,6 +25,7 @@ import { ASSISTANT_CHAIN_TABLES, ASSISTANT_PHASE_ONE_TABLES, AUTHORITY_DERIVED_T
 import {
   ASSISTANT_SHORTCUT_SCHEMA_VERSION,
   QUEUE_FACTS_SCHEMA_VERSION,
+  SAVE_DECISION_INDEX_SCHEMA_VERSION,
   CURRENT_AUTHORITY_SCHEMA_VERSION,
   INTEGRITY_CHECK_NOTICE_SCHEMA_VERSION,
   OPENABLE_AUTHORITY_SCHEMA_VERSIONS as openableAuthoritySchemaVersions,
@@ -43,7 +44,6 @@ export {
   MAINTENANCE_AUTHORITY_SCHEMA_VERSIONS,
   RECOGNIZED_AUTHORITY_SCHEMA_VERSIONS,
   RUN_PAUSE_ORIGIN_SCHEMA_VERSION,
-  SUPPORTED_STOPPED_AUTHORITY_SCHEMA_VERSIONS,
   UNBOUND_PREDECESSOR_AUTHORITY_SCHEMA_VERSIONS,
   isCurrentAuthoritySchemaVersion,
   isOpenableAuthoritySchemaVersion,
@@ -260,7 +260,12 @@ const SCHEMA_38_QUERY_INDEXES = deepFreeze({
     serves: "the command kernel's active-run check, including state drift" },
 });
 
-export const QUERY_INDEXES = deepFreeze({ ...SCHEMA_37_QUERY_INDEXES, ...SCHEMA_38_QUERY_INDEXES });
+const SCHEMA_66_QUERY_INDEXES = deepFreeze({
+  commands_target_write_attempt_idx: { on: "commands(family,json_extract(request_json,'$.target.writeAttemptId'))",
+    serves: "commands.listSaveDecisions" },
+});
+
+export const QUERY_INDEXES = deepFreeze({ ...SCHEMA_37_QUERY_INDEXES, ...SCHEMA_38_QUERY_INDEXES, ...SCHEMA_66_QUERY_INDEXES });
 
 export const ACTIVITY_CONFIRMATION_TIME_SQL = "julianday(json_extract(publication_json,'$.ledger.confirmedAt'))";
 
@@ -1333,6 +1338,9 @@ BEGIN SELECT RAISE(ABORT,'assistant-action-state-conflict'); END;`] },
   { version: ASSISTANT_SHORTCUT_SCHEMA_VERSION, statements: settingsConversionStatements(ASSISTANT_SHORTCUT_CONVERSION_MARKER) },
   { version: QUEUE_FACTS_SCHEMA_VERSION, statements: ["SELECT 'run-state-queue-facts:v1'"] },
   WORKBOOK_GUARDS_MIGRATION,
+  { version: SAVE_DECISION_INDEX_SCHEMA_VERSION, statements: [
+    "CREATE INDEX commands_target_write_attempt_idx ON commands(family,json_extract(request_json,'$.target.writeAttemptId'))",
+  ] },
 ]);
 
 export function deriveAuthorityUpgradePlanDigest(fromSchemaVersion: number, sourceContentFingerprint: string,
@@ -1405,3 +1413,35 @@ export function tableClassification(name: TableName): TableSpec["classification"
   if (spec === undefined) throw new Error(`table ${name} has no authority classification`);
   return spec.classification;
 }
+
+type RecoveryReader = {
+  prepare(sql: string): {
+    all(...values: (string | number)[]): readonly Record<string, unknown>[];
+    get(...values: (string | number)[]): Record<string, unknown> | undefined;
+  };
+};
+
+export const crashRecoveryReads = {
+  auditPayloadsWithOutcome(connection: RecoveryReader, commandId: string) {
+    return connection.prepare(`SELECT a.id, a.created_at, a.code, a.payload_json, c.outcome_json
+    FROM command_audits a JOIN commands c ON c.id=a.command_id WHERE a.command_id=? LIMIT 2`).all(commandId);
+  },
+  claimThroughLatest(connection: RecoveryReader, runId: string, generation: number) {
+    return connection.prepare(`WITH history AS (
+      SELECT c.id, json_extract(c.request_json,'$.operation') AS operation,
+        json_extract(c.outcome_json,'$.result.appliedVersion') AS version
+      FROM run_references r CROSS JOIN commands c ON c.id=json_extract(r.row_key,'$[0]')
+      WHERE r.run_id=? AND r.table_name='commands' AND c.family='run-lifecycle'
+        AND (c.target_id=r.run_id OR json_extract(c.outcome_json,'$.result.runId')=r.run_id)
+    ), acquisition AS (
+      SELECT max(version) AS claimed FROM history WHERE operation='claim-next' HAVING count(*)=?
+    )
+    SELECT c.* FROM acquisition CROSS JOIN history h CROSS JOIN commands c ON c.id=h.id
+    WHERE h.version>=acquisition.claimed
+    ORDER BY h.version, CASE WHEN h.operation='pause' AND json_extract(c.request_json,'$.request.expectedVersion')=h.version THEN 1 ELSE 0 END`).all(runId, generation);
+  },
+  hasAttemptingPark(database: RecoveryReader) {
+    return database.prepare(`SELECT 1 FROM write_intents AS intent JOIN runs ON runs.id=intent.run_id
+      WHERE intent.status='attempting' AND runs.state='parked-write' LIMIT 1`).get() !== undefined;
+  },
+};

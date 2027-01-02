@@ -1,16 +1,17 @@
 import type { CheckAnswer } from "./held-check-prefix.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { continuationSnapshot } from "../../storage/sqlite/run-continuation.js";
-import { checkClaimRelease, authenticatedPause, pendingPause, provedResume } from "./held-check-claim.js";
+import { checkClaimRelease, authenticatedPause, pendingPause, provedResume, provedStartupResume } from "./held-check-claim.js";
 import { appliedLifecycleCommand, interruptEdit, sameContinuation, type Applied } from "./held-check-journal.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { checkEvidence, type ClaimPark } from "./held-check-replays.js";
 import { authenticatedPark } from "./held-check-park.js";
+import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
-import { readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
+import { holdsWriteAnswer, readWriteAudit, recordedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { CanonicalWriteResolutionTransitionRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
@@ -31,7 +32,6 @@ type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal" | "trans
 type HeldRecheckRestore = Readonly<{ journal: HeldRecheckJournal; repositories: AuthorityRepositories; dependencies: LaunchDependencies; now: string }>;
 
 const TIMELINE_PAGE = 1000;
-
 export function launchHeld(run: RunRecord, { resolveDescriptor, inquiryReceipt }: LaunchDependencies): boolean {
   const { workflow, dryRun, parent } = run.envelope;
   const descriptor = resolveDescriptor?.(workflow);
@@ -107,7 +107,8 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
   const proof = readWriteAudit(() => authenticateStoredParkedWriteRecheck(repositories, intent, intent.recheck));
   if (proof.state !== "read" || proof.value.command.type === "fail-read-back" || proof.value.audit.cancelledSave !== undefined) return undefined;
   const { request, applied } = continuation;
-  const answer = { absent: proof.value.command.type === "resolve-write-absent", writeIntentId: intent.writeIntentId,
+  const absent = proof.value.command.type === "resolve-write-absent";
+  const answer = { absent, startupResume: absent || confirmsSavedWrite(proof.value.command), writeIntentId: intent.writeIntentId,
     intentGeneration: intent.generation, fencedAt: intent.fencedAt, requestedAt: intent.recheck.requestedAt };
   if (request.runId !== run.envelope.runId || applied.runId !== run.envelope.runId
     || applied.appliedVersion !== request.expectedVersion + 1 || applied.appliedVersion > end.version || applied.terminal !== undefined) return undefined;
@@ -115,14 +116,13 @@ function continuationQueuedRun(repositories: AuthorityRepositories, run: RunReco
   return { ...applied, generation, attemptedAt: Date.parse(proof.value.attempt.recordedAt),
     verify: history => authenticatedEdits(repositories, run, applied, { ...end, history, answer: { ...answer, proved: history.proved, timeline: history.timeline } }) === generation };
 }
-
 function matchesPause(run: CheckEnd, { pause, outstanding }: Edits) {
   if (pause === undefined) return run.pause === undefined;
   if (run.pause?.state === "requested" && pause !== outstanding) return false;
   return run.pause?.commandId === pause.request.commandId && run.pause.origin === (pause.request.origin ?? "operator");
 }
 
-type Edits = { pause: ReturnType<typeof interruptEdit>; outstanding: History["pause"]; continuation: Applied["continuation"]; count: number; generation?: number };
+type Edits = { pause: ReturnType<typeof interruptEdit>; outstanding: History["pause"]; continuation: Applied["continuation"]; count: number; generation?: number; startupResume: boolean };
 
 function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, version: number, edits: Edits) {
   const { runId } = run.envelope, { pause, outstanding, continuation } = edits;
@@ -134,7 +134,8 @@ function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, 
   }
   const resumed = interruptEdit(repositories, runId, version, "resume");
   const edit = resumed ?? (pause === outstanding ? interruptEdit(repositories, runId, version, "pause") : undefined);
-  if (!edit || !provedResume(repositories, run, pause, edit)) return false;
+  const startup = resumed !== undefined && edits.startupResume && provedStartupResume(pause, resumed);
+  if (!edit || !startup && !provedResume(repositories, run, pause, edit)) return false;
   const generation = repositories.lifecycleJournal.claimVersions(runId).filter(claim => claim < version).length;
   const before = { ...run, version: edit.request.expectedVersion, envelope: { ...run.envelope, continuation } };
   if (!sameContinuation(edit.applied.continuation, resumed ? continuationSnapshot(repositories, before, generation) : continuation)) return false;
@@ -142,7 +143,6 @@ function interruptRevision(repositories: AuthorityRepositories, run: RunRecord, 
   edits.pause = undefined;
   return true;
 }
-
 function originalGeneration(end: CheckEnd, edits: Edits) {
   const original = end.generation - edits.count;
   if (original < 1 || edits.generation !== undefined && edits.generation !== original + 1) return undefined;
@@ -151,9 +151,9 @@ function originalGeneration(end: CheckEnd, edits: Edits) {
 }
 
 function authenticatedEdits(repositories: AuthorityRepositories, run: RunRecord, queued: Applied,
-  end: CheckEnd & { answer: CheckAnswer; history: History }): number | undefined {
+  end: CheckEnd & { answer: CheckAnswer & { startupResume: boolean }; history: History }): number | undefined {
   const { runId } = run.envelope;
-  const edits: Edits = { continuation: queued.continuation, count: 0, pause: end.history.pause, outstanding: end.history.pause };
+  const edits: Edits = { continuation: queued.continuation, count: 0, pause: end.history.pause, outstanding: end.history.pause, startupResume: end.answer.startupResume };
   let parked = false;
   for (let version: number = queued.appliedVersion + 1; version <= end.version; version++) {
     const owner = repositories.lifecycleJournal.findRunRevision(runId, version, edits.pause !== undefined);
@@ -241,6 +241,7 @@ function checkHistory(repositories: AuthorityRepositories, intent: RequestedInte
 }
 
 function priorCheck(current: RequestedIntent, history: RequestedIntent[], renewed: boolean) {
+  if (renewed && current.authorityReason.code === "interrupted-write") return undefined;
   const prior = history.pop();
   if (prior === undefined || prior.recheck.expectedRunVersion === history.at(-1)?.recheck.expectedRunVersion
     || prior.recheck.nodeId !== current.recheck.nodeId || prior.version + 2 !== current.version
@@ -346,7 +347,7 @@ function heldRecheck(source: AuthorityRepositories, run: RunRecord, descriptor: 
   if (!restingQueued(run, paused) || run.envelope.dryRun || run.envelope.startAt === undefined) return undefined;
   const repositories = checkEvidence(source, run.envelope.runId);
   const intent = requestedIntent(repositories, run);
-  if (intent === undefined) return undefined;
+  if (intent === undefined || holdsWriteAnswer(source, run)) return undefined;
   const queued = continuationQueuedRun(repositories, run, intent, { descriptor, version: run.version, continuation: run.envelope.continuation, generation: run.claimGeneration,
     recovery: run.lifecycle.state === "queued" && run.lifecycle.requeuedFrom === "recovery", pause: run.pause });
   if (queued === undefined) return undefined;

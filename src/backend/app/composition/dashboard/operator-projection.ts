@@ -1,7 +1,8 @@
+import { DAMAGED_ENDING } from "../../../../models/dashboard/projection.js";
 import { queuedCheckControl } from "../../../runs/lifecycle/held-write-recheck.js";
 import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
+import { hasUnreadableEnding, holdsWriteAnswer, SAVE_ANSWER_HOLD } from "../../../storage/sqlite/write-answer-authority.js";
 import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
@@ -33,12 +34,13 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "needsSaveAnswer" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "needsSaveAnswer" | "queuedCheckControl" | "damageMessage" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   return {
     needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
     queuedCheckControl: run => queuedCheckControl(database.authority, run, descriptors.resolve(run.envelope.workflow)),
-    unreadableEnding: run => hasUnreadableEnding(database.authority, run),
+    damageMessage: run => hasUnreadableEnding(database.authority, run) ? DAMAGED_ENDING
+      : holdsWriteAnswer(database.authority, run) ? SAVE_ANSWER_HOLD : undefined,
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
     requiresDaySnapshot: queueDaySnapshotRun,

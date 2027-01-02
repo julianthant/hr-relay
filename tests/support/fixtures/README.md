@@ -155,6 +155,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/credential-retention-proof.ts` | validates child proof messages and selects logout scenarios |
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
+| `helpers/backend/copied-profile-settings.ts` | saves settings, queues runs, holds admission and reads them back in a synthetic person store and its disposable copy |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
 | `helpers/backend/dashboard-harness.ts` | dashboard harness |
 | `helpers/backend/dashboard-authority.ts` | in-memory dashboard authority and worker state |

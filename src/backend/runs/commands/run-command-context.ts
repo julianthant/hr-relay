@@ -12,7 +12,7 @@ import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
+import { hasUnreadableEnding, holdsWriteAnswer, SAVE_ANSWER_HOLD } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -80,6 +80,7 @@ export function requireStoredRunContract(dependencies: CommandKernelDependencies
 export function requireReadableEnding(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): void {
   const { runId } = run.envelope;
   if (hasUnreadableEnding(repositories, run)) reject(request, "invalid-state", unreadableSaveMessage("resume the run", runId));
+  if (holdsWriteAnswer(repositories, run)) reject(request, "invalid-state", SAVE_ANSWER_HOLD);
 }
 
 export function requireRun(

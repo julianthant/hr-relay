@@ -120,6 +120,11 @@ function storedRows(path: string) {
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
     ...storedCommands(read),
+    runDay(runId: string) {
+      const [row] = read("SELECT local_day FROM runs WHERE id = ?", runId);
+      assert.ok(typeof row?.local_day === "string");
+      return row.local_day;
+    },
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
     failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
@@ -192,8 +197,8 @@ async function launchDashboard(cleanups: (() => Promise<void> | void)[], nodeArg
     }
   };
   let closing: Promise<void> | undefined;
-  function close() {
-    closing ??= shutdown();
+  function close(mode?: "crash") {
+    closing ??= mode === "crash" ? stop() : shutdown();
     return closing;
   }
   cleanups.push(close);
@@ -218,8 +223,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   let running = await launch();
   const failure = join(controls, "fail-ucpath");
   return { ...running.session, setAssistantCatalog, contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
-    restart: async () => {
-      await running.close();
+    restart: async (mode?: "crash") => {
+      await running.close(mode);
       running = await launch();
       return running.session;
     },

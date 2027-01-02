@@ -31,19 +31,27 @@ const answeredSave = () => document.querySelector<HTMLElement>('[data-decision-s
 const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
 const confirmButton = () => buttonsIn(saveCard() ?? document.createElement("div")).find(button => button.textContent === "Confirm");
 
+const separationSteps = {
+  stepOmissions: [KRONOS_DONE_BY_HAND],
+  selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
+};
 const stagesShown = (state: string) => [...document.querySelectorAll(`nav[aria-label="Run timeline"] li[data-stage="${state}"]`)]
   .map(cell => cell.querySelector("[aria-label]")?.getAttribute("aria-label")?.split(" · ").slice(0, 2));
 
 async function runWithLostSubmit(lost: LostSubmit) {
-  const relay = await world.open();
-  relay.ucpath.startWithNoTransactions();
-  relay.ucpath.loseNextSubmit(lost);
-  const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
-    stepOmissions: [KRONOS_DONE_BY_HAND],
-    selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
-  });
+  const initial = await world.open();
+  initial.ucpath.startWithNoTransactions();
+  initial.ucpath.loseNextSubmit(lost);
+  const runId = await initial.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, separationSteps);
+  if (lost === "crash") {
+    await initial.waitFor(() => initial.ucpath.awaitingReceipt() || undefined, "the synthetic Submit to land before its receipt");
+    assert.deepEqual(initial.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+    assert.equal(initial.stored.writes().find(write => write.task === "ucpath/create-termination")?.status, "attempting");
+  }
+  const relay = lost === "crash" ? await initial.restart("crash") : initial;
   await relay.waitingOnAnswer(runId, "parked-write");
   await relay.show(runId);
+  assert.equal(new URLSearchParams(window.location.search).get("day"), relay.stored.runDay(runId));
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
   assert.deepEqual([stagesShown("parked"), stagesShown("active")], [[["UCPath transaction", "Parked"]], []], "the unanswered save is not the only current step");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
@@ -137,6 +145,31 @@ async function checkCancelledQueue(scope: ParentNode, relay: Awaited<ReturnType<
 }
 
 describe("a termination whose Submit did not confirm", () => {
+  it("opens Logs after a crash during Submit and accepts the saved transaction without filing again", async () => {
+    const relay = await runWithLostSubmit("crash");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+    assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Saved in UCPath"),
+      ["Saved in UCPath", "Not saved, file it again", "Mark as failed"], "a parked run alone starts no worker for Check again");
+    const missingDocument = "4445";
+    const dryRun = await relay.start(separationsDescriptor.id, { documentNumber: missingDocument }, { ...separationSteps, dryRun: true });
+    await relay.ends(dryRun, "failed");
+    assert.equal(relay.stored.failures().find(row => row.runId === dryRun)?.nodeId, "resolve-action");
+    await relay.show(relay.runId);
+    await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question with an idle worker");
+    assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Saved in UCPath"),
+      ["Check again", "Saved in UCPath", "Not saved, file it again", "Mark as failed"]);
+    assert.equal(confirmButton()?.disabled, true);
+    await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
+    await relay.waitFor(confirmDialog, "the recovered transaction to be confirmed");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+    await relay.press(confirmDialog, /^It saved$/u);
+    await relay.ends(relay.runId, "done");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 1 });
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+  }, 180_000);
+
   it("shows a damaged Mark as failed record under Needs you without offering Cancel or filing again", async () => {
     const relay = await runWithLostSubmit("not-landed");
     const parked = relay.stored.parkedWrites();
