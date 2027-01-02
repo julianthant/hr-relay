@@ -75,7 +75,7 @@ function blockStarts(steps: readonly LogStep[]): readonly number[] {
 }
 
 type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
-type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean; data?: ReactNode; arrival?: DecisionArrival }>;
+type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean; data?: ReactNode; arrival?: DecisionArrival; placeholder?: ReactNode }>;
 
 const NO_AREA: FeedArea = {};
 
@@ -127,7 +127,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
       }))) };
   }, [steps, kept]);
   const needle = query.trim();
-  const { covered = false, data, arrival } = area;
+  const { covered = false, data, arrival, placeholder } = area;
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops,
     feedOpening(visual, arrival, initialStepId ?? opening, openingReady));
@@ -150,7 +150,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
   return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
     covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.(scroll.jump, tools)}
-    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", data !== undefined && "invisible")}>
+    {placeholder || <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4", data !== undefined && "invisible")}>
     <CapturePreviewsWithheldContext.Provider value={covered}>{data}</CapturePreviewsWithheldContext.Provider>
     {feedJump(scroll, visual.length === 0)}
     <div className="@container min-w-0 flex-1 px-4 pb-16 pt-5 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info"
@@ -162,6 +162,6 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area = NO_ARE
       </CapturePreviewsWithheldContext.Provider>
       <div />
     </div>
-    </div>
+    </div>}
   </div></ServedDraftsContext.Provider>;
 }
