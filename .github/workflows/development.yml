@@ -52,6 +52,8 @@ jobs:
               - 'relay.cmd'
               - 'scripts/dev/relay*.ts'
               - 'scripts/dev/launcher-bind.ts'
+              - 'scripts/dev/launcher-stop.ts'
+              - 'scripts/dev/windows-launch.ts'
               - 'scripts/build/backend.ts'
               - 'scripts/build/output-lock.ts'
               - 'scripts/build/windows-*.ts'
