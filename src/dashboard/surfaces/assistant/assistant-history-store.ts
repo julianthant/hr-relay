@@ -22,6 +22,7 @@ export interface HistoryStore {
   readonly detailVersions: Map<string, number>;
   readonly shownEdits: Map<string, ShownEdit>;
   readonly reconciled: Map<string, AssistantM1ConversationWire>;
+  readonly localAnswers: Set<string>;
   detailVersion: number;
   readonly listeners: Set<() => void>;
   readonly watch: ReturnType<typeof createHistoryWatch>;
@@ -37,7 +38,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    detailVersions: new Map(), shownEdits: new Map(), reconciled: new Map(), detailVersion: 0,
+    detailVersions: new Map(), shownEdits: new Map(), reconciled: new Map(), localAnswers: new Set(), detailVersion: 0,
     view: { chats: [], selectedId: null }, lists: Promise.resolve(), reported: { chats: [], selectedId: null },
     selections: Promise.resolve(), notice: '', blocked: false,
   };

@@ -38,24 +38,40 @@ function hasPeerWork(queue: AssistantM1ConversationWire['turnQueue'], local: Loc
   return (queue?.activeId != null && !local.has(queue.activeId)) || (queue?.items.some(item => !local.has(item.messageId)) ?? false);
 }
 
-function extendsLocalTranscript(before: AssistantM1ConversationWire, view: AssistantM1ConversationWire, local: LocalMessages): boolean {
+function extendsLocalTranscript(
+  before: AssistantM1ConversationWire, view: AssistantM1ConversationWire, local: LocalMessages, answers: LocalMessages,
+): boolean {
   if (before.importTotal !== view.importTotal || before.importNotice !== view.importNotice
     || JSON.stringify(before.messages) !== JSON.stringify(view.messages.slice(0, before.messages.length))) return false;
   const added = view.messages.slice(before.messages.length);
-  return added.some(({ payload: { recording } }) => recording.kind === 'reply' && local.has(recording.acceptedMessageId)) && added.every(message => {
-    const record = message.payload.recording;
-    return message.kind === 'turn' ? local.has(message.id) : record.kind === 'reply' && local.has(record.acceptedMessageId);
-  });
+  const answered = ({ id, payload: { recording } }: typeof added[number]) =>
+    answers.has(id) || recording.kind === 'reply' && local.has(recording.acceptedMessageId);
+  return added.some(answered) && added.every(message => message.kind === 'turn' ? local.has(message.id) : answered(message));
+}
+
+function hasKnownText(before: AssistantM1ConversationWire, draft: DraftEntry | undefined, view: AssistantM1ConversationWire): boolean {
+  return [before, draft?.previous, draft?.latest].some(text => text?.draft === view.draft && text.composer === view.composer);
 }
 
 export function rememberTurn(store: HistoryStore, view: AssistantM1ConversationWire, local: LocalMessages): void {
   const prior = store.shownEdits.get(view.id);
   const before = prior?.detail;
-  if (prior === undefined || before === undefined || view.revision <= prior.row.revision || view.title !== prior.row.title) return;
-  if (hasPeerWork(before.turnQueue, local) || hasPeerWork(view.turnQueue, local) || !extendsLocalTranscript(before, view, local)) return;
-  const draft = store.drafts.get(view.id);
-  const knownText = [before, draft?.previous, draft?.latest].some(text => text?.draft === view.draft && text.composer === view.composer);
-  if (knownText) store.shownEdits.set(view.id, { ...prior, turn: view });
+  if (prior === undefined || before === undefined || view.revision <= prior.row.revision || view.title !== prior.row.title
+    || sameConversation(prior.turn, view)) return;
+  if (hasPeerWork(before.turnQueue, local) || hasPeerWork(view.turnQueue, local)
+    || !extendsLocalTranscript(before, view, local, store.localAnswers)) return;
+  if (hasKnownText(before, store.drafts.get(view.id), view)) store.shownEdits.set(view.id, { ...prior, turn: view });
+}
+
+export function rememberAnswer(store: HistoryStore, messageId: string, saved: Readonly<{ conversationId: string; revision: number }>): void {
+  const prior = store.shownEdits.get(saved.conversationId), view = store.conversations.get(saved.conversationId);
+  if (prior === undefined || view === undefined) return;
+  const before = prior.turn ?? prior.detail, answer = view.messages.at(-1);
+  if (before === undefined || answer?.id !== messageId || view.revision !== saved.revision || view.title !== prior.row.title) return;
+  const expected = { ...before, draft: view.draft, composer: view.composer, messages: [...before.messages, answer] };
+  if (sameContent(expected, view) && hasKnownText(before, store.drafts.get(view.id), view)) {
+    store.shownEdits.set(view.id, { ...prior, turn: view });
+  }
 }
 
 export function reviewedTurn(shown: ShownEdit | undefined, draft: DraftEntry | undefined, revision: number): AssistantM1ConversationWire | undefined {

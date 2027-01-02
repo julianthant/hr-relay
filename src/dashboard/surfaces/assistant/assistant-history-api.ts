@@ -3,7 +3,7 @@ import {
   changed, flagNotice, inTurn, observe, pruneChats, readServedChat, readServedList, refresh, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 import { flagUnsaved, saveDraft } from './assistant-history-drafts.js';
-import { rememberDetail, rememberSummaries, rememberTurn } from './assistant-history-edit-evidence.js';
+import { rememberAnswer, rememberDetail, rememberSummaries, rememberTurn } from './assistant-history-edit-evidence.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
@@ -55,8 +55,12 @@ function receipt(store: HistoryStore, { conversationId, revision }: AssistantRec
 
 async function local(store: HistoryStore, id: string, text: string): Promise<void> {
   try {
-    await write(store, { operation: 'local', conversationId: id, expectedRevision: requireRevision(store, id), messageId: crypto.randomUUID(), text });
+    const messageId = crypto.randomUUID(), expectedRevision = requireRevision(store, id);
+    const saved = await write(store, { operation: 'local', conversationId: id, expectedRevision, messageId, text });
+    const confirmed = saved.state === 'saved' && saved.conversationId === id && saved.revision === expectedRevision + 1;
+    if (confirmed) store.localAnswers.add(messageId);
     await refresh(store, id);
+    if (confirmed) rememberAnswer(store, messageId, saved);
   } catch { flagUnsaved(store); }
 }
 
