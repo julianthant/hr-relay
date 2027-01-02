@@ -78,7 +78,7 @@ function focusMainNextFrame(): void {
   const openBell = document.querySelector('.notice-bell[aria-expanded="true"]');
   requestAnimationFrame(() => {
     const focused = document.activeElement;
-    if (!main?.isConnected || main.closest('[aria-hidden="true"], [inert]')) return;
+    if (!main?.isConnected) return;
     if (focused?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
     if (openBell === null || [null, document.body, previous, openBell].includes(focused)) main.focus({ preventScroll: true });
   });

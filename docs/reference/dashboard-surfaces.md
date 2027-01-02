@@ -800,8 +800,10 @@ When one read of the list fails after a good one, the rows stay with their actio
 the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover. When a run opens, focus then moves to the main region. It stays where it is if the operator has already moved to another control,
-a dialog or menu holds it, the main region is covered or another workspace has replaced the one that opened the run. An open failure appears in the panel's status region, with focus and unread state
+closes the popover. When a run opens, the dashboard requests focus on its main region.
+If the operator moves to another control such as Search before the next frame, focus stays there.
+The request leaves focus in an open dialog or menu and cannot move it into a replacement dashboard.
+An open failure appears in the panel's status region, with focus and unread state
 preserved for another attempt. Each refusal updates the same mounted status region, including repeated
 refusals with identical text. An enabled recovery notice without a destination announces a refusal.
 While a row is opening, activating it again does nothing. If Settings
