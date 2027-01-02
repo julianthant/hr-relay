@@ -41,14 +41,48 @@ it.each([
   } finally { await view.close(); }
 });
 
-async function switchChats(): Promise<void> {
+async function switchChats(whileAway?: () => Promise<void>): Promise<void> {
   await click(history);
   await click(".hub-chat-open:not([aria-current])");
   expect(document.querySelector(".hub-chat-title")?.textContent).toBe("Other chat");
+  await whileAway?.();
   await click(history);
   await click(".hub-chat-open:not([aria-current])");
   expect(document.querySelector(".hub-chat-title")?.textContent).toBe("Saved chat");
 }
+
+it.each(["empty", "locally saved"] as const)("shows the peer composer on returning to a previously %s chat", async initial => {
+  const view = await shell(true, undefined, undefined, {});
+  const { client, writes } = view.server, peer = view.connect();
+  try {
+    const local = { draft: "Local text", composer: "Local text" };
+    if (initial === "locally saved") {
+      await typeDraft(local.composer);
+      expect(await client.assistantConversation(CHAT)).toMatchObject(local);
+    }
+    const saved = { draft: "Peer draft", composer: "Peer composer" };
+    const beforeSwitch = writes.length;
+    await switchChats(async () => {
+      const previous = initial === "locally saved" ? { previous: local } : {};
+      expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: CHAT, ...previous, ...saved }))
+        .toMatchObject({ state: "saved" });
+    });
+    const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    assert.ok(field !== null);
+    expect(field.value).toBe(saved.composer);
+    expect(writes.slice(beforeSwitch)).toMatchObject([
+      { operation: "select", conversationId: OTHER },
+      { operation: "draft", conversationId: CHAT, ...saved },
+      { operation: "select", conversationId: CHAT },
+    ]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(saved);
+    const start = writes.length;
+    const next = { draft: "Peer composer!", composer: "Peer composer!" };
+    await typeDraft(next.composer);
+    expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT, previous: saved, ...next }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(next);
+  } finally { await view.close(); }
+});
 
 it.each(["Rename", "Delete"] as const)("opens %s on the first click after switching away and back", async action => {
   const view = await shell(true);

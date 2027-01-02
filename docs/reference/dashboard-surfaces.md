@@ -977,8 +977,10 @@ failed draft only after a served list confirms its removal. After a failed save,
 a manual edit request reads the stored chat between matching summaries and keeps the dialog closed.
 A matching attempted pair confirms the save. Newer typing stays local. If both versions differ,
 switching away and back loads the reviewed peer text only while both text fields still match.
-A delayed reply uses the current cached draft and composer. Reselecting a chat checks the entire
-displayed transcript and queue, including any reviewed local reply.
+A delayed reply uses the current cached draft and composer. When the operator returns to a chat
+with no pending or failed save, Relay restores the composer from the matching History read.
+The next save checks both saved text fields. Reselecting a chat checks the entire displayed
+transcript and queue, including any reviewed local reply.
 A change to the saved draft, composer or waiting messages can invalidate the token at the same
 conversation revision. If opening or submitting an edit finds stale evidence, confirmation stays
 unavailable while Relay reads the chat detail between matching History summaries. Relay refreshes

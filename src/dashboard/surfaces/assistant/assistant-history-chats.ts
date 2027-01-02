@@ -2,7 +2,7 @@ import { ASSISTANT_FAILURES, type AssistantHistoryView } from '../../../models/d
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
-import { restoreConflict } from './assistant-history-drafts.js';
+import { restoreSelection } from './assistant-history-drafts.js';
 import { editCapture } from './assistant-history-edit.js';
 import { matchesSummary, rememberDetail } from './assistant-history-edit-evidence.js';
 import {
@@ -53,7 +53,9 @@ async function saveSelection(store: HistoryStore, unverified: Set<string>, id: s
 }
 
 async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
-  const draft = store.view.selectedId === id ? undefined : store.drafts.get(id);
+  const returning = store.view.selectedId !== id && store.conversations.has(id);
+  const draft = store.drafts.get(id);
+  const conflict = draft?.conflict;
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
@@ -69,7 +71,9 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   if (!observe(store, conversation, started)) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   const row = latest.chats.find(chat => chat.id === id);
   const matched = matchesSummary(row, conversation);
-  if (matched && draft === store.drafts.get(id)) restoreConflict(store, draft, conversation);
+  if (returning && matched && draft === store.drafts.get(id) && conflict === draft?.conflict) {
+    restoreSelection(store, draft, conversation);
+  }
   const chats = matched ? store.view.chats.map(chat => chat.id === id ? row : chat) : store.view.chats;
   store.view = { ...store.view, chats, selectedId: id };
   unverified.delete(id);

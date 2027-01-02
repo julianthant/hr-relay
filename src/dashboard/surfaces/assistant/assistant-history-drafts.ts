@@ -36,17 +36,23 @@ export function reviewFailure(store: HistoryStore, entry: DraftEntry, detail: Dr
   } else if (!sameText(entry.previous, detail)) entry.conflict = { draft: detail.draft, composer: detail.composer };
 }
 
-export function restoreConflict(store: HistoryStore, entry: DraftEntry | undefined, detail: AssistantM1ConversationWire): void {
-  if (entry?.state !== 'failed' || !sameText(entry.conflict, detail)) return;
-  store.conversations.set(detail.id, detail);
+export function restoreSelection(store: HistoryStore, entry: DraftEntry | undefined, detail: AssistantM1ConversationWire): void {
+  if (entry?.state === 'failed') {
+    if (!sameText(entry.conflict, detail)) return;
+    store.conversations.set(detail.id, detail);
+    store.detailVersions.set(detail.id, ++store.detailVersion);
+    delete entry.attempted;
+    delete entry.conflict;
+    entry.drain = Promise.resolve(true);
+  } else if (store.conversations.get(detail.id) !== detail) {
+    return;
+  }
+  if (entry !== undefined && (entry.state === 'failed' || !sameText(entry.previous, detail))) {
+    entry.latest = entry.previous = { draft: detail.draft, composer: detail.composer };
+    delete entry.acknowledged;
+  }
   store.reconciled.set(detail.id, detail);
-  store.detailVersions.set(detail.id, ++store.detailVersion);
-  entry.latest = { draft: detail.draft, composer: detail.composer };
-  entry.previous = entry.latest;
-  delete entry.attempted;
-  delete entry.conflict;
-  entry.drain = Promise.resolve(true);
-  markSaved(store, entry);
+  if (entry?.state === 'failed') markSaved(store, entry);
 }
 
 async function checkAttempt(store: HistoryStore, id: string, entry: DraftEntry): Promise<void> {
