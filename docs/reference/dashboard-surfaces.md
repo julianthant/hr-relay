@@ -462,6 +462,7 @@ Enter and Shift+Enter move between matches, and Tab reaches it after the More ac
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
+The image returns to its top left corner when its capture or size mode changes. Zoom and rotation do not reset its scroll position.
 Screenshot buttons use the displayed capture time. When captures share that time in a run view, their
 names also use the existing system and capture label or kind. Captures that still share a name get
 numbers in display order. The viewer uses the same numbers in its title, thumbnails and comparison.

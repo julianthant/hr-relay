@@ -148,6 +148,14 @@ describe("classified log screenshot viewer", () => {
     await pick("100%");
     assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
     assert.equal((document.querySelector('[role="dialog"] .log-viewer-image') as HTMLImageElement).style.width, "850px");
+    scroll.mockClear();
+    viewport.scrollTop = 240;
+    viewport.scrollLeft = 80;
+    await click("Zoom in");
+    await click("Rotate image");
+    assert.equal(viewport.querySelector<HTMLElement>(".log-image-stage")?.style.width, "1312.5px");
+    assert.ok(document.querySelector(".log-image-viewport") === viewport);
+    assert.deepEqual([viewport.scrollTop, viewport.scrollLeft, scroll.mock.calls], [240, 80, []]);
     await click("Next screenshot");
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "Second form");
     assert.equal(choice("Fit width").checked, true);
