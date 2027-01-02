@@ -563,7 +563,8 @@ explains why a spreadsheet has no compatible worksheet. For a single required fi
 the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. The same live region announces Checking and the result.
+contains only reachable stages. If a saved stage is unavailable, the dialog shows the first
+stage on the current path without adding a history entry. The same live region announces Checking and the result.
 Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
 Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
