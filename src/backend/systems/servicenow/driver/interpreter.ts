@@ -53,6 +53,7 @@ export function createServicenowDriver(page: Page, clock: Clock, assertCurrent: 
       await attachInquiryPdf(page, target.fileName, bound.bytes, assertCurrent);
       assertCurrent();
       await submitInquiryButton(page).click();
+      await page.waitForURL(url => !inquiryRoute(String(url)), { timeout: 60_000 });
     },
   };
 }

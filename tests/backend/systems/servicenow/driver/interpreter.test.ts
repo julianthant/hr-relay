@@ -34,9 +34,9 @@ const pdf = Buffer.from("%PDF-1.4 reviewed oath");
 const reviewed = InquiryTargetSchema.parse({ ...inquiryExample,
   document: { ...inquiryExample.document, bytes: pdf.length, sha256: createHash("sha256").update(pdf).digest("hex") } });
 
-async function submitWith(bytes: Buffer, staged: boolean) {
+async function submitWith(bytes: Buffer, staged: boolean, leavesForm = true) {
   let clicks = 0;
-  const { page } = inquiryPage(undefined, () => { clicks += 1; });
+  const { page } = inquiryPage(undefined, () => { clicks += 1; }, leavesForm);
   const driver = createServicenowDriver(page, manualClock(new Date("2026-11-02T12:00:00Z")), () => undefined);
   driver.bindAttachment(reviewed, new Uint8Array(bytes));
   if (staged) await driver.stage(reviewed);
@@ -47,6 +47,12 @@ async function submitWith(bytes: Buffer, staged: boolean) {
 it("attaches the reviewed PDF by its exact name and clicks Submit once", async () => {
   const { submitted, clicks } = await submitWith(pdf, true);
   await expect(submitted).resolves.toBeUndefined();
+  expect(clicks()).toBe(1);
+});
+
+it("reports a lost reply after one click when the form never closes", async () => {
+  const { submitted, clicks } = await submitWith(pdf, true, false);
+  await expect(submitted).rejects.toThrow("The inquiry form stayed open.");
   expect(clicks()).toBe(1);
 });
 

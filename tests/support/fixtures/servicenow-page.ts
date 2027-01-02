@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Page } from "playwright";
 import { ConfigSchema } from "../../../src/models/config/schema.js";
 
-export function inquiryPage(categoryClears?: string, onSubmit?: () => void) {
+export function inquiryPage(categoryClears?: string, onSubmit?: () => void, leavesForm = true) {
   const values = new Map<string, string>();
   const read = (name: string) => Promise.resolve(values.get(name) ?? "");
   const choose = (label: string, value: string) => {
@@ -32,6 +32,8 @@ export function inquiryPage(categoryClears?: string, onSubmit?: () => void) {
     inputValue: () => read(name),
   });
   let attached: string | undefined;
+  const form = ConfigSchema.shape.urls.parse(undefined).servicenow.prod.entry;
+  let url = form;
   const page = {
     locator(selector: string) {
       assert.equal(selector, 'input[type="file"]');
@@ -45,7 +47,10 @@ export function inquiryPage(categoryClears?: string, onSubmit?: () => void) {
       assert.equal(options.exact, true);
       return { count: async () => Number(attached === name), waitFor: async () => assert.equal(attached, name), textContent: async () => attached };
     },
-    url: () => ConfigSchema.shape.urls.parse(undefined).servicenow.prod.entry,
+    url: () => url,
+    async waitForURL(left: (url: URL) => boolean) {
+      if (!left(new URL(url))) throw new Error("The inquiry form stayed open.");
+    },
     title: () => Promise.resolve("HR General Inquiry"),
     getByRole: (role: string, { name }: { name: string }) => role === "button"
       ? { async click() {
@@ -53,6 +58,7 @@ export function inquiryPage(categoryClears?: string, onSubmit?: () => void) {
         assert.ok(attached);
         assert.ok(onSubmit);
         onSubmit();
+        if (leavesForm) url = new URL("?id=ticket", form).href;
       } } : role === "combobox" ? combobox(name) : textbox(name),
   } as unknown as Page;
   return { page, values };

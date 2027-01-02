@@ -10,7 +10,8 @@ tasks use the one task-safe declaration.
 - Bind the attachment only after its bytes match the reviewed PDF digest.
 - Before Submit, require the staged form, the reviewed bytes, exactly one file input and the exact
   file name shown after attaching. Throw `OATH_INQUIRY_UNPROVED` otherwise.
-- Click Submit once under the minted mutation capability and return `{ kind: "submitted" }`. The
+- Click Submit once under the minted mutation capability, wait for the page to leave the form and
+  return `{ kind: "submitted" }`. If the page stays, throw and leave the outcome unknown. The
   contract's `unverifiableByPage` policy parks the write for a staff check.
 - Never read a ticket number from the page after Submit. Staff enter it when they answer the check.
 - Return `unknown` from the lookup. A missing or matching ticket never permits another Submit.
