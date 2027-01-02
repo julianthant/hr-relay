@@ -83,7 +83,10 @@ async function openSettings(fromRun: boolean) {
       assert.ok(button);
       return button;
     });
-    await act(async () => { gear.focus(); gear.click(); });
+    await act(async () => {
+      gear.focus();
+      gear.click();
+    });
   }
   await vi.waitFor(() => {
     const content = document.getElementById("dashboard-settings-content");
