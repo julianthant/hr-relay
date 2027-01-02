@@ -28,7 +28,7 @@ import { ActorIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/ident
 import { defineTask } from "../../../src/workflow-kit/task.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { createRunExecutorTestWorld, registryWithUcpathSearch } from "../../support/helpers/backend/run-executor-world.js";
-import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { readRunPanel, serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { happySessionHarness, personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 import { personLookupModule } from "../../support/helpers/registered-workflows.js";
 import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
@@ -88,7 +88,16 @@ async function heldSearch() {
     runDetail: async (id: string) => { pageReads.push(`detail ${id}`); throw new Error("the page does not read run detail"); },
     runSection: async (id: string, section: string) => { pageReads.push(`${section} ${id}`); throw new Error("the page does not read run sections"); } } as unknown as DashboardClient;
   const rows = createRowStore();
-  const stream = () => serveRunPanel(rows, server, runId);
+  const stream = async () => {
+    projection.rebuildFromTimeline();
+    const panel = await readRunPanel(server, runId);
+    if (panel.detail.outcome.state === "absent") {
+      const { events, steps } = panel.detail.timeline;
+      const states = events.map(event => event.state);
+      assert.ok(states.includes("active"), JSON.stringify({ states, steps: steps?.map(step => step.state), claimed: panel.detail.header.claimed }));
+    }
+    await serveRunPanel(rows, server, runId, { panel });
+  };
 
   let refreshed = 0;
   const scope = Object.freeze({ actorId: ActorIdSchema.parse("local-operator"), client, authority: {}, dayRequest: {} });
@@ -116,10 +125,12 @@ function assertSearchMotion(moving: boolean) {
   const feed = document.querySelector('[aria-label="Run logs"]');
   assert.ok(feed);
   const icon = feed.querySelector("svg.lucide-loader-circle");
-  assert.equal(icon?.nextElementSibling?.textContent, "Search for person · Running");
-  assert.equal(icon?.getAttribute("aria-hidden"), "true");
-  assert.equal(icon?.classList.contains("animate-spin"), moving);
-  assert.equal(icon?.classList.contains("motion-reduce:animate-none"), moving);
+  assert.ok(icon, JSON.stringify({ runningNote: feed.textContent?.includes("Search for person · Running"),
+    stages: [...document.querySelectorAll("[data-stage]")].map(stage => stage.getAttribute("data-stage")) }));
+  assert.equal(icon.nextElementSibling?.textContent, "Search for person · Running");
+  assert.equal(icon.getAttribute("aria-hidden"), "true");
+  assert.equal(icon.classList.contains("animate-spin"), moving);
+  assert.equal(icon.classList.contains("motion-reduce:animate-none"), moving);
   assert.equal(feed.querySelectorAll("svg.lucide-loader-circle.animate-spin").length, Number(moving));
 }
 
@@ -166,7 +177,7 @@ it("shows a running run's logs while worker heartbeats move its revision, and ke
 });
 
 it("keeps a search still behind a queued row and spins it while cancellation is in progress", async () => {
-  const { currentRow, frame, serve, cancel, execution } = await heldSearch();
+  const { currentRow, frame, serve, cancel, execution, panelText } = await heldSearch();
   const running = currentRow();
   assert.equal(running.status, "running");
   const queued = QueueSurfaceWireSchema.parse({ ...running, status: "queued", rowRevision: 1, updatedAt: running.startedAt, actions: [], pipeline: [],
