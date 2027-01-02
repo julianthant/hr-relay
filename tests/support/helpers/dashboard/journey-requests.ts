@@ -56,6 +56,18 @@ async function spreadsheetRows(origin: string, libraryId: string) {
 
 export function journeyRequests(origin: string) {
   return {
+    async answerNotSaved(runId: string) {
+      const request = await openSession(origin);
+      const section = RunDetailSectionResponseSchema.parse(await request(`runs/${runId}/parked-write`));
+      assert.ok(section.section === "parked-write");
+      const action = section.payload.actions.find(candidate => candidate.key === "recheck-write");
+      assert.ok(action?.kind === "command" && action.writeTarget);
+      const { occurrenceKeyDigest, ...target } = action.writeTarget;
+      const result = CommandResultSchema.parse(await request("commands", { commandId: randomUUID(), family: "run", type: "resolve-write-absent",
+        requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "run-detail",
+        target: { ...target, runId, expectedVersion: action.expectedVersion }, payload: { occurrenceKeyDigest } }));
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    },
     async markFailed(runId: string) {
       const request = await openSession(origin);
       const section = RunDetailSectionResponseSchema.parse(await request(`runs/${runId}/parked-write`));

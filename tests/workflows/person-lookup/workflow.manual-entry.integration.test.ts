@@ -9,7 +9,7 @@ import type { StepOmissions } from "../../../src/models/workflow/step-omission.j
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createPersonLookupReferenceWorld, REFERENCE_PERSON } from "../../support/helpers/backend/person-lookup-reference-world.js";
+import { assertCrmReopenFailure, createPersonLookupReferenceWorld, REFERENCE_PERSON } from "../../support/helpers/backend/person-lookup-reference-world.js";
 
 const world = createPersonLookupReferenceWorld();
 afterEach(world.cleanup);
@@ -95,6 +95,22 @@ describe("Person Lookup Read CRM dates typed by hand", () => {
 describe("Person Lookup Read employment status typed by hand", () => {
   const STATUS = { state: "inactive", hrStatus: "Terminated", startDate: "06/15/2026", endDate: "04/25/2031", terminationReason: "Appointment ended", ucpath: "Found" };
 
+  async function refuseTypedStatus(failure: "throw" | "wrong") {
+    const f = await world.fixture(failure);
+    const { run } = await f.run({ name: REFERENCE_PERSON.name, includeCrmDates: true }, [], except("active-status"), [{ step: "active-status", facts: STATUS }]);
+    const { authority } = f.database;
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.ok(run.lifecycle.failureId);
+    const code = failure === "wrong" ? "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT" : "PERSON_LOOKUP_CRM_CHECK_FAILED";
+    assert.equal(authority.failures.get(run.lifecycle.failureId)?.code, code);
+    assert.equal(assertCrmReopenFailure(authority, run.envelope.runId, failure), run.lifecycle.failureId);
+    assert.deepEqual(f.searches, ["by-name"]);
+    assert.deepEqual(authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "crm-dates", run.envelope.attempt), []);
+  }
+
+  it("refuses typed status when the selected CRM reopen throws", () => refuseTypedStatus("throw"));
+  it("reports identity drift when typed status follows a different CRM record", () => refuseTypedStatus("wrong"));
+
   it("uses the typed status and details in the result and in the CRM dates read, and records each as typed by hand", async () => {
     const f = await world.fixture();
     const typed = await typedRun(f, ["active-status"], [{ step: "active-status", facts: STATUS }]);
@@ -177,6 +193,8 @@ describe("Person Lookup Cross-check identity typed by hand", () => {
     assert.ok(stored);
     const { activeStatus } = PersonLookupResultSchema.parse(stored.result.value);
     assert.deepEqual([activeStatus.state, activeStatus.details.eid, activeStatus.details.name, activeStatus.details.crm], ["crm-only", "10000002", CRM.name, "Found"]);
+    const { workflow, itemId, runId } = settled.run.envelope;
+    assert.equal(f.database.authority.runCheckpoints.latest(workflow, itemId, "crm-only-recovery")?.runId, runId);
   });
 
   it("skips the CRM check, as today, when switched off with nothing typed", async () => {

@@ -1,3 +1,4 @@
+import type { Page } from "playwright";
 import {
   UCPATH_SS_SMART_HR_FINDINGS_LIST_READY,
   UCPATH_SS_SMART_HR_FINDINGS_DETAIL_READY,
@@ -380,4 +381,15 @@ export const UCPATH_PENDING_CONTACT_RECIPES = deepFreeze({
     county: "#DERIVED_ADDRESS_COUNTY",
     samePhoneAsEmployee: 'input[id^="EMERGENCY_CNTCT_SAME_PHONE_EMPL$"][type="checkbox"]',
   },
+});
+
+export const UCPATH_TERMINATION_DETAIL = deepFreeze({
+  employee: '[id="NAME$0"]',
+  employees: '[id^="NAME$"]:not([id^="NAME$span$"])',
+  names: '[id^="NAME$span$"]',
+  actions: '[id^="UC_SS_TBH_VW_ACTION$"]',
+  dates: '[id^="UC_SS_TBH_VW_START_DT$"]',
+  chooser: (page: Page) => page.getByRole("combobox", { name: "Employment Record Number", exact: true }),
+  blocked: '[role="dialog"]:visible, [id="#ICOK"]:visible, .PSERROR:visible, .ps-modal:visible',
+  busy: "#WAIT_win0",
 });

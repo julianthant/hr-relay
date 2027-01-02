@@ -11,7 +11,14 @@ export const readJobSummaryTask = defineTask(ucpathDriver, UcpathReadJobSummary,
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   retry: PREREQUISITE_READ_RETRY,
   async run({ input, ctx }) {
-    const read = await ctx.driver.readJobSummary(input);
+    const { forTermination, ...query } = input;
+    const read = await ctx.driver.readJobSummary(query).catch((error: unknown) => {
+      if (!forTermination || ctx.signal.aborted) throw error;
+      return ctx.fail("termination-position-unproven", "Check the position for the selected UCPath job.", { cause: error });
+    });
+    if (forTermination && (read.state !== "read" || read.summary.emplId !== input.emplId)) {
+      return ctx.fail("termination-position-unproven", "Check the position for the selected UCPath job.");
+    }
 
     if (read.state === "employee-not-found") {
       return ctx.fail(

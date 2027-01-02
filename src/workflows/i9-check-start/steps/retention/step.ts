@@ -81,8 +81,8 @@ type Author = WorkflowAuthor<typeof I9CheckStartInput>;
 export function buildRetention(author: Author, reference: ReturnType<typeof buildRosterReference>) {
   const children = author.delegate({ id: "check-people", label: "Check each approved person in UCPath",
     target: { id: WorkflowIdSchema.parse("i9-check"), input: I9CheckInput, result: ReadRetentionRow.output },
-    edgeId: "i9-people", cardinality: "many", await: "terminal", join: "all-settled",
-    policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
+    edgeId: "i9-people", cardinality: "many", await: "terminal", join: "all",
+    policy: { onChildFailed: "block-parent", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" },
   }, [reference.prepared], { bind: ({ outputs }) => outputs["read-requests"].children, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
   const rows = author.task(entries.task("read-rows", ReadI9CheckRows, { replay: "checkpoint" }), [reference.prepared, children], ({ input, outputs }) => ({
     batchKey: FingerprintSchema.parse(i9CheckStartMatchKey(input)), prepared: outputs["read-requests"], outcomes: [...outputs["check-people"]],

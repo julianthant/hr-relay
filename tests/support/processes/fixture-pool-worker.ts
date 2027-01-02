@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
@@ -11,7 +11,8 @@ import { createCredentialStore } from "../../../src/backend/storage/configuratio
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
-import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
+import { createDeterministicI9Driver } from "../../../src/backend/systems/i9/driver/fake.js";
+import { EidSchema, PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
 import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
@@ -48,12 +49,23 @@ try {
   const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" },
     { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   try {
+    const conflict = () => existsSync(join(barrier, "i9-conflict"));
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
       if (args[0] === "emergency-contact" && barrier !== "-") return contactJourneyDriver(barrier);
       const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
       if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
       const driver = healthyUcpathDriver();
+      if (args[0] === "i9-check-start" && barrier !== "-") return { ...driver,
+        async searchPersonMatch(input: Parameters<typeof driver.searchPersonMatch>[0]) {
+          const { firstName, lastName } = input;
+          appendFileSync(join(barrier, "i9-searches"), firstName + "\n");
+          if (firstName === "Blair" && failing()) throw new Error("UCPath unavailable");
+          const emplId = EidSchema.parse(firstName === "Avery" && !conflict() ? "10000001" : "10000002");
+          const confirmed = [{ name: `${lastName}, ${firstName}`, emplId }];
+          return { hits: confirmed, confirmed, dropped: [] };
+        },
+      };
       return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) {
         await held();
         if (failing()) throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" });
@@ -74,8 +86,11 @@ try {
     };
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
-      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
-      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
+      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver(),
+        ...(args[0] === "i9-check-start" ? { i9: () => ({ ...createDeterministicI9Driver({
+          lookup: { i9Status: "not-found", signerName: "" }, now: systemClock.now().toISOString(),
+        }), ...(conflict() ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}) }) } : {}) });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });

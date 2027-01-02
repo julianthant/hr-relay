@@ -8,8 +8,8 @@ import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import type { DiagnosticBundle } from "../../../models/trust/diagnostic.js";
 import { serializeErrorCauses } from "../../../models/failures/error-origins.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { requestedParkedWriteRecheck } from "./run-execution-write.js";
-import { buildEntryValidationFailureRecord } from "./run-failure.js";
+import { checksRetryableSaves, requestedParkedWriteRecheck, unresolvedEarlierSave } from "./run-execution-write.js";
+import { buildEntryValidationFailureRecord, buildNodeFailureRecord } from "./run-failure.js";
 import { buildTerminalAuthorization } from "../../runs/lifecycle/terminal-authorization.js";
 import { lifecycleCommandId, requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import type { ClaimedRunInput, RunExecutionContext, RunExecutorDependencies, TaskRuntimeNode } from "./run-execution-contract.js";
@@ -127,12 +127,19 @@ async function terminalize(base: ExecutionBase, failure: Failure) {
   }
 }
 
-function refuseUnsettledFailure({ deps, initial, envelope, nodes }: RunExecutionContext) {
+function blockedWriteResume({ deps, initial, envelope, nodes }: RunExecutionContext) {
   const node = nodes.find(({ id }) => id === envelope.startAt);
-  const requested = node?.kind === "transaction"
-    ? deps.authority.withAuthorityTransaction?.(repositories => requestedParkedWriteRecheck(repositories, initial, node))
-    : undefined;
-  if (requested?.command.type === "fail-read-back") throw new RunContinuationRefusedError("recorded-failure-unsettled");
+  if (node?.kind !== "transaction" || envelope.dryRun) return;
+  return deps.authority.withAuthorityTransaction?.(repositories => {
+    const requested = requestedParkedWriteRecheck(repositories, initial, node);
+    if (requested?.command.type === "fail-read-back") throw new RunContinuationRefusedError("recorded-failure-unsettled");
+    if (requested !== undefined || !checksRetryableSaves(node)) return;
+    const writes = repositories.writeIntents.listByRun(envelope.runId);
+    const taskId = node.commit.uses.id;
+    const prior = writes.find(save => save.status === "retryable" && save.taskId === taskId && save.runAttempt === envelope.attempt
+      && save.bindingProof.afterPrepareSpanPath === `${envelope.traceId}/${node.id}/prepare`);
+    if (prior !== undefined) return { nodeId: node.id, taskId, writes, error: unresolvedEarlierSave(taskId, prior.writeIntentId) };
+  });
 }
 
 async function interpret(context: RunExecutionContext, base: ExecutionBase) {
@@ -141,7 +148,11 @@ async function interpret(context: RunExecutionContext, base: ExecutionBase) {
   await transitionTo({ state: "validating", workerId: claim.workerId, claimedAt, heartbeatAt: instant() });
 
   pauseAtBoundary();
-  refuseUnsettledFailure(context);
+  const blocked = blockedWriteResume(context);
+  if (blocked !== undefined) {
+    await transitionTo(runningLifecycle(blocked.nodeId));
+    return await terminalizeAsFailure(buildNodeFailureRecord({ ...blocked, run: getRun(), failureId: deps.ids.uuid(), occurredAt: instant() }));
+  }
   const accounting = deps.authority.withAuthorityTransaction?.(repositories => {
     const current = getRun();
     checkPause(current);

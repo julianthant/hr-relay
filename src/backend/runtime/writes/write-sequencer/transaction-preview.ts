@@ -1,4 +1,5 @@
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
+import { emptySweepAfterCorrection } from "../empty-sweep-preview.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { containsDryRunSample, DryRunSampleSchema } from "../../../../models/workflow/dry-run.js";
 import { repeatEvidenceDigest, repeatProofDigest } from "../../../../models/run/rerun.js";
@@ -368,6 +369,9 @@ export async function executeTransactionPreview(
   }
   const verdict = await readPreviewProbe(services, state);
   if (verdict.state === "absent") return stagePreview(deps, services, input, previewAbsence(state, verdict));
-  if (source === undefined) return previewExistingEffect(deps, state, verdict);
+  if (source === undefined || emptySweepAfterCorrection({
+    descriptor: context.descriptor, workflow: envelope.workflow, nodeId: node.id, taskId: state.commitContract.id, binding: source,
+    hasDurable: durable !== undefined, input: context.run.input.parsed.value, commitInput: state.commitInput, proof: verdict.proof,
+  }, deps.authority.authority)) return previewExistingEffect(deps, state, verdict);
   return stagePreview(deps, services, input, previewRepeatEffect(state, verdict, source));
 }

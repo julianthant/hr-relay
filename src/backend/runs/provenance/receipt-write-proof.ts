@@ -233,12 +233,23 @@ function subjectReason(intent: WriteIntentRecord): string {
     + `${proof.afterPrepareSpanPath}, and it matched the expected subject exactly`;
 }
 
+function observedWrite(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>, outcome: TransactionOutcome) {
+  const { record, input, byNode, admittedGateResults } = context;
+  if (outcome.disposition !== "already-present" || input.readObservedWrite === undefined) return undefined;
+  const checkpoints = new Map<string, RunCheckpointRecord>();
+  for (const [id, evidence] of byNode) {
+    if (evidence.record !== undefined) checkpoints.set(id, evidence.record);
+  }
+  const intent = input.readObservedWrite({ node, checkpoint: record, checkpoints, gates: admittedGateResults });
+  return { intent };
+}
+
 export function transactionAction(context: TaskRow, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
   const { record, input, contract, writes, envelope, id, actions, entryId, decisions } = context;
   const occurredAt = record.writtenAt;
   const outcome = recordedTransactionOutcome(record);
   const reused = readReusedReceiptWrite(input.readReusedWrite, record, contract.id);
-  const write = reused ?? findReceiptWriteByTask(writes, envelope.runId, id, contract.id);
+  const write = reused ?? findReceiptWriteByTask(writes, envelope.runId, id, contract.id) ?? observedWrite(context, node, outcome);
   actions.push({
     id: entryId("action", `${id}.prepare`),
     taskId: node.prepare.uses.id,

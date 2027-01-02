@@ -64,13 +64,11 @@ export const PROOF_NODE_PURPOSES = [
   },
   {
     nodeId: "pending-set",
-    purpose: "Reads and freezes the exact stable-ID set of eligible pending terminations plus every protected "
-      + "transaction before the sweep. The run admission authorizes this machine observation; it is not another gate.",
+    purpose: "Read the employee’s pending and protected transactions in UCPath.",
   },
   {
     nodeId: "clear-pending",
-    purpose: "Sweeps any pending termination already sitting on the subject's record, so the filing below is "
-      + "not the second one. It probes before it fences, and a dry run stops after staging.",
+    purpose: "Pause for review if UCPath shows a pending termination.",
   },
   {
     nodeId: "file-termination",

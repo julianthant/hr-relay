@@ -9,7 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
-| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
+| Linked saves before an external write, including I-9 saves reached through deleted Reruns | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Worker-claim admission for initial and retry fences | [`src/rules/write-safety/write-claim.ts`](../../src/rules/write-safety/write-claim.ts) |
@@ -99,7 +99,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `observed-present` | External work discovered without this automation crossing a fence; no attempt or confirmed submission history is created |
 | `attempting` | A durable fence exists for the current generation; an active owner blocks another fence, and a lost owner requires recovery |
 | `committed` | Validated proof and durable settlement exist; ordinary execution reuses them without another click |
-| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
+| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation unless the step declares `onAbsence: "stay-parked"` |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
 The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A resolved intent can keep a `parked` attempt, because the operator's answer settles the intent and never rewrites the attempt. A workflow attempt ordinal and an intent generation are different identities.
@@ -127,6 +127,31 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/onbase/upload-import.ts`,
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Separations reads the checklist, heading, employee and controls inside one Kuali Action dialog.
+Only a single Task 1 instruction permits staging. Relay checks the same dialog, document, employee
+and Save control at edit and click dispatch and before forwarding the request. The Save button
+must retain its text and inline label. A name supplied by another element stops the click.
+Task 2 requires independent review even when it shows
+a transaction number and prior Task 1 values.
+
+The employee search clears other criteria and verifies the employee ID and Equals before Search
+and after each return from detail. A complete empty search proves absence. Filing also requires
+a fresh Job Summary read for the employee and selected record on the termination effective date.
+Automatic identity requires the same position on the separation and termination dates.
+Manual identity skips Job Summary and leaves the position and status unconfirmed. Before filing,
+one row for the typed employee and record must match the typed payroll title and department codes.
+Relay checks the position and both codes again before staging. Only dated evidence establishes
+HR status. Missing status alone does not stop filing.
+Recovery uses the original employment checkpoint, including any manual assertion, and either
+the original filing job or the recorded false condition for skipping that read. Missing evidence
+keeps the filing parked. When both identity and filing were entered by hand, Relay checks the
+job on the receipt date before matching the saved transaction for Kuali.
+The filing probe holds Pending and Pushed Back actions on any date unless UCPath identifies a
+hire, rehire or transfer. A readable different date needs no transaction job drill-in. An unreadable
+date or an unknown action on the requested date stops filing. A same-date termination needs one
+subject, the same transaction number, employee, record, position, effective date and both comments.
+An inaccessible job form cannot prove a match. An uncertain submission stays parked.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
@@ -213,6 +238,12 @@ an occurrence key or opens the browser. Original submissions, unchanged checkpoi
 parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
+
+Separations declares `emptySweepCorrection` for a corrected Employee ID after Job Summary failed
+with `EMPLOYEE_NOT_FOUND` before any write attempt. Both runs must be Separations dry runs.
+With no warning or durable intent, the preview can report an empty sweep only when the original
+set and the live probe agree on the corrected ID, zero rows and the exact set digest. This
+declaration has no effect on live write admission.
 
 Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact
 settlement proof before admission. For a continuation, the sequencer first reads that exact node through `readRunCheckpoint`, which authenticates
@@ -307,7 +338,7 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 
 `captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write` and builds a cancelled-save proof. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
 
-`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
+`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. When a new Start carries a completed step whose facts now derive another key, it checks linked earlier saves first, so an open one is named as the reason. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
 ## Dry runs
 
@@ -419,7 +450,7 @@ recovery probe therefore parks for:
 | Commit contract | Saved eligibility and identity |
 | --- | --- |
 | `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
-| `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
+| `ucpath/create-termination` | Exact transaction number, subject, employment record, position, effective date and both comment fields. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
@@ -501,8 +532,9 @@ resolution evidence for a write. The parked-write commands retain that authority
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
 Rerun leaves the original intent and attempt intact. The new run can read. Before the first
 external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
-`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
-stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
+`src/backend/storage/sqlite/earlier-save.ts` checks attempting and parked saves. For either I-9 step,
+it looks up open saves by linked run, including earlier retryable saves. Relay stops with
+`EARLIER_SAVE_UNRESOLVED` when a blocking save belongs to:
 
 - another run of the same workflow and item
 - a run in the new run's Rerun source chain, including batch parents and their sources
@@ -514,8 +546,10 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
   the new run and for the run with the save. A deleted run counts too, because its deletion record
   keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It reads each found workflow's started-from runs once
-through the existing workflow index, and only the source, workflow and item of those runs. It never follows
+The I-9 steps follow these links to find which runs to check. Other steps follow them only while
+a save is unresolved. Relay reads the source, workflow and item of live successors once per workflow.
+For I-9 it also checks deletion records with a source run in that workflow, so deleting a Rerun
+cannot hide its save or a later save on the corrected item. Relay never follows
 the batch of such another run, so people who only share a batch or document do not stop each other. Runs
 under the same batch parent stop each other only for
 the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass
@@ -587,7 +621,7 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. It stamps the run with the time of the answer, so the stored run matches the audited one. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. For a Saved answer, attributed present proof settles the intent with `proofSource: "recovery-probe"` and a confirmed match settles it with `proofSource: "operator-attestation"`. Settlement writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. It rebuilds and compares the prepare input in the same way. A substituted, missing or changed prerequisite keeps the write parked without a read. Earlier saves, child runs and gate results of the run are read from their recorded evidence and never repeated. Only a read runs again: when it is `always-rerun`, when its record is too old, or when it uses a result that was read again. A later branch or condition must still give the recorded choice, and the original output must still produce the same commit input. A read that fails keeps the write parked and asks the operator to try again. Missing, damaged or changed evidence keeps it parked and names the system in which to finish the record. A direct branch or child-run prerequisite cannot be rebuilt, so that write also stays parked. Fresh absence for the exact key permits the build that queued the run to prepare, observe and fence a new generation. The absence settlement and the new fence commit in one transaction. If the new save cannot start before that fence, the write stays parked with its original attempt and accepts another answer. After a pause, the resumed run reads the target again. After a Relay update, absence keeps the write parked. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. It rebuilds and compares the prepare input in the same way. A substituted, missing or changed prerequisite keeps the write parked without a read. Earlier saves, child runs and gate results of the run are read from their recorded evidence and never repeated. Only a read runs again: when it is `always-rerun`, when its record is too old, or when it uses a result that was read again. A later branch or condition must still give the recorded choice, and the original output must still produce the same commit input. A read that fails keeps the write parked and asks the operator to try again. Missing, damaged or changed evidence keeps it parked and names the system in which to finish the record. A direct branch or child-run prerequisite cannot be rebuilt, so that write also stays parked. Unless the step declares `onAbsence: "stay-parked"`, fresh absence for the exact key permits the build that queued the run to prepare, observe and fence a new generation. The absence settlement and the new fence commit in one transaction. If the new save cannot start before that fence, the write stays parked with its original attempt and accepts another answer. After a pause, the resumed run reads the target again. After a Relay update, absence keeps the write parked. An inconclusive read keeps the write parked.
 
 A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
 to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
@@ -598,8 +632,12 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
 build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
-Not saved choice for it. Both UCPath hire steps declare it, because
-a transaction list without the hire does not prove that the first Submit failed.
+Not saved choice for it. Both UCPath hire steps, the I-9 profile save and the remote I-9 record
+submission declare it. An empty search cannot prove that the first save failed.
+
+Before either I-9 save, Relay also checks for an earlier I-9 save or hire that an operator
+marked absent in an older build. The same item and Rerun checks apply even if a corrected name
+changes the profile key. Relay repeats the check inside the fence transaction.
 
 `ucpath/create-hire` has a `oneOpenWrite` policy for hires of the same person. The same write key is never
 submitted again, also after an acknowledged repeat warning. Another hire save of the person refuses Submit:
@@ -749,7 +787,10 @@ failed for its batch. The run cannot be recovered, rerun or deleted,
 and its row offers none of those actions. A retry or a later run for the same
 record stops at the unresolved save, and its failure record keeps that intent's ID. A run whose workflow is no longer registered cannot be marked as failed.
 
-A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
+A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`.
+That verifier reads the complete employee search and checks same-date details before filtering
+by the requested transaction ID. Proof must match the requested transaction ID and the permanent
+key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence`
 in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck
@@ -806,6 +847,12 @@ Confirmed-operation history is exempt from ordinary timeline expiry. Authorized 
 
 `createReceiptService` reads immutable terminal result or failure, authenticated checkpoints, intents and attempts, and durable gate results. `deriveRunEvidenceReceipt` validates those authorities against the descriptor before composing a receipt. A settled transaction checkpoint without its required intent or proof schema refuses derivation. A terminal label, browser success message, typed transaction number, or log event alone cannot prove a write.
 
+A live probe can establish that the effect was already present before an attempt. That permanent
+observation has no run ID. When a transaction checkpoint reports this outcome without a run-owned
+intent or an explicit reuse link, the receipt binds the original input, cited checkpoints and gate
+answers to the transaction key. It requires exactly one matching observation for the same workflow,
+item, task and proof. Missing or ambiguous evidence stops the receipt. No write attempt is created.
+
 When a run settles a committed write as already present, its checkpoint output digest binds the original intent and confirmation publication IDs. The receipt reader follows that citation to recover the original completion kind after descriptor drift. A historical receipt that needs the citation refuses if it is missing or cannot be authenticated.
 
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
@@ -840,13 +887,26 @@ Risk 1 is a client that approves a person the review did not name. `src/dashboar
 
 ### UCPath termination and pending sweep
 
-`smart-hr-operation.ts` stages the wizard and restricts commit to the named irreversible controls. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+`smart-hr-operation.ts` stages the wizard and allows only Save and Submit at commit. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+
+The wizard checks the Employee ID input, record and effective date after lookup, before filling
+the form and at Submit. The input does not independently identify the resolved person. Job Summary
+and the saved transaction detail supply position evidence. No wizard position field is verified.
 
 The pending sweep is a separate transaction before filing. It admits only the observed complete eligible/protected set. Eligible rows are Pending or Pushed Back termination rows. The v2 key digests stable transaction ID, EID, action, status, date, and normalized name in both partitions.
 
-Prepare re-reads the set and uniquely joins eligible IDs to Transactions in Progress by verified row identity. Changed, extra, missing, or ambiguous rows refuse before selection and fencing. Verification proves selected IDs absent and protected rows unchanged. A validated empty-set no-op has a different key from a later nonempty set.
+Transactions in Progress has no verified stable ID that links a row to the transaction detail.
+Relay leaves every checkbox untouched and refuses Delete Selected. An empty eligible set can
+proceed only when no unclassified pending action remains. Existing sweep receipts still require selected IDs to be absent and protected rows
+unchanged. An empty set has a different key from a later nonempty set.
 
-Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, and admissible status. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
+Both synthetic Smart HR drivers refuse selection and Delete Selected. The operator must
+handle pending terminations in UCPath before starting again. Model tests supply independent
+grid IDs to exercise hypothetical preflight evidence. Recovery tests seed a historical sweep
+receipt without a Delete click. Saved verifies both receipts and finalizes Kuali after one
+submission. Not saved permits one more submission. An empty set needs only a read.
+
+Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 
 ### Kuali saved-effect proof
 

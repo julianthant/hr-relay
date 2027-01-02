@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { ONBOARDING_ROSTER_FIELDS, ONBOARDING_ROSTER_TYPE_ID } from "../../../../../src/models/workflows/onboarding/roster.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
-import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE } from "../../../../support/helpers/onboarding-journey-data.js";
+import { JOURNEY_HIRE_EMAIL, JOURNEY_NAMESAKE, JOURNEY_OTHER_PERSON } from "../../../../support/helpers/onboarding-journey-data.js";
 
 const TRANSACTION = "T009000001";
 const HIRE_ROW = [JOURNEY_HIRE_EMAIL, "Fixture Marie Hire", "Fix Hire", null, null];
@@ -111,5 +112,129 @@ describe("a hire the operator reviews before anything is filed", () => {
     assert.deepEqual(relay.stored.gateAnswers(relay.runId).map(answer => answer.answer), [{ decision: "new-hire", ruledOut: ["10800001", "10800002"] }]);
     assert.deepEqual(relay.stored.writes(), ["i9/create-profile", "i9/create-remote-record", "ucpath/create-hire"].map(task => ({ task, status: "committed", tries: 1 })));
     assert.deepEqual(await relay.rosterRows(), [[...HIRE_ROW.slice(0, 4), TRANSACTION]]);
+  }, 180_000);
+});
+
+type Relay = Awaited<ReturnType<typeof world.open>>;
+const profileCard = () => document.querySelector<HTMLFormElement>('[data-decision-state="parked"] form[aria-label="Did the I-9 profile save in I-9?"]');
+const correctedRow = [JOURNEY_HIRE_EMAIL, JOURNEY_OTHER_PERSON.name, null, null, null];
+const hireInput = (email: string) => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" });
+
+async function approveNewHire(relay: Relay) {
+  await relay.choose(reviewCard, /^Use existing employee$/u, "File as a new hire");
+  await relay.press(reviewCard, /^Confirm$/u);
+  await relay.press(confirmDialog, /^File new hire$/u);
+}
+
+async function selectRosterRow(relay: Relay, row: number) {
+  await relay.pick(rowCard, `People · Row ${String(row)}`);
+  await relay.press(rowCard, /^Confirm$/u);
+}
+
+async function loseSave(save: "hire" | "profile", duplicate = false) {
+  const relay = await startHire(duplicate ? [HIRE_ROW, correctedRow] : [HIRE_ROW]);
+  if (duplicate) await selectRosterRow(relay, 2);
+  relay.onboarding.loseNext(save);
+  await approveNewHire(relay);
+  await relay.waitingOnAnswer(relay.runId, "parked-write");
+  const [intent] = relay.stored.parkedWrites();
+  assert.ok(intent);
+  assert.equal(intent.task, save === "profile" ? "i9/create-profile" : "ucpath/create-hire");
+  assert.equal(relay.onboarding.saves(), 1);
+  return { ...relay, intent };
+}
+
+async function rerunHire(relay: Awaited<ReturnType<typeof loseSave>>) {
+  const before = relay.stored.runs();
+  await relay.show(relay.runId);
+  await relay.press(() => document.querySelector('[aria-label="Selected run logs"]'), /^More actions$/u);
+  const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+  await act(async () => { rerun.click(); });
+  await relay.press(confirmDialog, /^Next$/u);
+  await relay.press(confirmDialog, /^Start (?:live )?run$/u);
+  const next = await relay.waitFor(() => relay.stored.runs()[before.length], "the Rerun");
+  await relay.waitingOnAnswer(next.runId);
+  await relay.show(next.runId);
+  await selectRosterRow(relay, 3);
+  return next.runId;
+}
+
+async function startAnother(relay: Relay, email: string, name: string) {
+  const roster = await relay.importSpreadsheet({ name: "New roster", sheet: "People", fields: ONBOARDING_ROSTER_FIELDS, rows: [[email, name, null, null, null]] });
+  const runId = await relay.start("onboarding", hireInput(email), { workbookReferences: [roster] });
+  await relay.waitingOnAnswer(runId);
+  await relay.show(runId);
+  return runId;
+}
+
+describe("an I-9 profile that may already have saved", () => {
+  it("reads a queued Not saved answer and keeps the original attempt when the profile appears late", async () => {
+    const relay = await loseSave("profile");
+    const { runId, stored, onboarding, intent } = relay;
+    await relay.show(runId);
+    await relay.waitFor(profileCard, "the parked profile question");
+    const choices = await relay.choose(profileCard, /^Choose an answer$/u, "Mark as failed");
+    assert.deepEqual(choices, ["Saved in I-9", "Mark as failed"]);
+    await relay.answerNotSaved(runId);
+    await relay.waitFor(() => stored.parkedWrites().find(row => row.message.includes("will not submit it again")), "the empty I-9 search");
+    assert.deepEqual(stored.writes(), [{ task: intent.task, status: "parked", tries: 1 }]);
+    assert.equal(onboarding.saves(), 1);
+    onboarding.reveal();
+    await relay.answerNotSaved(runId);
+    await relay.waitFor(() => stored.parkedWrites().find(row => row.message.includes("cannot tell if this run saved it")), "the late match");
+    await relay.show(runId);
+    await relay.waitFor(profileCard, "the original question after the late match");
+    assert.equal(stored.parkedWrites()[0]?.writeIntentId, intent.writeIntentId);
+    assert.deepEqual(stored.writes(), [{ task: intent.task, status: "parked", tries: 1 }]);
+    assert.equal(stored.writeAttempts().length, 1);
+    assert.equal(onboarding.saves(), 1);
+  }, 180_000);
+
+  it("stops an already queued profile retry and still saves for another person", async () => {
+    const relay = await loseSave("profile");
+    const { stored, onboarding, intent, runId } = relay;
+    const attempts = stored.writeAttempts();
+    relay.restoreEarlierAbsence(intent.writeIntentId, "queued");
+    await relay.answerNotSaved(runId);
+    await relay.ends(runId, "failed");
+    assert.deepEqual(stored.failures().filter(row => row.runId === runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    assert.deepEqual(stored.writes(), [{ task: intent.task, status: "retryable", tries: 1 }]);
+    assert.deepEqual(stored.writeAttempts(), attempts);
+    assert.equal(onboarding.saves(), 1);
+    await relay.show(runId);
+    await relay.waitFor(() => document.body.textContent?.includes("This run may already have saved the I-9 profile.") || undefined, "this run's save");
+    assert.ok(document.body.textContent?.includes("Check I-9. Finish this onboarding by hand."));
+    assert.ok(!document.body.textContent?.includes("Open the earlier run"));
+    assert.ok(!buttonsIn(document).some(button => button.textContent === "Retry step"));
+    const other = await startAnother(relay, "another@example.test", JOURNEY_OTHER_PERSON.name);
+    await approveNewHire(relay);
+    await relay.ends(other, "done");
+    await relay.waitFor(answered(/new hire/u), "the other person's confirmed review");
+    assert.equal(onboarding.saves(), 2);
+    assert.deepEqual(stored.writes().filter(row => row.task === intent.task).map(row => row.status), ["retryable", "committed"]);
+  }, 180_000);
+
+  it.each([
+    ["profile", "Start"], ["profile", "Rerun"], ["hire", "Start"],
+  ] as const)("refuses a corrected profile after an earlier %s absence through %s", async (save, path) => {
+    const rerun = path === "Rerun";
+    const relay = await loseSave(save, rerun);
+    const { stored, onboarding, intent } = relay;
+    await relay.markFailed(relay.runId);
+    await relay.ends(relay.runId, "failed");
+    const next = rerun ? await rerunHire(relay) : await startAnother(relay, JOURNEY_HIRE_EMAIL, JOURNEY_OTHER_PERSON.name);
+    const review = await relay.waitFor(reviewCard, "the new hire review");
+    assert.ok(review.textContent?.includes("last Other, first Person"));
+    relay.restoreEarlierAbsence(intent.writeIntentId, "now");
+    const attempts = stored.writeAttempts();
+    await approveNewHire(relay);
+    await relay.ends(next, "failed");
+    assert.deepEqual(stored.failures().filter(row => row.runId === next).map(row => [row.nodeId, row.code]), [["i9-profile-save", "EARLIER_SAVE_UNRESOLVED"]]);
+    await relay.show(next);
+    await relay.waitFor(() => document.body.textContent?.includes("An earlier run may already have saved this record.") || undefined, "the earlier save warning");
+    assert.equal(onboarding.saves(), 1);
+    assert.deepEqual(stored.writeAttempts(), attempts);
+    assert.deepEqual(stored.writes().at(-1), { task: intent.task, status: "retryable", tries: 1 });
+    assert.ok(!buttonsIn(document).some(button => button.textContent === "Retry step"));
   }, 180_000);
 });

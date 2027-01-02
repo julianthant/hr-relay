@@ -1,7 +1,21 @@
 import { describe, expect, it, vi } from "vitest";
-import { nextReleaseTag, runRelease, waitForIdleDashboard, type ReleaseOperations } from "../../../scripts/release/release.js";
+import { nextReleaseTag, releaseFailureLine, runRelease, waitForIdleDashboard, type ReleaseOperations } from "../../../scripts/release/release.js";
 
 describe("release command", () => {
+  it("prints only safe storage codes for nested shutdown backup failures", () => {
+    const cause = new AggregateError([
+      new Error("release-backup-generation-mismatch"),
+      new AggregateError([new Error("backup-profile-binding-mismatch"), new Error("unsafe file /private/example")], "private record"),
+      new SyntaxError("private input"),
+    ], "release-matching-shutdown-backup-required");
+    const error = Object.assign(new Error("Keep production stopped for recovery.", { cause }), { name: "ProductionStoragePreflightError" });
+    const line = releaseFailureLine(error);
+    expect(line).toContain("release-backup-generation-mismatch");
+    expect(line).toContain("backup-profile-binding-mismatch");
+    expect(line).toContain("invalid-storage-json");
+    expect(line).not.toContain("private");
+  });
+
   it("uses the next same-day suffix, even after a tag was removed", () => {
     expect(nextReleaseTag("2026-11-22", ["v2026.11.21"])).toBe("v2026.11.22");
     expect(nextReleaseTag("2026-11-22", ["v2026.11.22"])).toBe("v2026.11.22.2");

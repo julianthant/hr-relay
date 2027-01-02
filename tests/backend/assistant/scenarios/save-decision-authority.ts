@@ -8,7 +8,7 @@ import { CommandAuditRecordSchema, CommandRequestSchema } from "../../../../src/
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { WriteAttemptRecordSchema, WriteIntentRecordSchema, deriveIdempotencyKeyDigest,
   deriveWriteAuthorityReason, deriveWriteBindingProofDigest, type WriteIntentRecord } from "../../../../src/rules/write-safety/write-safety.js";
-import { seedSeparationsRunAuthority } from "../../../support/fixtures/integration/separations-run-fixtures.js";
+import { seedFilingJobSkip, seedSeparationsRunAuthority } from "../../../support/fixtures/integration/separations-run-fixtures.js";
 import { SUBJECT_PROOF } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { TERMINATION_IDEMPOTENCY_KEY, TERMINATION_NODE,
   compositionNode, compositionQueuedRun } from "../../../support/helpers/separations-composition-fixtures.js";
@@ -45,6 +45,7 @@ export function parkedSaveFixture(at: string, options: Readonly<{ taskId?: strin
 export function seedParkedSave(database: AuthorityDatabase, path: string, fixture: ReturnType<typeof parkedSaveFixture>) {
   const { run, intent, writeAttempt } = fixture;
   seedSeparationsRunAuthority(database, path, run, undefined);
+  if (intent.taskId === "ucpath/create-termination") seedFilingJobSkip(path, run);
   using raw = new DatabaseSync(path);
   raw.exec("BEGIN IMMEDIATE");
   raw.prepare(`INSERT INTO write_intents

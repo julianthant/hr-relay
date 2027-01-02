@@ -17,6 +17,19 @@ export function editStoredProof(raw: DatabaseSync, trigger: string | undefined, 
   raw.exec("COMMIT");
 }
 
+export function withDamagedSave(raw: DatabaseSync, id: string, status: string, check: () => void) {
+  const row = raw.prepare("SELECT run_id, status, payload_json FROM write_intents WHERE id=?").get(id);
+  assert.ok(row && typeof row.run_id === "string" && typeof row.status === "string" && typeof row.payload_json === "string");
+  if (status === "owner") assert.equal(raw.prepare("UPDATE write_intents SET run_id=NULL WHERE id=?").run(id).changes, 1);
+  else assert.equal(raw.prepare("UPDATE write_intents SET status=?, payload_json='{}' WHERE id=?").run(status, id).changes, 1);
+  try {
+    check();
+  } finally {
+    editStoredProof(raw, "write_intents_no_retry", "UPDATE write_intents SET run_id=?, status=?, payload_json=? WHERE id=?",
+      [row.run_id, row.status, row.payload_json, id]);
+  }
+}
+
 export function shiftAuditedVersion(raw: DatabaseSync, commandId: string, by: 1 | -1) {
   editStoredProof(raw, "command_audits_immutable",
     "UPDATE command_audits SET payload_json=json_set(payload_json,'$.versionChanges[0].before',json_extract(payload_json,'$.versionChanges[0].before')+CAST(? AS INTEGER)) WHERE command_id=?",

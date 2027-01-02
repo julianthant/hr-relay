@@ -92,7 +92,7 @@ describe("workflow definition public equivalence characterization", () => {
     }).toEqual({
   "descriptor": {
     "id": "person-lookup",
-    "version": 4,
+    "version": 5,
     "code": "pl",
     "label": "Person Lookup",
     "summary": "Searches or matches one person in UCPath, cross-checks CRM, and reads employment status and selected CRM dates.",
