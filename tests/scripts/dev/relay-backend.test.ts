@@ -21,7 +21,7 @@ it("reports public failure reasons without exposing arbitrary error text", () =>
   assert.equal(relayFailureReason(new Error("private-password-value")).includes("private-password-value"), false);
 });
 
-it("limits backend causes to known names, codes and whole Relay messages", () => {
+it("limits backend causes to known names, codes and fixed Relay codes without their paths", () => {
   const inner = Object.assign(new Error("fixed-layout-directory-unsafe"), { code: "EPERM" });
   const outer = Object.assign(new Error("private-password-value", { cause: inner }), { name: "PrivateAccount", code: "PRIVATE_TOKEN" });
   inner.cause = outer;
@@ -33,7 +33,7 @@ it("limits backend causes to known names, codes and whole Relay messages", () =>
   assert.equal(relayBackendFailure(deep).causes?.length, 4);
   const wrapped = Object.assign(new Error("private path", { cause: new Error("fixed-layout-directory-unsafe: private path") }),
     { code: "STORAGE_FIXED_LAYOUT_REFUSED" });
-  assert.deepEqual(relayBackendFailure(wrapped).causes, [{ name: "Error", code: wrapped.code }, { name: "Error" }]);
+  assert.deepEqual(relayBackendFailure(wrapped).causes, [{ name: "Error", code: wrapped.code }, { name: "Error", message: "fixed-layout-directory-unsafe" }]);
 });
 
 it("distinguishes display and private directory failures without copying command output or paths", () => {

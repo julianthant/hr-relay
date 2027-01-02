@@ -67,7 +67,7 @@ export function relayBackendFailure(error: unknown) {
     seen.add(cause);
     const name = BackendCauseSchema.shape.name.safeParse(cause.name).data ?? "Error";
     const code = BackendCauseSchema.shape.code.safeParse("code" in cause ? cause.code : undefined).data;
-    const message = BackendCauseSchema.shape.message.safeParse(cause.message).data;
+    const message = BackendCauseSchema.shape.message.safeParse(cause.message.split(":", 1)[0]).data;
     const detail = backendCauseDetail(cause);
     causes.push({ name, ...(code !== undefined && { code }), ...(message && { message }), ...(detail && { detail }) });
     cause = cause.cause;
