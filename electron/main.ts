@@ -151,7 +151,8 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     showFailure("The backend control channel disconnected.");
   });
   child.once("error", error => {
-    if (child.pid === undefined) { backend = undefined; unpin(); log.end("backend spawn failed\n"); }
+    if (child.pid === undefined) { backend = undefined; unpin(); }
+    if (child.pid === undefined) log.end("backend spawn failed\n");
     else log.write("backend process error\n");
     showFailure(`The backend could not start: ${error.message}`);
   });
@@ -159,7 +160,6 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     clearTimeout(forceTimer);
     desktop?.stop();
     const cleanupFailure = reconcileBackendExit(child, job);
-    if (cleanupFailure) failure = cleanupFailure;
     for (const failure of closureFailures) log.write(`${JSON.stringify(failure)}\n`);
     log.write(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     child.once("close", () => { log.end(); });
@@ -171,7 +171,7 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     }
     const stopFailed = stopping;
     stopping = false;
-    showFailure(failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
+    showFailure(cleanupFailure ?? failure ?? (stopFailed ? "The backend did not stop cleanly." : ready ? "The backend stopped unexpectedly." : "The backend could not start."));
   });
   if (spawnError !== undefined) child.emit("error", spawnError);
 }
