@@ -11,7 +11,7 @@ import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistan
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
-import { ASSISTANT_FAILURES, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
 import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { READ_ONLY_REASONS } from "../../../../src/dashboard/state/dashboard-access-model.js";
@@ -180,6 +180,103 @@ it("keeps History through a refused selection and recovery, then saves New chat 
       traffic.readback.resolve();
       traffic.late.resolve();
     });
+  }
+});
+
+function holdPreferenceAnswer() {
+  const send = globalThis.fetch;
+  const submits: string[] = [];
+  const decoded: { ok: boolean; valid: boolean }[] = [];
+  const answer = Promise.withResolvers<void>();
+  const gate = { armed: false, asked: 0, held: false };
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    if (init?.method === "POST" && /^\/api\/v1\/(?:commands|start-plans|assistant\/(?!history$))/u.test(pathname)) {
+      submits.push(pathname);
+      throw Error("Unexpected submit");
+    }
+    const expected = gate.armed && pathname === "/api/v1/assistant/model-preference" && ++gate.asked === 1;
+    const response = await send(input, init);
+    if (!expected) return response;
+    const body: unknown = await response.json();
+    response.json = async () => {
+      await answer.promise;
+      decoded.push({ ok: response.ok, valid: AssistantModelPreferenceViewSchema.safeParse(body).success });
+      return body;
+    };
+    gate.held = true;
+    return response;
+  });
+  return { gate, submits, decoded, answer };
+}
+
+it("shows no completion on the launcher after leaving a chat that still waits for its answer", async () => {
+  const relay = await world.open("assistant-models");
+  const { client, waitFor, press } = relay;
+  assert.equal((await client.readProfileSession()).state, "active");
+  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantHistoryWrite === "function");
+  const assistantHistory = client.assistantHistory.bind(client);
+  const other = randomUUID();
+  for (const [conversationId, title] of [[other, "Travel forms"], [CHAT, "Filed forms"]] as const) {
+    assert.equal((await client.assistantHistoryWrite({ operation: "create", conversationId, title })).state, "saved");
+  }
+  const panel = () => document.querySelector("#hub-shell-assistant:not([hidden])");
+  const ready = (title: string) => waitFor(() => {
+    const chat = panel()?.querySelector("[data-hub-assistant-slot]:not([hidden])");
+    return chat?.querySelector(".hub-chat-title")?.textContent === title ? chat.querySelector("#hub-model-trigger:enabled") : undefined;
+  }, `${title} with an enabled composer`);
+  const launcher = () => document.querySelector("[data-assistant-launcher]");
+  const mark = () => {
+    const icon = launcher()?.querySelector("svg");
+    return icon ? icon.getAttribute("data-state") ?? "idle" : "missing";
+  };
+  const marks = ["thinking"];
+  const observer = new MutationObserver(() => {
+    const next = mark();
+    if (next !== marks.at(-1)) marks.push(next);
+  });
+  const traffic = holdPreferenceAnswer();
+  try {
+    await relay.show();
+    await press(() => document.querySelector("[data-startup-loading]") ? null : document, /^Assistant$/u);
+    await ready("Filed forms");
+    const button = launcher(), field = panel()?.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(button && field);
+    assert.equal(mark(), "idle");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, ASSISTANT_MODEL_COMMAND);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    traffic.gate.armed = true;
+    await press(panel, /^Send message$/u);
+    await waitFor(() => traffic.gate.held || undefined, "the held model preference answer");
+    assert.equal(mark(), "thinking");
+    observer.observe(button, { attributes: true, attributeFilter: ["data-state"], childList: true, subtree: true });
+
+    await press(panel, /^History$/u);
+    await press(() => panel()?.querySelector(".hub-history") ?? null, /^Travel forms/u);
+    await ready("Travel forms");
+    await press(panel, /^Close assistant$/u);
+    assert.equal(button.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(marks, ["thinking", "idle"], "the launcher goes from thinking straight to idle for the other chat");
+
+    assert.deepEqual(traffic.decoded, []);
+    await act(async () => traffic.answer.resolve());
+    await waitFor(() => traffic.decoded.length > 0 || undefined, "the late model preference answer to be read");
+    await act(async () => undefined);
+    assert.deepEqual(traffic.decoded, [{ ok: true, valid: true }]);
+    assert.equal(traffic.gate.asked, 1);
+    assert.ok(launcher() === button, "the observed launcher is still the one on screen");
+    assert.equal(mark(), "idle");
+    assert.deepEqual(marks, ["thinking", "idle"], "the late answer leaves the launcher idle");
+    assert.equal((await assistantHistory()).selectedId, other);
+    assert.deepEqual(traffic.submits, []);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    observer.disconnect();
+    await act(async () => traffic.answer.resolve());
   }
 });
 
