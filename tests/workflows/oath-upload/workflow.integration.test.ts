@@ -37,7 +37,8 @@ function foundInquiry(recheck: "found" | "mismatched", saved: InquiryTarget) {
   const ticketNumber = "HRC0000001";
   const sha256 = recheck === "mismatched" ? "1".repeat(64) : saved.document.sha256;
   const { bytes, mediaType } = saved.document;
-  return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: "Fixture Example", checkedAt: OATH_PROFILE.observedAt, ticketNumber, attachment: { bytes, mediaType, sha256, fileName: saved.fileName, ticketNumber } });
+  return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: "Fixture Example", checkedAt: OATH_PROFILE.observedAt,
+    ticketNumber, attachment: { bytes, mediaType, sha256, fileName: saved.fileName, ticketNumber } });
 }
 
 function approveReview({ canonical }: Fixture, review: Pick<Fixture, "command" | "approval">) {

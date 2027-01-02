@@ -130,7 +130,8 @@ export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord
   const declaration = records.of(run.envelope.workflow);
   const checked = inquiryCheck(run, receipt, () => evidence.result);
   const actions: ActionFact[] = checked !== undefined ? [{ suffix: "staff-check", outcome: "checked-by-staff",
-    action: { system: "servicenow", completion: "upload-verify", at: checked.at, staffCheck: checked.label } }] : recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
+    action: { system: "servicenow", completion: "upload-verify", at: checked.at, staffCheck: checked.label } }]
+    : recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
   const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, evidence);
   const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
     parentRunId: parent?.runId ?? null, ...(retryOf === undefined ? {} : { retryOfRunId: retryOf }),

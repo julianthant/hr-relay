@@ -53,7 +53,8 @@ afterAll(async () => {
 const SECTION_SCHEMA_NAME = "RunDetailSectionResponseSchema";
 
 const PARKED_WRITE_ACTIONS = "src/backend/runs/queries/run-detail/parked-write-actions.ts";
-const DESCRIPTOR_PRODUCERS = ["src/backend/runs/queries/run-detail/gate-park.ts", PARKED_WRITE_ACTIONS, "src/backend/runs/workbooks.ts"];
+const SECTION_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail/gate-park.ts";
+const WORKBOOK_DESCRIPTOR_PRODUCER = "src/backend/runs/workbooks.ts";
 const CHILD_RETRY_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail.ts";
 const API_ROUTES_FILE = "src/backend/transports/http/routes/api.ts";
 const CLIENT_ROOTS = ["src/dashboard/client"];
@@ -67,7 +68,9 @@ async function scannedAndSavedReferences() {
 function projectedCommands() {
   return new Set<string>([
     ...projectedRowCommands(),
-    ...DESCRIPTOR_PRODUCERS.flatMap(path => projectedCommandKeys(readFileSync(join(REPO_ROOT, path), "utf8"))),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, SECTION_DESCRIPTOR_PRODUCER), "utf8")),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, PARKED_WRITE_ACTIONS), "utf8")),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, WORKBOOK_DESCRIPTOR_PRODUCER), "utf8")),
   ]);
 }
 
@@ -272,7 +275,7 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
       if (key === "archive" || projected.has(key) || RETAINED_UNPROJECTED_ACTIONS.has(key)) continue;
       problems.push(
         `ActionCommandKeySchema names "${key}" and nothing projects it — not queueRowActions over any `
-        + `status, and no descriptor literal in ${DESCRIPTOR_PRODUCERS.join(", ")}. A served key nothing `
+        + `status, and no descriptor literal in ${SECTION_DESCRIPTOR_PRODUCER}, ${PARKED_WRITE_ACTIONS}, ${WORKBOOK_DESCRIPTOR_PRODUCER}. A served key nothing `
         + "projects is a control no surface can draw: either project it or retire it from the vocabulary",
       );
     }
