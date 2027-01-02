@@ -1,3 +1,7 @@
+import { CollectionArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../rules/validation/sha256.js";
+import { crmArchiveManifest, isCrmArchive } from "../../storage/artifacts/artifact-sink.js";
 import { containsDryRunSample } from "../../../models/workflow/dry-run.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
@@ -20,15 +24,14 @@ const LEVEL_MAP = { error: "error", warn: "warning", waiting: "warning", step: "
 export type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
   { value: string }> & { point: ObservedDataPointWire };
 
-function historicalDisplayField(direction: "read" | "write", label: string, field: string): ObservedOperatorField {
-  const value = "Unavailable for this historical run";
+function unavailableDisplayField(direction: "read" | "write", label: string, field: string, value = "Unavailable for this historical run"): ObservedOperatorField {
   return { direction, label, value, point: { direction, field, values: [{ key: field, value,
     state: "allowed", classification: "safe-diagnostic", transform: "allow" }] } };
 }
 
 export function observedFieldsForLogs({ event, producer }: ObservationScan, historical: boolean): readonly ObservedOperatorField[] {
   if (producer.presentationUnavailable) {
-    return event.points.slice(0, 1).map(point => historicalDisplayField(point.direction, "Historical observation", point.field));
+    return event.points.slice(0, 1).map(point => unavailableDisplayField(point.direction, "Historical observation", point.field));
   }
   return projectObservedOperatorFields(event, producer.operatorFields, historical);
 }
@@ -54,7 +57,7 @@ function fieldsAtPath(event: Observation, point: ObservedDataPointWire, value: D
   return values.flatMap<{ order: readonly number[]; field: ObservedOperatorField }>(({ observed, order, address }) => {
     if (typeof observed !== "string" && typeof observed !== "number" && typeof observed !== "boolean") return [];
     if (value.state === "allowed" && field.display !== undefined && historical) {
-      return [{ order, field: historicalDisplayField(point.direction, field.label, field.fieldPath) }];
+      return [{ order, field: unavailableDisplayField(point.direction, field.label, field.fieldPath) }];
     }
     const text = displayValue(value, field, observed);
     const pointAddress = [...(value.key === point.field ? [] : value.key.slice(point.field.length + 1).split(".")), ...address];
@@ -168,6 +171,65 @@ function spanRow(entry: ObservationScan | Extract<RunLogScanEntry, { kind: "tran
 
 export function observationRowOf(entry: ObservationScan, sequence: number) {
   return { kind: "observed" as const, ...spanRow(entry, sequence), points: entry.event.points };
+}
+
+function matchesManifest(artifact: ArtifactRef, files: unknown) {
+  const bytes = canonicalJsonStringify({ files });
+  return artifact.sha256 === sha256Hex(bytes) && artifact.bytes === Buffer.byteLength(bytes);
+}
+
+function archivePublication(deps: RunDetailQueryDeps, runId: string) {
+  const sinkId = `documents-file-${runId}`;
+  const file = deps.canonical?.database.authority.generatedArtifacts.get(`sink:${sinkId}`);
+  if (file?.sinkId !== sinkId || file.state !== "ready" || file.historyCoverage !== "complete"
+    || file.prepared !== null || file.updates.length !== 1 || file.versions.length !== 1) return undefined;
+  const update = file.updates[0]?.record;
+  const version = file.versions[0];
+  if (update?.sourceRunId !== runId || update.sourceNodeId !== "worksheet-archives" || !isCrmArchive(update)
+    || update.state !== "projected" || version?.state !== "verified" || file.head?.generation !== 1
+    || file.head.lastOutboxId !== update.outboxId || file.head.projectedAt !== update.projectedAt) return undefined;
+  return { collection: CollectionArtifactOutputSchema.parse(update.payload.value), published: version.artifact, mediaType: file.mediaType };
+}
+
+function publishedArchivePaths(deps: RunDetailQueryDeps, runId: string) {
+  const publication = archivePublication(deps, runId);
+  if (publication === undefined) return undefined;
+  const { collection, published, mediaType } = publication;
+  const { artifact, files } = collection;
+  if (files.some(member => member.artifact.mediaType !== "application/zip") || !matchesManifest(artifact, files)
+    || published.mediaType !== artifact.mediaType || mediaType !== artifact.mediaType) return undefined;
+  const original = canonicalJsonStringify(published) === canonicalJsonStringify(artifact);
+  const destinations = original ? files : crmArchiveManifest(runId, collection).files;
+  if (!matchesManifest(published, destinations)) return undefined;
+  return new Map(files.map((file, index) => [file.relativePath, destinations[index].relativePath]));
+}
+
+function ownedArchiveField(field: ObservedOperatorField, event: Observation) {
+  const origin = field.causal?.origin;
+  const value = field.point.values[0];
+  return value?.state === "allowed" && value.value === field.value && origin !== undefined
+    && origin.runId === event.runId && origin.spanPath === event.spanPath && origin.attempt === event.attempt
+    && origin.nodeId === event.nodeId && origin.taskId === event.taskId && origin.field === "worksheets"
+    && nodeIdOfTaskSpanPath(event.spanPath) === event.nodeId;
+}
+
+export function archiveFields(deps: RunDetailQueryDeps, authority: RunRecord, event: Observation, fields: readonly ObservedOperatorField[]) {
+  if (event.workflow !== "crm-doc-download" || event.nodeId !== "worksheet-archives"
+    || event.taskId !== "workflow:crm-doc-download/read-worksheet-archives") return fields;
+  const { lifecycle, envelope } = authority;
+  const done = lifecycle.state === "terminal" && lifecycle.outcome === "done" && !envelope.dryRun;
+  const paths = done && event.attempt === envelope.attempt ? publishedArchivePaths(deps, envelope.runId) : undefined;
+  return fields.flatMap<ObservedOperatorField>(field => {
+    if (field.point.field !== "worksheets.relativePath") return [field];
+    if (!done) return [];
+    const label = "Archive path in Documents";
+    const path = paths?.get(field.value);
+    const value = field.point.values[0];
+    if (path === undefined || value?.state !== "allowed" || !ownedArchiveField(field, event)) {
+      return [unavailableDisplayField(field.direction, label, field.point.field, "Destination unavailable")];
+    }
+    return [{ ...field, label, value: path, point: { ...field.point, values: [{ ...value, value: path }] } }];
+  });
 }
 
 export function logRowOf(entry: RunLogScanEntry, sequence: number,
