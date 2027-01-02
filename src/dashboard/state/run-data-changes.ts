@@ -20,15 +20,19 @@ export const keptActivityRanges = createKeptResults<{
 
 type ChangeListener = (touched: ReadonlySet<string>, version: number) => void;
 
+type DayCounts = ReadonlyMap<string, number>;
+
+export const HELD_MONTHS_LIMIT = 12;
+
 interface Changes {
   seq: number;
-  counts: Map<string, number> | undefined;
+  readonly months: Map<string, DayCounts>;
   readonly listeners: Set<ChangeListener>;
 }
 const changes = new WeakMap<object, Changes>();
 const stateFor = (client: object): Changes => {
   let held = changes.get(client);
-  if (held === undefined) { held = { seq: 0, counts: undefined, listeners: new Set() }; changes.set(client, held); }
+  if (held === undefined) { held = { seq: 0, months: new Map(), listeners: new Set() }; changes.set(client, held); }
   return held;
 };
 
@@ -50,19 +54,36 @@ function queueRunsChanged(before: QueueRows, next: QueueRows): boolean {
   return false;
 }
 
-function changedCountDays(held: ReadonlyMap<string, number>, counts: ReadonlyMap<string, number>): string[] {
+function changedCountDays(held: DayCounts, counts: DayCounts): string[] {
   return [...new Set([...held.keys(), ...counts.keys()])].filter(day => held.get(day) !== counts.get(day));
+}
+
+function everyDayOf(month: string): string[] {
+  const end = new Date(`${month}-01T00:00:00.000Z`);
+  end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  return Array.from({ length: end.getUTCDate() }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
+}
+
+function holdMonthCounts(months: Map<string, DayCounts>, { day, monthCounts }: DashboardDayWire): string[] {
+  const month = day.slice(0, 7);
+  const counts = new Map<string, number>(monthCounts.map(row => [row.day, row.count]));
+  const held = months.get(month);
+  const first = months.size === 0;
+  months.delete(month);
+  months.set(month, counts);
+  for (const oldest of months.keys()) {
+    if (months.size <= HELD_MONTHS_LIMIT) break;
+    months.delete(oldest);
+  }
+  if (held !== undefined) return changedCountDays(held, counts);
+  return first ? [] : everyDayOf(month);
 }
 
 export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
   const state = stateFor(client);
   const touched = new Set<string>();
   if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
-  if (monthCounts === "ready") {
-    const counts = new Map<string, number>(frame.monthCounts.map(row => [row.day, row.count]));
-    if (state.counts !== undefined) for (const day of changedCountDays(state.counts, counts)) touched.add(day);
-    state.counts = counts;
-  }
+  if (monthCounts === "ready") for (const day of holdMonthCounts(state.months, frame)) touched.add(day);
   if (touched.size === 0) return;
   const version = ++state.seq;
   keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });
