@@ -127,7 +127,10 @@ it.each([
   const { hub, opening, selected, complete, push, reopened } = stream;
   const { connected, day, subscription, snapshots, shown, decisions, close } = observeSave(hub, resume);
   try {
-    if (resume) { await day.promise; subscription.select(run); }
+    if (resume) {
+      await day.promise;
+      subscription.select(run);
+    }
     assert.equal(await connected.promise, resume);
     push(1, saveBody(1, !answered));
     push(2, saveBody(2, answered));
