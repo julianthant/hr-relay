@@ -1,13 +1,124 @@
 import assert from "node:assert/strict";
+import { readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { it, vi } from "vitest";
 import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
 import * as backendEntry from "../../../../src/backend/app/host/backend-entry.js";
 import { serializeErrorCauses } from "../../../../src/models/failures/error-origins.js";
+import { type RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { withPrivateFileLock } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import { createBoundProfileFixture, openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
+
+function interruptFinalRelease(lock: string) {
+  const preload = `
+    import fs from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    const unlink = fs.unlinkSync;
+    fs.unlinkSync = path => {
+      if (path !== ${JSON.stringify(lock)}) return unlink(path);
+      const bytes = fs.readFileSync(path);
+      fs.renameSync(path, path + ".original");
+      fs.writeFileSync(path, bytes, { flag: "wx", mode: 0o600 });
+      fs.writeFileSync(path + ".target", String(fs.statSync(path, { bigint: true }).ino));
+      process.exit(1);
+    };
+    syncBuiltinESMExports();
+  `;
+  const argv = backendEntry.workerExecArgv();
+  return vi.spyOn(backendEntry, "workerExecArgv").mockReturnValueOnce([
+    ...argv, "--import", `data:text/javascript,${encodeURIComponent(preload)}`,
+  ]);
+}
+
+async function probeParentGuard(control: string, name: string, closed: Promise<void>) {
+  await withPrivateFileLock(control, name, async held => {
+    held.assertHeld();
+    await closed;
+    assert.throws(() => held.assertHeld(), /operation has ended/u);
+  });
+}
+
+function observeAdmission(lifetime: RuntimeLifetimeLock, control: string, name: string) {
+  const observe = lifetime.observeOwnedChildClosure.bind(lifetime);
+  const messages: unknown[] = [];
+  let proof: Promise<PromiseSettledResult<void>[]> | undefined;
+  const owned = vi.spyOn(lifetime, "observeOwnedChildClosure").mockImplementation(child => {
+    observe(child);
+    const send = vi.spyOn(child, "send");
+    const closed = new Promise<void>(resolve => {
+      child.once("close", () => {
+        for (const [message] of send.mock.calls) messages.push(message);
+        send.mockRestore();
+        resolve();
+      });
+    });
+    child.prependOnceListener("message", () => {
+      proof = Promise.allSettled([probeParentGuard(control, name, closed)]);
+    });
+  });
+  return {
+    owned,
+    messages,
+    async assertExpired() {
+      assert.ok(proof);
+      const [result] = await proof;
+      if (result.status === "rejected") {
+        assert.ok(result.reason instanceof Error);
+        throw result.reason;
+      }
+    },
+  };
+}
+
+it("exposes early parent guard expiry and preserves a same-byte replacement at helper release", async () => {
+  const f = await openBoundDatabaseFixture("health-release", systemClock, {
+    profileFixture: () => createBoundProfileFixture({ sharedMachine: true }),
+  });
+  try {
+    const { admission, lifetime } = f.profile;
+    const store = storeOwner(admission, admission.profileBinding.profileId);
+    const name = `stopped-store-${store.binding.profileId}.lock`;
+    const lock = join(store.control, name);
+    using _loader = interruptFinalRelease(lock);
+    using closed = vi.spyOn(lifetime, "assertOwnedChildClosed");
+    const observation = observeAdmission(lifetime, store.control, name);
+    using owned = observation.owned;
+    const before = f.database.changeKey();
+    const at = systemClock.now().toISOString();
+    const ready = vi.fn();
+    await assert.rejects(f.database.dashboard.writeNotificationHealth([
+      { concern: "disk-space", active: true, occurrence: 1, observedAt: at, createdAt: at, samples: [] },
+    ], undefined, undefined, ready), (error: unknown) => {
+      assert.ok(hasUnprovedSourceClosure(error));
+      assert.ok(error instanceof AggregateError);
+      const failures: readonly unknown[] = error.errors;
+      assert.deepEqual(failures.map(failure => failure instanceof Error ? failure.message : undefined),
+        ["witness-write-admission-release-unproved", "witness-write-admission-exited"]);
+      return true;
+    });
+    assert.equal(owned.mock.calls.length, 1);
+    const child = owned.mock.calls[0][0];
+    assert.equal(child.exitCode, 1);
+    assert.equal(closed.mock.calls.length, 1);
+    assert.ok(closed.mock.calls[0][0] === child);
+    await observation.assertExpired();
+    assert.deepEqual(observation.messages, [{ kind: "admit", profileId: store.binding.profileId }]);
+    assert.equal(ready.mock.calls.length, 0);
+    assert.deepEqual(f.database.changeKey(), before);
+    assert.equal(f.database.authority.notificationHealth.get("disk-space"), undefined);
+    assert.deepEqual(readFileSync(lock), readFileSync(lock + ".original"));
+    const replacement = statSync(lock, { bigint: true });
+    assert.notEqual(replacement.ino, statSync(lock + ".original", { bigint: true }).ino);
+    assert.equal(String(replacement.ino), readFileSync(lock + ".target", "utf8"));
+  } finally {
+    await f.close();
+  }
+});
 
 it.each(["first", "last"])("settles both writes when the dashboard commits %s", async order => {
   const f = await openBoundDatabaseFixture("health-writer", systemClock, {

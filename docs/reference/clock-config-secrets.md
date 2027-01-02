@@ -1068,6 +1068,12 @@ it checks enrollment, the authenticated witness, the absence of a pending transi
 the live generation and schema before marking the failure proved. Only a successful health pass
 allows another recovery. A timeout, failed closure, missing proof or second consecutive
 admission exit blocks health writes and leaves shutdown uncertain.
+
+The private lock ends when its callback returns, even if the returned promise is still pending.
+The lock owner checks the file identity and bytes before release. The unlink operation uses
+the path, so it can target a replacement installed after the final check. The observer leaves
+a surviving lock in place even if its bytes match and the worker has closed.
+
 The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
 For a runtime control refusal, the dashboard shutdown report keeps the fixed `runtime-control`
