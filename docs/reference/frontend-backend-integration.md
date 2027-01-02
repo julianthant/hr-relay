@@ -124,10 +124,8 @@ The product uses the served producers.
 Installed and sample bootstrap share the workflow catalog. Each entry requires `start.launchModes`.
 It reports live support, preview only with the reason and stop point, or an unverified mode that
 blocks both choices. A named live input mode applies only when every entry qualifies. Workbook
-readiness and the sample restriction remain independent. Without an inquiry receipt reader, Oath Upload
-reports preview only and stops before signer Save and inquiry submission. With a reader it supports
-live and dry runs. Direct Oath Signature starts remain available in either case. The server checks
-the requested mode again before starting work.
+readiness and the sample restriction remain independent. The server checks the requested mode again
+before starting work.
 
 `WorkflowComposition.sources` controls workflow presentation. The test harness injects sample
 Logs, inbox and search through `harness`, and sample Sessions through `sessionsHarness`.

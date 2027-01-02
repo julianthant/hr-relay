@@ -421,9 +421,7 @@ Creation, recovery, worker admission and execution check the actual input again.
 request never becomes a dry run. Readiness, permissions and write verification still apply.
 
 New Hire stops before saving a new I-9 profile. Live Onboarding requires every input to select Rehire
-and the declared skip to match the exact remote creation node and commit. Without an inquiry
-receipt reader, Oath Upload stops before signer Save and inquiry submission. Standalone Oath
-Signature does not require that reader.
+and the declared skip to match the exact remote creation node and commit.
 
 A delegated child with no transaction inherits `dryRun: true` and executes its normal read-only
 graph, including its gates and nested delegation. It returns the normal typed observational result

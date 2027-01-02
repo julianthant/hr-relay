@@ -599,7 +599,7 @@ an expired plan keeps its own message.
 
 Start and Rerun read `workflows[].start.launchModes`. For a preview-only workflow, Input and Steps show the reason and stop point once.
 At Start the same line sits beside Dry run and describes the switch to screen readers. New Hire stops before saving an I-9 profile or submitting a hire. Onboarding can start live
-when every submitted row is a Rehire. Without an inquiry receipt reader, Oath Upload stops before signer Save and inquiry submission.
+when every submitted row is a Rehire.
 Dry run stays off until the operator turns it on. A blocked action reads Start run. A Rerun keeps the original mode, including in one click.
 On the installed dashboard, a held Start says “Turn on Dry run to start” in the footer until Dry run is on.
 A held live Rerun says “Use Start run for a dry run” there. Input, step and expired-plan messages take priority.

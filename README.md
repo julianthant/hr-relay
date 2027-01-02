@@ -36,11 +36,11 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
-| Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |
+| Oath Upload | Reads a scanned oath PDF, waits for my review, saves each approved signer's date in UCPath, then files the PDF in one ServiceNow inquiry that I check | In review |
 | More to come | New workflows are on the way | Planned |
 
 "Running" means I use it for real work today. "In review" means it is built and waiting on a full
-dry run against the real systems and my sign-off. "Dry run only" means live runs are held. The
+dry run against the real systems and my sign-off. The
 [workflows page](docs/product/workflows.md) explains how each one works.
 
 ## How it works

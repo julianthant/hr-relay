@@ -16,22 +16,30 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
-| Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
+| Oath Upload | Reads a scanned oath PDF, waits for my review, saves each approved signer's date in UCPath, then files the PDF in one ServiceNow inquiry that I check | CRM, UCPath, ServiceNow | In review |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
 
 "Running" means I use it for real work today. "In review" means the workflow is built and on the
 dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
-touches real records. "Dry run only" means the dashboard offers it, but Relay refuses every live
-start. "Built" means the code is there and the dashboard does not offer it yet.
+touches real records. "Built" means the code is there and the dashboard does not offer it yet.
 
-Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
-together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,
-so no signer is saved in UCPath while it stands. The
-[write-safety reference](../reference/write-safety.md#not-built-yet) owns that prerequisite. A dry
-run stops after the signer previews, before opening ServiceNow or preparing the inquiry. It saves
-no signature dates in UCPath. Every approved signer must finish with a matching result before the
-inquiry. A failed, skipped or pending signer stops the run, and no option bypasses that check.
-Filing the PDF on its own, without the signer runs, is not built.
+A live Oath Upload saves and checks each approved signer's date in UCPath the way Oath Signature
+does. Every approved signer must finish with a matching result before the inquiry. A failed,
+skipped or pending signer stops the run, and no option bypasses that check. Relay then fills the
+ServiceNow inquiry, attaches the reviewed PDF and submits it once.
+
+Relay cannot read a filed ticket or its PDF back. After Submit the run waits for me, names the PDF
+and asks me to check the ticket in ServiceNow:
+
+- When the ticket is there with its PDF, I enter its HRC number. The run finishes and every screen,
+  receipt and export shows it as checked by staff, with the ticket number, my name and the time.
+  Relay never calls it verified.
+- When the ticket is missing or wrong, I mark the run as failed and file the inquiry by hand.
+
+Relay never submits the same PDF twice on its own, including after a lost reply or a restart. The
+[write-safety reference](../reference/write-safety.md#oath-upload-servicenow-inquiry) owns these
+rules. A dry run stops after the signer previews, before opening ServiceNow. It saves no signature
+dates in UCPath. Filing the PDF on its own, without the signer runs, is not built.
 
 More workflows are coming. Each one starts as an HR task I do by hand often enough to be worth
 automating.
