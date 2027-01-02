@@ -750,11 +750,11 @@ refusal with removal as the remedy. Other migrated names receive the Settings re
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
-Windows development children, profile npm installs and browser launchers use `windowsJobEnvironment`
+Windows development children, profile npm installs, browser launchers and the backup process reader use `windowsJobEnvironment`
 to remove every spelling of `NODE_OPTIONS` before Node can run a preload ahead of job assignment.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
-direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths
+direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. The backup process reader also receives it, because PowerShell keeps its module cache there. Workers receive the admitted workspace over genuine IPC. Config paths
 supplied with an admitted state/artifact pair are derived from that pair without resolving host
 workspace authority again; source asset paths remain repository-owned.
 

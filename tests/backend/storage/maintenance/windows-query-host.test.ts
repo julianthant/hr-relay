@@ -7,7 +7,7 @@ import { watchQueryPhase } from "../../../support/helpers/windows-runtime-job.js
 import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
 
 const worker = Object.assign(new EventEmitter(), {
-  start: vi.fn<(ready: Int32Array) => void>(),
+  start: vi.fn<(ready: Int32Array, env: NodeJS.ProcessEnv) => void>(),
   postMessage: vi.fn(),
   terminate: vi.fn(async () => 1),
 });
@@ -15,8 +15,8 @@ const worker = Object.assign(new EventEmitter(), {
 vi.mock("node:worker_threads", async importOriginal => ({
   ...await importOriginal<typeof import("node:worker_threads")>(),
   Worker: class {
-    constructor(_path: URL, options: { workerData: Int32Array }) {
-      worker.start(options.workerData);
+    constructor(_path: URL, options: { workerData: Int32Array; env: NodeJS.ProcessEnv }) {
+      worker.start(options.workerData, options.env);
       return worker;
     }
   },
@@ -38,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
   worker.removeAllListeners();
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -61,6 +62,15 @@ it("starts one reader on demand with separate waits for compilation and each que
   expect(worker.postMessage).toHaveBeenCalledTimes(3);
   expect(worker.postMessage).toHaveBeenLastCalledWith("close");
   assert.equal(vi.getTimerCount(), 0);
+});
+
+it("gives the reader the Windows user folder without inherited Node options", async () => {
+  vi.stubEnv("LOCALAPPDATA", "synthetic-local-app-data");
+  vi.stubEnv("NODE_OPTIONS", "--no-warnings");
+  await withWindowsQueryHost(async () => windowsCommandState("root", "volume"));
+  const environment = worker.start.mock.calls[0]?.[1];
+  assert.equal(environment?.LOCALAPPDATA, "synthetic-local-app-data");
+  assert.equal(environment?.NODE_OPTIONS, undefined);
 });
 
 it.each(["55", "timeout", "spawn"])("refuses the first query at startup stage %s without sending it", async stage => {

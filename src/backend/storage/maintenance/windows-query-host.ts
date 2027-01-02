@@ -1,7 +1,7 @@
 import { channel } from "node:diagnostics_channel";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import { z } from "zod";
-import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
+import { windowsJobEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { withWindowsProcessQuery } from "./process-closure.js";
 
@@ -35,7 +35,7 @@ async function boundedClose(worker: Worker, closed: Promise<Error | undefined>, 
 function startHost() {
   const ready = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
   const worker = new Worker(backendEntry(new URL("./windows-query-worker.js", import.meta.url)), {
-    name: "relay-windows-census", workerData: ready, execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
+    name: "relay-windows-census", workerData: ready, execArgv: workerExecArgv(), env: windowsJobEnvironment(),
   });
   let failure: unknown;
   worker.once("error", error => { failure = error; });
