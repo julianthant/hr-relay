@@ -80,7 +80,7 @@ it("shows Input for unavailable Steps without adding a history entry and keeps e
   await loadLazyPages();
   await relay.waitFor(typed, "the restored input");
   assert.equal(activeStage(), "1 Input");
-  assert.equal(dialog()?.querySelector('button[aria-label="3 Steps"]'), null);
+  assert.ok(dialog()?.querySelector('button[aria-label="3 Steps"]') === null);
   assert.equal(parseRoute(window.location.search).view?.launchStage, "Steps");
 
   await enterEmployee();
@@ -97,7 +97,7 @@ it("shows Input for unavailable Steps without adding a history entry and keeps e
   assert.equal(activeStage(), "2 Start");
   await back();
   assert.equal(activeStage(), "2 Start");
-  assert.equal(dialog()?.querySelector('button[aria-label="3 Steps"]'), null);
+  assert.ok(dialog()?.querySelector('button[aria-label="3 Steps"]') === null);
   await back();
   assert.equal(activeStage(), "1 Input");
   assert.equal(typed()?.value, "10812345");
