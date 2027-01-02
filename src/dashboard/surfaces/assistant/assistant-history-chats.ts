@@ -35,7 +35,7 @@ export async function createChat(store: HistoryStore, served?: ServedChanges, si
 
 const listedRevision = ({ chats }: Pick<AssistantHistoryView, 'chats'>, id: string) => chats.find(chat => chat.id === id)?.revision;
 
-function targetOf(store: HistoryStore, id: string, known = 0) {
+function targetOf(store: HistoryStore, id: string, known: number) {
   const listed = listedRevision(store.view, id) ?? 0;
   return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed, known) };
 }

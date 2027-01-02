@@ -784,6 +784,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Analytics navigation: Runs and Logs use the Spreadsheets breadcrumb position (`settings-pane-path`), 28px from the left edge of the Settings pane. The report stays in the centered body. Logs keeps both parents in the path: Analytics and the run list.
 - Analytics shows the dates menu under each section title. The 7d and 30d choices and the local workflow filter sit at the right above the rule. Custom date fields wrap within the section. Assistant has dates alone. The Export label names all workflows and the Runs period. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted while a same-authority reset reads. Actions that depend on the old result stay blocked until the read settles. If it fails, the report or run list goes away and the centered message with Retry takes its place until a good read.
+- Inspecting a Runs bar dims its peers and shows the bar's date and figures. The period returns when the operator leaves the chart or presses Escape. Run links and the export caption keep the selected period.
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
   number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
   popover and leaves the workflow rail in place. Storage
@@ -805,7 +806,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   90ms for something leaving; `move` 220ms for a spatial change. Each is a transition, not a
   keyframe animation (`ds/theme/tokens.css`).
 - Travel is `--ds-travel-sm` (4px, a popover leaving its trigger). Never hand-pick a distance.
-- Use `useDsEnterTransition` for an arrival that has no primitive-owned open state.
+- Use CSS `@starting-style` for an arrival without an open state. Settings fades in its content and keeps the frame still.
+- On mount, dialogs, popovers and context menus fade and scale into place. Drawers slide in from their edge. Dialog and drawer scrims fade in.
 - `prefers-reduced-motion` and the Animations preference (`data-motion="off"`, written by
   `useHubMotion` in `ds/theme/motion.ts`) remove motion (`ds/theme/hub-theme.css`).
 

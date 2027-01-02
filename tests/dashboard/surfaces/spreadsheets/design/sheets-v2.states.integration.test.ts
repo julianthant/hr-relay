@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { WorkbookLibraryEntrySchema, WorkbookLocalImportRequestSchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
@@ -35,7 +35,8 @@ let host: HTMLElement;
 beforeEach(() => {
   wiring.live = false;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  wiring.adapter = { changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })), refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
+  wiring.adapter = { readAuthority: vi.fn().mockReturnValue({}), changeLibrary: vi.fn(async () => ({ state: 'refused', message: 'No.' })),
+    refreshCatalog: vi.fn(async () => undefined), snapshot: vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending })) };
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, linked: true })];
   wiring.loading = false; wiring.error = undefined; wiring.pending = []; wiring.draft = undefined;
   wiring.compatibility = undefined; wiring.read = () => new Promise<never>(() => {});
@@ -93,7 +94,6 @@ const pick = async (name: string) => {
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 };
 const button = (text: string) => [...document.body.querySelectorAll('button')].find(node => node.textContent?.trim() === text);
-
 it('offers column setup only with installed access and keeps the selected preview cell', async () => {
   const original: EditableWorkbook = { name: 'Roster.xlsx', themes: [], hasFormulas: false, sheets: [
     { id: 'people', name: 'People', width: 1, hidden: [], rows: [
@@ -596,5 +596,5 @@ it.each([{ catalogRefreshing: true }, { catalogError: 'down' }])('copies an inst
   await render();
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(button('Use for all 2 worksheets'));
-  await vi.waitFor(() => assert.deepEqual(wiring.adapter.copyMapping.mock.calls, [['roster', 'a']]));
+  await vi.waitFor(() => expect(wiring.adapter.copyMapping.mock.calls).toStrictEqual([['roster', 'a', expect.any(Function)]]));
 });

@@ -13,7 +13,7 @@ import { createDashboardAppMount } from "../../../support/helpers/dashboard/dash
 import { chooseRecordDates, typeRecordDate } from "../../../support/helpers/dashboard/records-dates.js";
 import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
-import { shiftDate } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { analyticsPeriodLabel, shiftDate } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 import { EXECUTOR_EID } from "../../../support/helpers/executor-sessions.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 
@@ -166,8 +166,16 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     await relay.waitFor(() => section("Assistant").textContent?.includes("No assistant use") || undefined, "distinct usage");
     await choose("Assistant", 30);
     assert.equal(download.getAttribute("aria-disabled"), null);
+    const runs = section("Runs history");
+    const cell = runs.querySelector<HTMLElement>('figure[aria-label="Runs per day"] [role="gridcell"]');
+    assert.ok(cell);
+    const runsPeriod = () => runs.querySelector("[data-analytics-period]")?.textContent;
+    const week = analyticsPeriodLabel({ from: shiftDate(today, -6), to: today });
+    await act(async () => cell.focus());
+    assert.equal(runsPeriod(), analyticsPeriodLabel({ from: shiftDate(today, -6), to: shiftDate(today, -6) }));
     resetting = true;
     await act(async () => dropKeptResults(client));
+    assert.equal(runsPeriod(), week);
     assert.equal(download.getAttribute("aria-disabled"), "true");
     await act(async () => download.click());
     assert.deepEqual(exports, []);
@@ -176,6 +184,19 @@ it("exports all Runs while a filtered workflow opens its own month and returns t
     resetting = false;
     refresh.resolve();
     await relay.waitFor(() => download.getAttribute("aria-disabled") === null || undefined, "fresh CSV authority");
+    assert.equal(runsPeriod(), week);
+    const freshCell = runs.querySelector<HTMLElement>('figure[aria-label="Runs per day"] [role="gridcell"]');
+    assert.ok(freshCell);
+    assert.equal(runs.querySelectorAll('figure[aria-label="Runs per day"] [role="gridcell"][tabindex="0"]').length, 1);
+    assert.equal(freshCell.tabIndex, 0);
+    await act(async () => {
+      freshCell.focus();
+      freshCell.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    assert.ok(document.activeElement === freshCell.nextElementSibling);
+    assert.equal(freshCell.nextElementSibling?.getAttribute("aria-selected"), "true");
+    await act(async () => freshCell.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" })));
+    assert.equal(freshCell.getAttribute("aria-selected"), "true");
     await act(async () => download.click());
     await relay.waitFor(() => downloads.length || undefined, "complete CSV");
     assert.deepEqual(exports, [shiftDate(today, -6)]);

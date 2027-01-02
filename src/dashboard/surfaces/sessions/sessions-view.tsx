@@ -1,5 +1,5 @@
 import type { IdleSessionCountdown } from './session-idle-model.js';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChevronDown, ChevronUp, UsersRound, X } from "lucide-react";
 import { BareButton, DelayedSpinner, EmptyState, FailureNotice, IconButton, Skeleton } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
@@ -69,11 +69,8 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
   operations: Readonly<Record<string, SessionPreviewOperation>>; idleCountdowns: Readonly<Record<string, IdleSessionCountdown>>;
   onControl: (id: string, control: SessionControl) => void;
 }) {
-  const stripRef = useRef<HTMLDivElement>(null);
-  const adding = pendingAdd !== undefined;
-  useLayoutEffect(() => { if (adding && stripRef.current !== null) stripRef.current.scrollLeft = 0; }, [adding]);
   if (data.workers.length === 0 && !pendingAdd) return <EmptyState icon={<UsersRound aria-hidden />} title="No workers yet" className="min-h-32" />;
-  return <div ref={stripRef} data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("grid auto-cols-max grid-flow-col grid-rows-[repeat(4,auto)] gap-x-3 overflow-x-auto pb-1", dsFocus)}>
+  return <div data-session-strip role="group" aria-label="Workers" tabIndex={0} className={cn("grid auto-cols-max grid-flow-col grid-rows-[repeat(4,auto)] gap-x-3 overflow-x-auto pb-1", dsFocus)}>
     {pendingAdd && <StartingCard workflow={pendingAddLabel ?? pendingAdd.workflow} count={pendingAdd.count} />}
     {data.workers.map(worker => <WorkerCard key={worker.id} countdown={idleCountdowns[worker.id]} worker={worker} operation={operations[worker.id]}
       disabled={data.stale === true || data.readOnlyReason !== undefined} onControl={onControl} />)}
@@ -86,15 +83,21 @@ function closeSessions(onOpenChange: (open: boolean) => void) {
   onOpenChange(false);
 }
 
+function maxHeight(panel: HTMLElement | null) {
+  return Math.max(MIN_HEIGHT, (panel?.parentElement?.clientHeight ?? 800) - 160);
+}
+
 export function SessionsView({ data, open, onOpenChange, onControl, workflows = [], operations = {}, idleCountdowns = {} }: SessionsViewProps) {
   const toggleRef = useRef<HTMLButtonElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const consoleRef = useRef<HTMLElement>(null);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
-  const maxHeight = () => Math.max(MIN_HEIGHT, (consoleRef.current?.parentElement?.clientHeight ?? 800) - 160);
   const [limit, setLimit] = useState(DEFAULT_HEIGHT);
-  useLayoutEffect(() => { if (open) setLimit(maxHeight()); }, [open]);
-  const resize = (next: number) => setHeight(Math.min(maxHeight(), Math.max(MIN_HEIGHT, next)));
+  const attachConsole = useCallback((panel: HTMLElement | null) => {
+    consoleRef.current = panel;
+    if (panel) setLimit(maxHeight(panel));
+  }, []);
+  const resize = (next: number) => setHeight(Math.min(maxHeight(consoleRef.current), Math.max(MIN_HEIGHT, next)));
   const drag = (event: PointerEvent<HTMLDivElement>) => {
     const start = { y: event.clientY, height: consoleRef.current?.offsetHeight ?? height };
     const target = event.currentTarget;
@@ -115,7 +118,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const announcement = sessionsAnnouncement(all, operations, pendingAdd, pendingAddLabel);
   const progress = <p key="announcement" aria-live="polite" role={announcement ? "status" : undefined} className="sr-only">{announcement}</p>;
   if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only">{progress}</section>;
-  return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
+  return <section ref={attachConsole} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
     <div role="separator" aria-orientation="horizontal" aria-label="Resize Sessions" aria-valuemin={MIN_HEIGHT} aria-valuemax={Math.max(height, limit)} aria-valuenow={height} tabIndex={0} className={cn("session-console-grip", dsFocus)} onPointerDown={drag} onKeyDown={key} />
     <header className="session-console-header">
       <BareButton ref={toggleRef} type="button" aria-expanded={!collapsed} aria-controls={`${SESSIONS_CONSOLE_ID}-body`} className={cn("session-toggle", dsFocus)} onClick={() => setCollapsed(value => !value)}>

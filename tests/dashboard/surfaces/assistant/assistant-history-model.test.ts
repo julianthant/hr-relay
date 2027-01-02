@@ -43,6 +43,35 @@ it('keeps the displayed baseline when selecting the first imported chat without 
   assert.equal(draft.read(), 'Local');
 });
 
+it('refuses manual edits without a displayed revision even when the chat is cached', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  assert.ok(chat.edit && history.chats.prepareEdit);
+  const before = w.server.writes.length, { edit, ...undisplayed } = chat;
+  const stale = { message: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE };
+  await assert.rejects(history.chats.prepareEdit(undisplayed), stale);
+  await assert.rejects(history.chats.rename(chat.id, 'By hand', edit), stale);
+  await assert.rejects(history.chats.remove(chat.id, edit), stale);
+  assert.equal(w.server.writes.length, before);
+});
+
+it('uses the displayed revision on the first manual rename after a saved local answer', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  await history.local(chat.id, 'Synthetic reply');
+  const edit = await captureHistoryEdit(history, chat.id);
+  assert.deepEqual(edit, await editEvidence(w.server.client, chat.id));
+  await history.chats.rename(chat.id, 'Reviewed chat', edit);
+  assert.deepEqual(w.server.writes.at(-1), { operation: 'rename', conversationId: chat.id, ...edit, title: 'Reviewed chat' });
+  const stored = await w.server.client.assistantConversation(chat.id);
+  assert.equal(stored.title, 'Reviewed chat');
+  assert.deepEqual(stored.messages.map(message => message.payload.parts), [
+    [{ kind: 'text', runs: [{ kind: 'plain', text: 'Synthetic reply' }] }],
+  ]);
+});
+
 it('creates one chat for an empty profile and keeps rename, select, drafts and clear on the served rows', async () => {
   const w = world(), store = await w.open();
   const [first] = store.chats.read(); assert.ok(first); assert.equal(first.title, 'New chat'); assert.equal(store.blocked(), false);

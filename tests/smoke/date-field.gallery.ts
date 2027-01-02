@@ -66,6 +66,31 @@ for (const spot of SPOTS) {
   });
 }
 
+test("cycles Tab inside each Records calendar and restores the date filter's keyboard order after Escape", async ({ page }) => {
+  await mount(page, "spreadsheets/records/loaded");
+  await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
+  const fields = page.getByRole("group", { name: "Custom dates" });
+  const panel = calendar(page);
+  for (const name of [/^Choose start date/u, /^Choose end date/u]) {
+    const trigger = fields.getByRole("button", { name });
+    await trigger.press("Enter");
+    await expect(panel).toBeVisible();
+    const id = await panel.getAttribute("id");
+    if (!id) throw new Error("The open Records calendar has no id");
+    await expect(trigger).toHaveAttribute("aria-controls", id);
+    await expect(panel.locator('[role="grid"] :focus')).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(panel.getByRole("button", { name: /year selector/u })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
+  await page.keyboard.press("Shift+Tab");
+  await expect(part(fields, "year").last()).toBeFocused();
+});
+
 test("draws one border and no ring while the pointer hovers, opens and leaves the job end date", async ({ page }) => {
   const { field, button } = await openGeneral(page);
   await button.hover();

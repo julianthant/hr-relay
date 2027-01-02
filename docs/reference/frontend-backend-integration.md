@@ -597,10 +597,24 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
+The queue checks the originating workbook visit, write access and exact draft before dispatch.
+If a list refresh is pending, it waits for that read and checks the visit again. A list that
+omits the workbook or disagrees with its creation time, version or save time holds the write.
+Relay retains that evidence by library ID across delayed opens and save readbacks. A confirmed
+save advances a matching list revision only if no list request intervened. Reload columns
+and queued recovery use the list generation from the original dispatch. A later list must
+match the successor before another write can start. A typed version conflict invalidates
+the open revision for mapping saves and copies. Closing that workbook starts a fresh list
+read and supersedes any pending list. The next edit checks the reopened revision against
+that list. A successful save and ordinary close need no extra list read.
+After a lost reply, a queued edit can
+check the earlier intent by reading it back. Even an exact match leaves later edits unsaved.
 For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
-with an exact pending-content match confirms the save. A version above the original expected
-version prevents the earlier save from applying there. Exact confirmation of an earlier write
+with an exact pending-content match confirms the saved content. Save requests and replies
+carry no operation ID, so Relay cannot tell which request wrote an identical mapping. A version
+above the original expected version prevents the earlier save from applying there. If that request arrives later, Relay refuses
+it with a version conflict and records a separate refused receipt. Exact confirmation of an earlier write
 retains subsequent draft edits as unsaved against the confirmed version. If the newly read
 content differs from the earlier write and later edits are pending, Relay keeps the draft held.
 Relay accepts the read only while the draft, write access, and read authority still apply.
@@ -747,7 +761,8 @@ their payload. The ordinary day subscription supplies month counts in its first 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
 `change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
-after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
+after a refused proof. The startup deadline client forwards that state unchanged, including on a stream
+opened during startup that stays open afterwards. Run-data freshness reads counts only while the state is `ready`. No surface renders
 month counts, so the pending state has no visible placeholder.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's

@@ -102,7 +102,7 @@ it("accepts shutdown custody only for the exact authenticated terminal read-back
   }
 });
 
-it("accepts shutdown custody for a save proved absent only for its exact ended owner", () => {
+it("accepts shutdown and logout custody for a save proved absent only for its exact ended owner", () => {
   const { writeIntentId, generation } = WRITE_INTENT_ATTEMPTING;
   const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "retryable", resolvedAt: LATEST,
     settlement: { state: "safe-to-retry", writeIntentId, generation, decidedAt: LATEST, evidence: [ABSENCE_1, ABSENCE_2] } });
@@ -117,12 +117,14 @@ it("accepts shutdown custody for a save proved absent only for its exact ended o
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.doesNotThrow(() => assertShutdownResourcesClosed({ ...facts, runs: [failed] }));
   assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
-  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
+  assert.doesNotThrow(() => assertLogoutResourcesClosed({ ...facts, runs: [failed] }));
 
   const owner = (fields: object) => RunRecordSchema.parse({ ...cancelled, envelope: { ...envelope, ...fields } });
   const waiting = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "parked", parkedCode: "unknown", message: "Synthetic lost answer",
     authorityReason: deriveWriteAuthorityReason("post-click-verifier-unknown", "probe", "Synthetic lost answer") });
   for (const [condition, overrides] of Object.entries({
+    "unreadable save": { unreadableWriteRunIds: [intent.runId] },
     "missing proof": { provedAbsentWriteAttempts: [] },
     "proof of a different attempt": { provedAbsentWriteAttempts: [WriteAttemptIdSchema.parse(UUID_6)] },
     "proof of the other kind": { provedAbsentWriteAttempts: [], failedReadBackWriteAttempts: [intent.currentAttemptId] },
@@ -136,6 +138,7 @@ it("accepts shutdown custody for a save proved absent only for its exact ended o
     "submitting save": { writeIntents: [WriteIntentRecordSchema.parse(WRITE_INTENT_ATTEMPTING)] },
     "waiting save": { writeIntents: [waiting] },
   })) {
+    assert.throws(() => assertLogoutResourcesClosed({ ...facts, ...overrides }), /credential-maintenance-custody-unproved/u, condition);
     assert.throws(() => assertShutdownResourcesClosed({ ...facts, ...overrides }), /profile-shutdown-custody-unproved/u, condition);
   }
 });

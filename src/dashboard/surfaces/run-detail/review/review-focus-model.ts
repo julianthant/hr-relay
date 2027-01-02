@@ -93,15 +93,16 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   const escape = useContext(ReviewEscape);
   const [fullscreenId, setFullscreenId] = useState<string>();
   const fullscreen = cards.find(card => card.record.id === fullscreenId);
-  useEffect(() => {
-    if (escape === undefined) return;
-    escape.current = fullscreen === undefined ? undefined : () => setFullscreenId(undefined);
-    return () => { escape.current = undefined; };
-  }, [escape, fullscreen]);
+  const fullscreenRef = useCallback((node: HTMLElement | null) => {
+    if (node === null || escape === undefined) return;
+    const exit = () => setFullscreenId(undefined);
+    escape.current = exit;
+    return () => { if (escape.current === exit) escape.current = undefined; };
+  }, [escape]);
   useEffect(() => {
     if (fullscreenId !== undefined) lastFullscreen.current = fullscreenId;
     const frame = requestAnimationFrame(() => {
-      if (fullscreenId !== undefined) body.current?.parentElement?.querySelector<HTMLElement>('[data-review-fullscreen] button[aria-label="Exit full screen"]')?.focus();
+      if (fullscreenId !== undefined) focusOpened(body.current?.parentElement?.querySelector<HTMLElement>('[data-review-fullscreen] button[aria-label="Exit full screen"]'));
       else if (lastFullscreen.current !== undefined) focusRecord(body.current, lastFullscreen.current, 'button[aria-label="Full screen"]', true);
     });
     return () => cancelAnimationFrame(frame);
@@ -109,7 +110,8 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   useEffect(() => {
     const id = requestedFocus ?? cards[0]?.record.id;
     const owner = JSON.stringify([runId, id]);
-    if (focused.current !== owner || fullscreenId !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
+    if (focused.current !== owner || fullscreen !== undefined || cards.some(card => card.selectionHeld)) control.current = undefined;
+    if (fullscreen !== undefined) focused.current = owner;
     if (focused.current === owner) {
       recoverControl(body.current, control, discarded);
       return;
@@ -119,9 +121,9 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
       focused.current = owner;
     });
     return () => cancelAnimationFrame(frame);
-  }, [runId, requestedFocus, cards, fullscreenId, discarded, control]);
+  }, [runId, requestedFocus, cards, fullscreen, discarded, control]);
   return {
-    body, fullscreen,
+    body, fullscreen, fullscreenRef,
     setFullscreen: setFullscreenId,
     trackFocus, trackBlur,
     openProblem: (id: string) => {

@@ -9,18 +9,18 @@ import { memberLineStatus, queueMemberLines } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
 type QueueKeyboardEntry = Readonly<{ key: string; status: QueueSurfaceWire["status"] } & (
-  { kind: "run"; runId: string } | { kind: "record"; member: QueueRecordMember })>;
+  { kind: "run"; runId: string } | { kind: "record"; member: QueueRecordMember; needsSaveAnswer?: boolean })>;
 
 type QueuePlacing = Readonly<{ order?: QueueOrder; group?: QueueGrouping }>;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 
 function runEntries(surface: QueueSurfaceWire, item: QueueItemGroup, membersOf: MembersOf): QueueKeyboardEntry[] {
-  const own = item.attempts.toReversed().map(attempt => ({ kind: "run" as const, key: String(attempt.runId),
-    runId: String(attempt.runId), status: item.representative.status }));
+  const own = item.attempts.toReversed().map<QueueKeyboardEntry>(attempt => ({ kind: "run", key: String(attempt.runId),
+    runId: String(attempt.runId), status: attempt.needsSaveAnswer ? "blocked" : item.representative.status }));
   if (surface.surfaceKind !== "operation") return own;
   return [...own, ...queueMemberLines(surface, membersOf.get(surface.runId) ?? [], membersOf).flatMap((line): QueueKeyboardEntry[] =>
     line.kind === "run" ? runEntries(line.item.representative, line.item, membersOf)
-      : [{ kind: "record", key: line.key, member: line.member, status: memberLineStatus(line) }])];
+      : [{ kind: "record", key: line.key, member: line.member, needsSaveAnswer: line.needsSaveAnswer, status: memberLineStatus(line) }])];
 }
 
 function displayEntries(surface: QueueSurfaceWire | QueueBatch, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): QueueKeyboardEntry[] {

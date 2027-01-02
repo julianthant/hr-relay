@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { startupDeadlineClient } from "../../../../src/dashboard/app/startup/first-screen.js";
-import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
+import { EMPTY_DAY } from "../../../support/fixtures/dashboard/fixture-empty-day.js";
 
 const pending = () => new Promise<never>(() => {});
 const settledWithin = (promise: Promise<unknown>) => Promise.race([promise.then(() => "resolved", () => "rejected"), new Promise(resolve => setTimeout(() => resolve("pending"), 20))]);
@@ -51,4 +52,24 @@ it("expires an inherited notification read without changing the frozen client or
   assert.equal(await settledWithin(read), "rejected");
   assert.equal(await settledWithin(write), "pending");
   assert.equal(client.notificationSnapshot, pending);
+});
+
+it.each(["expire", "end"] as const)("forwards every month-count state of a startup day stream before and after %s", finish => {
+  type DayInput = Parameters<DashboardClient["subscribeDay"]>[0];
+  const inputs: DayInput[] = [], delivered: Parameters<DayInput["onDay"]>[] = [], states: Parameters<DayInput["onState"]>[0][] = [];
+  let closes = 0;
+  const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), subscribeDay: input => {
+    inputs.push(input);
+    return { select: () => undefined, close: () => { closes += 1; } };
+  } };
+  const startup = startupDeadlineClient(client);
+  startup.client.subscribeDay({ day: EMPTY_DAY.day, onDay: (...delivery) => { delivered.push(delivery); }, onState: state => { states.push(state); } });
+  const uncounted = { ...EMPTY_DAY, monthCounts: [] };
+  inputs[0].onDay(uncounted, "pc:1", "pending");
+  startup[finish]();
+  inputs[0].onDay(uncounted, "pc:2", "unavailable");
+  inputs[0].onDay(EMPTY_DAY, "pc:3", "ready");
+  assert.deepEqual(delivered, [[uncounted, "pc:1", "pending"], [uncounted, "pc:2", "unavailable"], [EMPTY_DAY, "pc:3", "ready"]]);
+  assert.equal(closes, 0);
+  assert.deepEqual(states, []);
 });

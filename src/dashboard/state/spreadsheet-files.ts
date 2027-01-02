@@ -1,8 +1,18 @@
 import { ERROR_CATALOG } from '../../models/failures/error-catalog.js';
-import type { SavedWorkbook } from '../../models/dashboard/workbooks.js';
+import type { SavedWorkbook, WorkbookSummary } from '../../models/dashboard/workbooks.js';
+import { NOT_MAPPED, spreadsheetEditorField, type RegisteredSpreadsheet } from '../surfaces/spreadsheets/spreadsheet-fields-model.js';
 import { spreadsheetSaveMatches } from '../surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { isDraftRefusal } from './spreadsheet-draft.js';
-import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, summaryRow, withOrigin, type OriginStatus, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, draftRow, libraryRow, moveDraft, publishLibrary, showDraft, withOrigin, type OriginStatus, type SpreadsheetLibrary } from './spreadsheet-library.js';
+
+function summaryRow(id: string, summary: WorkbookSummary): RegisteredSpreadsheet {
+  return { id, name: summary.name, typeId: 'local', addedAt: summary.createdAt, version: summary.version, rowCount: summary.rowCount, status: summary.version > 1 ? 'Updated' : undefined,
+    sheets: summary.sheets.map(sheet => ({ name: sheet.name, headerRow: sheet.headerRow, columns: [...sheet.columns],
+      mapping: sheet.columnBindings?.map((binding, column) => binding.fieldId
+        ? spreadsheetEditorField(binding.fieldId, binding.sourceHeader || sheet.columns[column]).label
+        : NOT_MAPPED) ?? [],
+      bindings: sheet.columnBindings })) };
+}
 
 async function requestList(library: SpreadsheetLibrary, signal?: AbortSignal): Promise<void> {
   const { client, drafts } = library, request = ++library.listing;
@@ -11,6 +21,7 @@ async function requestList(library: SpreadsheetLibrary, signal?: AbortSignal): P
   try {
     const records = await (signal ? client.workbookList(signal) : client.workbookList());
     if (signal?.aborted || request !== library.listing) return;
+    library.revisions = new Map(records.map(({ libraryId, createdAt, version, savedAt }) => [libraryId, { createdAt, version, savedAt }]));
     const files = records.map(record => {
       const key = draftKey(library, record.libraryId), draft = drafts.get(key);
       return draft ? draftRow(library, key, draft) : withOrigin(library, summaryRow(key, record), record.libraryId);
@@ -28,9 +39,9 @@ async function requestList(library: SpreadsheetLibrary, signal?: AbortSignal): P
   }
 }
 
-export function listFiles(library: SpreadsheetLibrary, view?: AbortController): Promise<void> {
+export function listFiles(library: SpreadsheetLibrary, view?: AbortController, fresh = false): Promise<void> {
   const held = library.pendingList;
-  if (held && !held.view?.signal.aborted && (view || !held.view)) return held.result;
+  if (!fresh && held && !held.view?.signal.aborted && (view || !held.view)) return held.result;
   held?.view?.abort();
   const result = requestList(library, view?.signal).finally(() => {
     if (library.pendingList?.result === result) library.pendingList = undefined;

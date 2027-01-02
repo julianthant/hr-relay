@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act } from "react";
+import { act, createElement } from "react";
 import { afterEach, describe, it, vi } from "vitest";
+import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
+import type { DashboardClient } from "../../../../../src/dashboard/client/index.js";
 import * as resourceClient from "../../../../../src/dashboard/client/resource-client.js";
+import { formatTimeWithSeconds } from "../../../../../src/dashboard/lib/date-format.js";
+import { serverLocalDay } from "../../../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { DashboardStreamEnvelopeSchema } from "../../../../../src/models/dashboard/subscription.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { createDashboardAppMount } from "../../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
@@ -31,6 +36,71 @@ const timelineStep = (startsWith: string) => [...runTimeline()?.querySelectorAll
   .find(step => (step.getAttribute("aria-label") ?? "").startsWith(startsWith));
 const stepRows = (label: string) => [...document.querySelectorAll<HTMLElement>(".log-step-card ol")]
   .find(list => list.getAttribute("aria-label") === `${label} substeps`);
+
+it("sizes the loading timeline from the selected run's served step groups", async () => {
+  const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
+  const { runs, gateRuns, prepare } = endedLogsJourney();
+  const [{ runId: separation }] = gateRuns;
+  const [{ runId: lookup }] = runs;
+  const relay = await world.open(undefined, undefined, prepare);
+  const stored = relay.stored.runs();
+  assert.equal((await relay.client.readProfileSession()).state, "active");
+  const day = serverLocalDay((await relay.client.bootstrap()).serverClock);
+  const { queueSurfaces } = await relay.client.dashboardDay(day);
+  const pending = new Map<string, () => void>();
+  const released = new Set<string>();
+  const runDetail = vi.fn<DashboardClient["runDetail"]>((...args) => relay.client.runDetail(...args));
+  const runSection = vi.fn<DashboardClient["runSection"]>((...args) => relay.client.runSection(...args));
+  const client: DashboardClient = {
+    ...relay.client,
+    runDetail,
+    runSection,
+    subscribeDay: input => {
+      const { rows } = input;
+      assert.ok(rows);
+      return relay.client.subscribeDay({ ...input, rows: { ...rows, apply(updates, revision) {
+        rows.apply(updates.filter(update => {
+          if (update.model !== "run-panel" || released.has(update.key)) return true;
+          pending.set(update.key, () => rows.apply([update], revision));
+          return false;
+        }), revision);
+      } } });
+    },
+  };
+  const screen = createDashboardAppMount();
+  const pathFor = (runId: string) => `/?day=${day}&run=${runId}`;
+  const checkLoading = async (runId: string) => {
+    const row = queueSurfaces.find(candidate => candidate.runId === runId);
+    assert.ok(row);
+    const release = await relay.waitFor(() => pending.get(runId), "the selected run's panel held at delivery");
+    const loading = await relay.waitFor(() => logs()?.querySelector('[aria-label="Loading logs"]'), "the loading Logs region");
+    assert.equal(loading.getAttribute("role"), "status");
+    assert.equal(loading.getAttribute("aria-busy"), "true");
+    assert.equal(logs()?.querySelectorAll('[aria-hidden="true"] > .log-strip > .log-cell').length, row.pipeline.length);
+    assert.ok(runTimeline() === null);
+    released.add(runId);
+    await act(async () => release());
+    await relay.waitFor(runTimeline, "the recorded timeline");
+    assert.ok(logs()?.querySelector('[aria-label="Loading logs"]') === null);
+    return row.pipeline.length;
+  };
+  window.history.replaceState(null, "", pathFor(separation));
+  try {
+    await screen.mountSurface(client, createElement(DashboardApp));
+    const firstCount = await checkLoading(separation);
+    assert.ok(firstCount > 4, "the grouped Separations timeline exceeds the fallback count");
+    await act(async () => {
+      const state = { hrDashboardRouteCursor: 1 };
+      window.history.pushState(state, "", pathFor(lookup));
+      window.dispatchEvent(new PopStateEvent("popstate", { state }));
+    });
+    assert.notEqual(await checkLoading(lookup), firstCount);
+    assert.equal(runDetail.mock.calls.length, 0);
+    assert.equal(runSection.mock.calls.length, 0);
+    assert.deepEqual(relay.stored.runs(), stored);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+  } finally { await screen.dispose(); }
+}, 180_000);
 
 async function checkCancelledGate(relay: Awaited<ReturnType<typeof world.open>>, runId: string) {
   const before = await relay.client.runDetail(runId);
@@ -113,6 +183,33 @@ it("shows the saved start without a finish on the ended run and preserves record
   }
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
+}, 180_000);
+
+it("distinguishes served screenshots with the same time and label in Logs", async () => {
+  const { endedLogsJourney } = await import("../../../../support/fixtures/dashboard/ended-logs-journey.js");
+  const { runs, prepare, at } = endedLogsJourney({ captures: true });
+  const run = runs.find(({ explicit }) => explicit);
+  assert.ok(run);
+  const relay = await world.open(undefined, undefined, prepare);
+  const stored = relay.stored.runs();
+  await relay.show(run.runId);
+  await relay.press(() => logs()?.querySelector("header") ?? null, /^View logs$/u);
+  const buttons = await relay.waitFor(() => {
+    const current = [...feed()?.querySelectorAll<HTMLButtonElement>(captureButton) ?? []];
+    return current.length === 2 ? current : undefined;
+  }, "both recorded screenshots in Logs");
+  const time = formatTimeWithSeconds(at);
+  assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), [1, 2].map(
+    index => `Enlarge screenshot captured at ${time}, UCPath · Browser · Capture ${index}`));
+  await act(async () => buttons[1].click());
+  const dialog = await relay.waitFor(() => document.querySelector('[role="dialog"]'), "the second screenshot viewer");
+  const title = `UCPath · Browser · ${time} · Capture 2`;
+  assert.equal(document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent, title);
+  assert.equal(dialog.querySelector('.log-image-viewport')?.getAttribute("aria-label"), `${title}, screenshot image`);
+  assert.equal(dialog.querySelector('.log-dimensions')?.textContent, "3 × 2");
+  assert.deepEqual(relay.stored.runs(), stored);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
+  assert.equal(relay.stored.writeIntents(), 0);
 }, 180_000);
 
 async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {

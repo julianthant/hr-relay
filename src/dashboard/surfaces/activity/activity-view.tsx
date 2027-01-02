@@ -6,7 +6,7 @@ import { dsFocus } from "../../ds/theme/tokens.js";
 import { ActivityBreadcrumbs, ActivityDrilldown } from './activity-drilldown.js';
 import { ActivitySkeleton } from "./activity-loading.js";
 import type { ActivityDateRange } from "./activity-model.js";
-import { analyticsPeriodLabel, finished, type AnalyticsData } from "./analytics-model.js";
+import { analyticsPeriodLabel, finished, useRunsInspection, type AnalyticsData, type RunsInspection } from "./analytics-model.js";
 import { AnalyticsRuns, AnalyticsToolbar, AnalyticsWorkflows, AssistantCharts } from "./analytics-view.js";
 import type { Section } from "./activity-route-model.js";
 import type { ActivitySelectionHandler } from "./activity-drilldown-model.js";
@@ -29,9 +29,9 @@ function assistantData(usage?: AssistantUsage, loaded?: ActivitySummary) {
   return { range: usage?.range ?? loaded?.range, assistant: usage?.assistant ?? loaded?.analytics.assistant };
 }
 
-function ReportContent({ name, loaded, period, workflow, held, blocked, usage, onSelection }: {
+function ReportContent({ name, loaded, period, workflow, held, blocked, usage, onSelection, inspection }: {
   name: Section; loaded?: ActivitySummary; period: ActivityPeriod; workflow: string; held: boolean; blocked: boolean;
-  usage?: AssistantUsage; onSelection?: ActivitySelectionHandler;
+  usage?: AssistantUsage; onSelection?: ActivitySelectionHandler; inspection: RunsInspection;
 }) {
   const { range, assistant } = assistantData(usage, loaded);
   if (name === "Assistant" && assistant && range) {
@@ -44,7 +44,8 @@ function ReportContent({ name, loaded, period, workflow, held, blocked, usage, o
   if (noRuns(loaded.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period"
     description={held ? analyticsPeriodLabel(loaded.range) : undefined} />;
   return <section aria-label="Runs">
-    <AnalyticsRuns data={loaded.analytics} range={loaded.range} workflow={workflow} openRunsState={openRunsState} onOpenRuns={onOpenRuns} />
+    <AnalyticsRuns key={`${loaded.range.from}/${loaded.range.to}`} data={loaded.analytics} range={loaded.range} workflow={workflow}
+      openRunsState={openRunsState} onOpenRuns={onOpenRuns} inspection={inspection} />
   </section>;
 }
 
@@ -62,7 +63,7 @@ function SharedFailure({ shared, action }: {
   </div>;
 }
 
-function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string) {
+function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string, inspection: RunsInspection) {
   const { name, period, browsing, shared } = props;
   const { waiting, failed, data, focus, loaded, held, blocked, usage } = state;
   if (shared && failed) return <SharedFailure shared={shared} action={focus.action} />;
@@ -77,16 +78,22 @@ function sectionBody(props: SectionProps, state: ReturnType<typeof useSection>, 
     }
   }}>
     <ReportContent name={name} loaded={loaded} period={period} workflow={workflow} held={held} blocked={blocked}
-      usage={usage} onSelection={period.onSelection ?? browsing?.onSelection} />
+      usage={usage} onSelection={period.onSelection ?? browsing?.onSelection} inspection={inspection} />
   </div>;
 }
 
-function sectionContent(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string) {
-  const body = sectionBody(props, state, workflow);
+function sectionContent(props: SectionProps, state: ReturnType<typeof useSection>, workflow: string, inspection: RunsInspection) {
+  const body = sectionBody(props, state, workflow, inspection);
   const { browsing, pending, result: { reading, owner }, period: { onRetry } } = props;
   if (!browsing?.selection) return body;
   return <ActivityDrilldown report={state.loaded} selection={browsing.selection} onSelection={browsing.onSelection} browse={browsing.browse}
     pending={pending} blocked={state.blocked} onRetry={onRetry} refresh={{ reason: state.messages.reason, reading, owner }}>{body}</ActivityDrilldown>;
+}
+
+function inspectionSource(props: SectionProps, state: ReturnType<typeof useSection>) {
+  if (props.name !== "Runs" || props.browsing?.selection || props.period.range.refusal || props.period.hold !== undefined) return;
+  if (props.result.reading || props.pending || state.held || state.blocked || state.waiting || state.failed) return;
+  return state.loaded?.analytics;
 }
 
 function SectionResults(props: SectionProps) {
@@ -96,9 +103,10 @@ function SectionResults(props: SectionProps) {
   const state = useSection(props);
   const { target, shown, toolbarFocus, focus, messages, workflows } = state;
   const { workflow, setWorkflow } = sectionWorkflow(props, state.loaded);
+  const inspection = useRunsInspection(inspectionSource(props, state), workflow, shown);
   if (period.hold !== undefined) return null;
   return <section aria-label={name === "Runs" ? "Runs history" : name} className="grid min-w-0 gap-4">
-    {!target && <AnalyticsToolbar section={name} period={period} shown={shown} reading={reading}
+    {!target && <AnalyticsToolbar section={name} period={period} shown={shown} reading={reading} inspected={inspection.active?.date}
       toolbarFocus={selection ? toolbarFocus : undefined} workflows={workflows} workflow={workflow} onWorkflow={setWorkflow} />}
     {messages.notice && <ReportNotices notice={messages.notice} />}
     {!range.refusal && <section ref={node => {
@@ -106,7 +114,7 @@ function SectionResults(props: SectionProps) {
       focus.attachRegion(node);
     }} tabIndex={-1} aria-label={name === "Runs" ? "Analytics results" : `${name} results`}
       onBlur={focus.cancel} className={`min-w-0 ${dsFocus}`} aria-busy={sectionBusy(state, props)}>
-      {sectionContent(props, state, workflow)}
+      {sectionContent(props, state, workflow, inspection)}
     </section>}
   </section>;
 }

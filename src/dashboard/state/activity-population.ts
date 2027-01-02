@@ -3,7 +3,7 @@ import { activityWorkflowLabel } from "../../rules/activity/activity-stats.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import type { ActivityRunRecord } from "../surfaces/activity/activity-drilldown-model.js";
 import type { ActivitySummary } from "../surfaces/activity/activity-view-model.js";
-import type { AnalyticsData } from "../surfaces/activity/analytics-model.js";
+import { bucketTimes, type AnalyticsData } from "../surfaces/activity/analytics-model.js";
 
 type ActivityDurations = ActivityPopulationSelection["report"]["durations"];
 type ActivityReportDuration = ActivityDurations["medianMs"] | ActivityDurations["longestMs"];
@@ -31,6 +31,7 @@ function projectAnalytics(selection: ActivityPopulationSelection): AnalyticsData
   return {
     running: report.inFlightRuns,
     typicalSeconds: presentSeconds(report.typicalMedian.medianMs),
+    bucketTimes: bucketTimes(report, selection.population),
     workflows: report.workflows.map(workflow => ({
       id: workflow.workflowId, label: activityWorkflowLabel(workflow.registration), ...workflow.outcomes,
       typicalSeconds: presentSeconds(workflow.typicalMedian.medianMs),

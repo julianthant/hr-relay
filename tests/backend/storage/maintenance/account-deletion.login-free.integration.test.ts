@@ -4,6 +4,16 @@ import nativeFs, { existsSync, mkdirSync, readFileSync, writeFileSync } from "no
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import { it, onTestFinished, vi } from "vitest";
+import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
+import { assertLogoutResourcesClosed, logoutBlockingWrites } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
+import { LogoutOperationSchema } from "../../../../src/models/profiles/profile.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { WriteAttemptRecordSchema, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { ABSENCE_1, ABSENCE_2, CONFIG_SNAPSHOT, LATEST, UUID_6, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { AccountDeletionSchema } from "../../../../src/backend/storage/maintenance/account-deletion.js";
 import { fixedLayoutEntries } from "../../../../src/backend/storage/maintenance/fixed-layout.js";
@@ -147,4 +157,92 @@ it("preserves the login-free profile and backup while a write is unresolved", as
   assert.equal(hasKey(), true);
   assert.equal(existsSync(backup), true);
   assert.equal(existsSync(journal), false);
+});
+
+const saveCases = ["missing proof", "another attempt", "unfinished run", "proved absence"] as const;
+type SaveCase = typeof saveCases[number];
+
+function seedRetryableSave(path: string, condition: SaveCase) {
+  using database = new DatabaseSync(path);
+  const snapshot = database.prepare("SELECT id, fingerprint FROM settings_snapshots LIMIT 1").get();
+  assert.ok(snapshot);
+  const { writeIntentId, generation } = WRITE_INTENT_ATTEMPTING;
+  const settlement = { state: "safe-to-retry", writeIntentId, generation, decidedAt: LATEST, evidence: [ABSENCE_1, ABSENCE_2] };
+  const intent = WriteIntentRecordSchema.parse({ ...WRITE_INTENT_ATTEMPTING, status: "retryable", settlement,
+    resolvedAt: LATEST, updatedAt: LATEST, version: 2 });
+  assert.ok(intent.status === "retryable");
+  const run = RunRecordSchema.parse({ ...QUEUED_RUN, envelope: { ...QUEUED_RUN.envelope, workflow: intent.workflowId,
+    runId: intent.runId, itemId: intent.itemId, attempt: intent.runAttempt, configSnapshotId: snapshot.id, configFingerprint: snapshot.fingerprint },
+    lifecycle: condition === "unfinished run" ? QUEUED_RUN.lifecycle : { state: "terminal", outcome: "interrupted", endedAt: LATEST } });
+  const row = runRecordColumns(run), keys = Object.keys(row);
+  database.prepare(`INSERT INTO runs (${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`).run(...Object.values(row));
+  database.exec("UPDATE database_states SET authority_generation=authority_generation+1, search_generation=NULL, search_state='invalid' WHERE id=1");
+  database.prepare("INSERT INTO write_intents(id,system,idempotency_key,idempotency_key_digest,status,generation,run_id,payload_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
+    .run(writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status, generation,
+      intent.runId, JSON.stringify(intent), intent.createdAt, intent.updatedAt);
+  if (condition === "missing proof") return;
+  const attempt = WriteAttemptRecordSchema.parse({ ...WRITE_ATTEMPT, recordedAt: LATEST,
+    writeAttemptId: condition === "another attempt" ? UUID_6 : intent.currentAttemptId, outcome: { state: "safe-to-retry", settlement } });
+  database.prepare("INSERT INTO write_attempts(id,intent_id,generation,run_id,payload_json,created_at) VALUES(?,?,?,?,?,?)")
+    .run(attempt.writeAttemptId, writeIntentId, generation, intent.runId, JSON.stringify(attempt), attempt.recordedAt);
+}
+
+it.each(saveCases)("checks a retryable save again at deletion commit with %s", async condition => {
+  const { f, operation, root, backup, journal, hasKey } = await loginFreeInstallation();
+  seedRetryableSave(join(root, "state.db"), condition);
+  const erase = () => f.runtime.storage.settlement.deleteLoggedOutAccount(operation);
+  if (condition === "proved absence") {
+    erase();
+    assert.equal(existsSync(root), false);
+    assert.equal(hasKey(), false);
+    return;
+  }
+  assert.throws(erase, error => error instanceof Error && error.cause instanceof Error && error.cause.message === "account-deletion-unresolved-write");
+  assert.equal(existsSync(join(root, "state.db")), true);
+  assert.equal(existsSync(backup), true);
+  assert.equal(hasKey(), true);
+  assert.equal(existsSync(journal), false);
+});
+
+async function pendingLogoutInventory(condition: SaveCase) {
+  const f = await createBoundProfileFixture();
+  onTestFinished(() => f.close());
+  const { machine, path } = f;
+  const { session, settlement } = createProfileSessionPorts({ admission: machine, machineRoot: machine.stateRoot,
+    activity: { hasUnquiescedWork: () => true },
+    prepareLogout(_profileId, owner) {
+      using database = AuthorityDatabase.open(owner, { path, busyTimeoutMs: 250, migrationOwner: "pending-logout" });
+      if (database.authority.runtimeConfig.get() === undefined) database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      return { source: database.logout.capturePendingLogoutSource(), intentFailed(error): never { throw error; } };
+    } });
+  const at = systemClock.now().toISOString();
+  const active = session.openInstallationPerson({ at });
+  assert.ok(active.state === "active");
+  const pending = settlement.beginErasure(active.token, { at });
+  assert.ok(pending.state === "cancelling" && pending.operationId !== undefined);
+  const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(join(machine.stateRoot, "machine", "operations", `${pending.operationId}.json`), "utf8")));
+  session.close();
+  seedRetryableSave(path, condition);
+  const owner = machine.profiles.admitProfileSettlement(operation.operationId);
+  const restore = machine.machine.beginOfflineMaintenance();
+  const stopped = machine.logout.forStoppedLogoutSettlement(owner, operation, restore);
+  try { return AuthorityDatabase.stopped.readProfileMaintenanceInventory(stopped); }
+  finally {
+    restore.release();
+    stopped.release();
+    owner.release();
+  }
+}
+
+it.each(saveCases)("checks a retryable save in the pending logout inventory with %s", async condition => {
+  const facts = await pendingLogoutInventory(condition);
+  assert.equal(facts.writeIntents[0]?.status, "retryable");
+  assert.equal(facts.runs[0]?.lifecycle.state, condition === "unfinished run" ? "queued" : "terminal");
+  if (condition === "proved absence") {
+    assert.deepEqual(logoutBlockingWrites(facts), []);
+    assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
+    return;
+  }
+  assert.deepEqual(logoutBlockingWrites(facts), facts.writeIntents);
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
 });

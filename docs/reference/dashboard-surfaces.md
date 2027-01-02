@@ -30,7 +30,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Visibility-bound library reads, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Runs and Workflows populations, Assistant usage and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
+| Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | Runs and Workflows populations, Assistant usage and selected browse through `state/activity-wiring-adapter.ts`. The Runs chart inspects dates within the displayed population. The harness supplies `useActivitySampleReport`. |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
 
@@ -409,8 +409,14 @@ and refreshes and list remounts do not repeat the initial scroll. No selection s
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
+While the first Logs snapshot is loading, the timeline skeleton has one cell per step in the selected
+run's served Queue pipeline. With no matching row or an empty pipeline, it has four placeholder cells.
+
 A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
 failures stay rendered when their log blocks scroll out of view.
+
+The loader beside a running note spins while the live timeline shows In progress or Cancelling.
+It stays still during waits, pauses, refreshes and historical review, and when motion is reduced or turned off.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
@@ -456,8 +462,14 @@ Enter and Shift+Enter move between matches, and Tab reaches it after the More ac
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
+The image returns to its top left corner when its source or size mode changes. Zoom and rotation do not reset its scroll position.
+Screenshot buttons use the displayed capture time. When captures share that time in a run view, their
+names also use the existing system and capture label or kind. Captures that still share a name get
+numbers in display order. The viewer uses the same numbers in its title, thumbnails and comparison.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
-reading content; refresh does not reset the operator's selected page or viewport. Closing the viewer returns focus to the screenshot that opened it. If that screenshot is gone, focus goes to the Run logs or Run data region it was in, or to the run panel when that region is gone. Diagnostic
+reading content. Refresh keeps the selected and comparison pages and their viewports while the captures
+are still available. Closing the viewer returns focus to the screenshot that opened it. If that screenshot
+is gone, focus goes to the Run logs or Run data region it was in, or to the run panel when that region is gone. Diagnostic
 capture bytes are evidence, separate from uploaded OCR documents and the removed phone capture UI.
 
 Served wiring requires stable ordered step/action IDs, exact run/attempt joins, timestamps,
@@ -506,7 +518,16 @@ digest. Superseded choices refuse before dispatch.
 
 Cancel run ends a run waiting for a save answer. The cancelled row carries “Save unclear” in
 `cardLine` until the save is settled. A cancelled group member with an unresolved save carries
-`statusLabel` “Save unclear” and stays `cancelled`. A cancelled filing with an unresolved save is
+`statusLabel` “Save unclear” and stays `cancelled`. When the record targets a run with
+`needsSaveAnswer`, Queue keeps that person visible even in a folded group. Sharing a Logs
+target leaves each record’s own status in effect. For run members, an older unanswered save
+stays visible across attempts. The group counts each person once. While the newest attempt
+is open, the person stays open in the count. Once it ends, the unanswered cancellation counts
+once. The group shows “Save unclear” alongside any distinct parent message and warning count,
+even when the parent has no short line. A solo run row opens the parent and its separate link
+opens the unanswered attempt. The person shows “Unclear save” and opens that run’s Logs
+until the answer settles. A filing for that person then follows its usual status and destination
+rules. A cancelled filing with an unresolved save is
 served as `verification`, the same filing state as a parked Import. Logs keep the question beside
 the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
 govern later runs.
@@ -549,7 +570,8 @@ explains why a spreadsheet has no compatible worksheet. For a single required fi
 the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. The same live region announces Checking and the result.
+contains only reachable stages. If a saved stage is unavailable, the dialog shows the first
+stage on the current path without adding a history entry. The same live region announces Checking and the result.
 Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
 Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
@@ -657,7 +679,8 @@ keys are not automatically backend DTOs.
 Checks show the exact accepted input/options/step plan and number of runs. Start requires the
 matching token and fingerprints. Raw-draft changes clear a settled plan; late settlements are
 ignored when their request identity moved. Omissions use the declaration's schema and parsed
-output, not copied validators. A server omission set mismatch disables Start and names both sets.
+output, not copied validators. A server omission set mismatch disables Start and names both sets
+using the Steps row label or the current workflow’s step label. An unknown key appears as “an unavailable step”.
 Catalog, named-version, client or profile identity changes invalidate unissued row plans. Stale rows stay
 visible and disabled. Cancellation creates no new run. An UNKNOWN dispatch retains its issued command
 envelope and checks that original attempt before any exact replay.
@@ -733,6 +756,9 @@ If the operator tabs to **Record N needs review** while Discard refreshes the re
 refresh removes that button, focus returns to that record’s heading. When Discard covers several
 records, focus returns once the last one finishes. Moving to a control that
 remains available, including Close, takes precedence after Discard or Undo. Deselecting every record alone leaves the editor open.
+
+While the full-screen preview is attached, Escape returns to the record's Full screen button.
+With the preview closed, Escape closes Records and keeps the draft.
 
 The failed child’s Logs body offers Retry when the server allows it. When changed record evidence invalidates
 earlier corrections or review choices, the existing warning banner names the source page and revision.
@@ -821,6 +847,10 @@ commands; Relay reads an unsettled result back itself and no card shows a check 
 A pending Add is one "Starting" card first in the strip and a pending Remove reads "Removing" on its card's status word, both
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
+
+When the Starting card appears, the strip scrolls to the beginning without moving focus.
+Worker updates preserve the operator's scroll position. Reopening Sessions recalculates
+the resize handle's upper limit and keeps the selected height.
 
 The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
 panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
@@ -933,10 +963,17 @@ the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
 and only the refusals present at Send in the originating chat, even after a chat switch.
+An open chat keeps the files once when Relay accepts the message, including when a later queue
+read confirms its message ID. The files stay with that chat if the operator switches before the
+panel redraws. Closing the panel before confirmation skips retention for that send, even if the
+operator reopens it before confirmation. A change of authority or a stopped send also leaves no new sent files.
 It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
+Rename and Delete use the chat revision shown when the operator opens the dialog, including for
+other rows in History. If the chat changed or disappeared, Relay refuses the edit, refreshes History
+and shows the conflict. The operator must reopen the dialog to try again.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript
@@ -1013,8 +1050,9 @@ control and body content. Back to app closes Settings and has the accessible nam
 `Back to app, Close settings`. It looks the same under the pointer and shows a focus ring for the
 keyboard. The rail remains available while served fields load/fail. Search
 targets the exact field/disclosure, supports keyboard traversal, and announces missing targets.
-Section scroll positions are retained within the mounted page. Unsaved and uncertain settings drafts
-participate in exit and unload guards.
+Section scroll positions are retained within the mounted page. Selecting a field in search scrolls to
+it, including when it is selected again. Run dialog fixes target specific settings. Restoring a Settings URL
+with `start=1` and `settingsFrom=run` but no `settingsTarget` focuses the page content. Unsaved and uncertain settings drafts participate in exit and unload guards.
 
 | Group | Pages |
 | --- | --- |
@@ -1262,6 +1300,22 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
+Switching workbooks retires queued column edits and copies from the previous visit. Returning
+to the same workbook starts a new visit. A save already sent can finish its readback. Later
+edits stay in the draft with an unsaved notice until the operator edits again or discards them.
+Field pickers stay unavailable while a sent copy is pending, including on return to its workbook.
+Each sent save or copy can show one refusal while the same write access and dashboard authority
+apply. After leaving Spreadsheets, switching workbooks or losing sight of the workbook, the toast
+names the action and the workbook as displayed at dispatch. Returning never repeats the toast.
+Losing installed access or changing authority retires the notice even if access returns.
+A queued edit keeps an earlier save refusal on the draft
+without repeating the toast or resending the write. If a catalog refresh removes the workbook
+before dispatch, Relay keeps the edit unsaved and reports the refusal using the name shown when
+the operator edited it. Retired edits and copies that never went out stay silent. If Relay confirms
+the first save after a lost reply, it keeps later edits unsaved and alerts the operator.
+If the library list disagrees with the open workbook, Relay holds edits and copies. A version
+conflict also holds them, even if the cached list still matches the open workbook. Closing
+that workbook requests a fresh list. Reopen it once to edit the current revision.
 When column edits did not save, the Spreadsheets link asks before it discards them.
 If a mapping save or copy remains unconfirmed, the Spreadsheets link returns to the
 library and restores focus to the workbook row. Other workbooks remain readable. Reopening the
@@ -1461,8 +1515,15 @@ Dates that span New Year show both years in section headings, chart ranges and t
 Back and Forward restore the overview choices. Opening Analytics from Settings or an Assistant
 target starts a fresh overview.
 
-Runs filters its chart and figures. Workflows filters its table separately. Export downloads
-all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
+Runs filters its chart and figures. Hover, tap or focus a bar to inspect its day or grouped dates.
+The other bars dim, and the Runs date and five figures show that bucket. Each chart cell announces
+the full date or range, outcome counts and shares, and the median of measured terminal runs in
+that bucket and workflow selection. The Dates button announces its displayed dates and describes
+the selected period during inspection. Escape, leaving with the pointer or keyboard, or tapping
+outside restores the period. Pending reads clear inspection. A new period starts keyboard
+navigation at its first bar.
+Run links and Export use the selected period throughout. Workflows filters its table separately.
+Export downloads all workflows in the displayed Runs snapshot, including Assistant totals for the Runs dates.
 Each section shows its own empty result or refusal. Sections sharing a failed read share one Retry.
 
 The server filters and sorts before

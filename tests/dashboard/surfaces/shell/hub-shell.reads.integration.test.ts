@@ -272,6 +272,101 @@ const openHistory = () => click('#hub-panel-assistant [aria-label="History"]');
 const historyText = () => document.querySelector(".hub-history")?.textContent;
 const chatTitle = () => document.querySelector("[data-hub-assistant-slot] .hub-chat-title")?.textContent;
 
+async function reportOtherChat(rows: ReturnType<typeof createRowStore>) {
+  const serverId = rows.assistantChanges()?.serverId ?? assert.fail();
+  await act(async () => rows.apply([{ model: "assistant", key: "chats", value: { state: "available",
+    value: { serverId, change: 5, chats: [{ id: CHAT, change: 4 }, { id: OTHER, change: 5 }] } } }]));
+  await settleShell();
+}
+
+async function confirmChatEdit() {
+  const field = document.querySelector<HTMLInputElement>('[aria-label="Chat title"]');
+  if (field) await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, "Reviewed chat");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click('[role="dialog"] button[type="submit"]');
+  await settleShell();
+}
+
+it.each(["rename", "clear"] as const)("requires a fresh choice for %s after another window updates an unselected History row", async operation => {
+  const rows = createRowStore(), view = await shell(true, servedRows(rows)), { client, writes } = view.server;
+  const action = operation === "rename" ? "Rename" : "Delete";
+  const edit = (title: string) => click(`[aria-label="${action} chat ${title}"]`);
+  try {
+    await openHistory();
+    await view.settle();
+    expect(document.querySelector(otherChat)?.textContent).toContain("Other chat");
+    const { revision } = await client.assistantConversation(OTHER);
+    await edit("Other chat");
+    const updated = await client.assistantHistoryWrite({ operation: "rename", conversationId: OTHER, expectedRevision: revision, title: "Updated chat" });
+    assert.ok(updated.state === "saved");
+    const before = writes.length;
+    await reportOtherChat(rows);
+    expect(historyText()).toContain("Updated chat");
+    await confirmChatEdit();
+    expect(writes.slice(before)).toEqual([{ operation, conversationId: OTHER, expectedRevision: revision,
+      ...(operation === "rename" ? { title: "Reviewed chat" } : {}) }]);
+    expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Updated chat", revision: updated.revision });
+    expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await edit("Updated chat");
+    await confirmChatEdit();
+    expect(writes.slice(before + 1)).toMatchObject([{ operation, conversationId: OTHER, expectedRevision: updated.revision }]);
+    const stored = view.server.repository.conversation(OTHER, view.server.now());
+    if (operation === "rename") {
+      expect(stored?.title).toBe("Reviewed chat");
+      expect(historyText()).toContain("Reviewed chat");
+    } else {
+      expect(stored).toBeUndefined();
+      expect(historyText()).not.toContain("Updated chat");
+    }
+  } finally { await view.close(); }
+});
+
+it("pins header Rename after selection and preserves a newer saved message through confirmation", async () => {
+  const rows = createRowStore(), view = await shell(true, servedRows(rows)), { client, writes } = view.server;
+  try {
+    await openHistory();
+    await click(otherChat);
+    await view.settle();
+    expect(chatTitle()).toBe("Other chat");
+    const { revision } = await client.assistantConversation(OTHER);
+    await click(".hub-chat-title");
+    const messageId = randomUUID();
+    const saved = await client.assistantHistoryWrite({ operation: "local", conversationId: OTHER, expectedRevision: revision, messageId, text: "Saved elsewhere" });
+    assert.ok(saved.state === "saved");
+    const before = writes.length;
+    await reportOtherChat(rows);
+    expect(document.querySelector("[data-hub-assistant-slot]")?.textContent).toContain("Saved elsewhere");
+    await confirmChatEdit();
+    expect(writes.slice(before)).toEqual([{ operation: "rename", conversationId: OTHER, expectedRevision: revision, title: "Reviewed chat" }]);
+    expect(chatTitle()).toBe("Other chat");
+    expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Other chat", revision: saved.revision, messages: [{ id: messageId }] });
+    await click(".hub-chat-title");
+    await confirmChatEdit();
+    expect(chatTitle()).toBe("Reviewed chat");
+    expect(await client.assistantConversation(OTHER)).toMatchObject({ title: "Reviewed chat", messages: [{ id: messageId }] });
+  } finally { await view.close(); }
+});
+
+it("refreshes History when the other window deletes the chat before confirmation", async () => {
+  const view = await shell(true), { client, writes } = view.server;
+  try {
+    await openHistory();
+    await click('[aria-label="Delete chat Other chat"]');
+    const { revision } = await client.assistantConversation(OTHER);
+    await client.assistantHistoryWrite({ operation: "clear", conversationId: OTHER, expectedRevision: revision });
+    const before = writes.length;
+    await confirmChatEdit();
+    expect(writes.slice(before)).toEqual([{ operation: "clear", conversationId: OTHER, expectedRevision: revision }]);
+    expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(historyText()).not.toContain("Other chat");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(chatTitle()).toBe("Saved chat");
+  } finally { await view.close(); }
+});
+
 function expectSelectionFailure() {
   expect(historyText()).toContain(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   expect(document.querySelector("[data-hub-assistant-slot][hidden][inert]")).not.toBeNull();
