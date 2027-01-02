@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
+import { assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { canRestoreQueuedWrite } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
@@ -53,6 +56,44 @@ it.each(["newer attempt", "unsettled transition"] as const)("holds a direct Not 
   assert.deepEqual(h.world.events, []);
   assert.deepEqual(runs.get(runId), queued);
   retained();
+});
+
+it("refuses Cancel with the support instruction when a later check holds the answer", async () => {
+  const { h, runId, check } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  check();
+  const queued = h.database.authority.runs.get(runId);
+  assert.ok(queued);
+  const result = h.kernel.execute({ family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+    commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, target: { runId, expectedVersion: queued.version } });
+  assert.equal(result.state, "rejected");
+  assert.equal(result.message, "Relay cannot verify the latest save answer. Ask support to check the record. Do not save again.");
+  assert.deepEqual(h.database.authority.runs.get(runId), queued);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("names the run and refuses Close Relay when the answer audit has lost its settlement", async () => {
+  const { h, runId } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const { database, clock } = h;
+  const queued = database.authority.runs.get(runId);
+  const intent = parkedIntent(database);
+  assert.ok(queued && intent.status === "parked" && intent.recheck);
+  const { commandId } = intent.recheck;
+  assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
+  editOpenStore(DatabaseSync, h, raw => editStoredProof(raw, undefined, "UPDATE commands SET state='admitted', outcome_json=NULL WHERE id=?", [commandId]));
+  const facts = database.custody.readProfileResourceCustody();
+  assert.deepEqual(facts.unreadableWriteRunIds, [runId]);
+  assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+  const lifecycle = createApplicationLifecycle({ database, model: lifecycleModel(database), requestQuit() {}, onFailure: error => { throw error; } });
+  try {
+    assert.deepEqual(await lifecycle.quitCheck(), { unreadableWriteRunId: runId });
+  } finally {
+    lifecycle.dispose();
+  }
+  assert.deepEqual(parkedIntent(database), intent);
+  assert.deepEqual(h.world.events, []);
 });
 
 function localName(expectedVersion: number, displayName: string) {
