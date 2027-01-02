@@ -138,7 +138,9 @@ describe("classified log screenshot viewer", () => {
 
   it("switches captures in order, bounds navigation and resets zoom for the selected form", async () => {
     await mount();
+    const width = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(457);
     await click("Enlarge screenshot captured at 09:32:38");
+    width.mockRestore();
     assert.equal(button("Previous screenshot").disabled, true);
     assert.equal(button("Next screenshot").disabled, false);
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "First form");
@@ -147,16 +149,37 @@ describe("classified log screenshot viewer", () => {
     const scroll = vi.spyOn(viewport, "scrollTo");
     await pick("100%");
     assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
-    assert.equal((document.querySelector('[role="dialog"] .log-viewer-image') as HTMLImageElement).style.width, "850px");
+    function checkImage(imageWidth: string, imageHeight: string, degrees: number) {
+      const image = document.querySelector('[role="dialog"] .log-viewer-image');
+      assert.ok(image instanceof HTMLImageElement);
+      assert.equal(image.style.width, imageWidth);
+      assert.equal(image.style.height, imageHeight);
+      assert.equal(image.style.transform, `translate(-50%, -50%) rotate(${degrees}deg)`);
+      const stage = image.closest(".log-image-stage");
+      assert.ok(stage instanceof HTMLElement);
+      assert.equal(stage.style.width, degrees === 90 ? imageHeight : imageWidth);
+      assert.equal(stage.style.height, degrees === 90 ? imageWidth : imageHeight);
+    }
+    checkImage("850px", "1050px", 0);
     scroll.mockClear();
     viewport.scrollTop = 240;
     viewport.scrollLeft = 80;
+    const checkPosition = () => {
+      assert.ok(document.querySelector(".log-image-viewport") === viewport);
+      assert.equal(viewport.scrollTop, 240);
+      assert.equal(viewport.scrollLeft, 80);
+      assert.deepEqual(scroll.mock.calls, []);
+    };
     await click("Zoom in");
+    checkPosition();
+    checkImage("1062.5px", "1312.5px", 0);
     await click("Rotate image");
-    assert.equal(viewport.querySelector<HTMLElement>(".log-image-stage")?.style.width, "1312.5px");
-    assert.ok(document.querySelector(".log-image-viewport") === viewport);
-    assert.deepEqual([viewport.scrollTop, viewport.scrollLeft, scroll.mock.calls], [240, 80, []]);
+    checkPosition();
+    checkImage("1062.5px", "1312.5px", 90);
     await click("Next screenshot");
+    assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
+    checkImage("425px", "575px", 0);
+    assert.equal(document.querySelector(".log-dimensions")?.textContent, "850 × 1150");
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "Second form");
     assert.equal(choice("Fit width").checked, true);
     assert.equal(button("Next screenshot").disabled, true);
