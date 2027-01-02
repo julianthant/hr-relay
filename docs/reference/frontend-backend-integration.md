@@ -749,7 +749,8 @@ their payload. The ordinary day subscription supplies month counts in its first 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
 `change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
-after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
+after a refused proof. The startup deadline client forwards that state unchanged, including on a stream
+opened during startup that stays open afterwards. Run-data freshness reads counts only while the state is `ready`. No surface renders
 month counts, so the pending state has no visible placeholder.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
