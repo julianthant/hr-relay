@@ -29,8 +29,8 @@ when the run resumes or changes. Quit sends its own request, which also checks f
 record. Replacing a status request does not cancel that check.
 
 When the dashboard opens, it reads Preflight once to show a notice about checks that need attention.
-Closing the dashboard cancels that read and any retry still waiting. Preflight reads from Settings,
-Run and Rerun are separate and continue under their own owners.
+Closing the dashboard cancels that read and any retry still waiting. Run and Rerun request their
+own checks for the selected workflow. Cancelling the startup read leaves those requests alone.
 
 ## Client facade and boundaries
 
