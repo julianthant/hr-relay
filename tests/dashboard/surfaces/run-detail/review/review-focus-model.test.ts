@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import type { RecordReviewProps } from "../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { RecordReview } from "../../../../../src/dashboard/surfaces/run-detail/review/review.js";
-import { stubEditorGlobals } from "../../../../support/helpers/dashboard/ocr-review-editor-world.js";
+import { button, stubEditorGlobals } from "../../../../support/helpers/dashboard/ocr-review-editor-world.js";
 
 const HEADING = "[data-ocr-review-heading]";
 const CHECKBOX = '[role="checkbox"]';
@@ -105,6 +105,36 @@ it.each([
   await show(false, "second");
   assert.equal(document.activeElement === second(HEADING), true);
   assert.equal(second(HEADING).hasAttribute("data-quiet-focus"), quiet);
+});
+
+it("returns focus to the record after a footer action and leaves the old name alone once the review is removed", async () => {
+  const second = await mount(false);
+  await act(async () => root?.render(createElement(RecordReview, { ...view(false), actions: { onDiscard: () => {} } })));
+  const heading = second(HEADING);
+  const discard = button(document.body, "Discard");
+  await act(async () => heading.focus());
+  await act(async () => discard.focus());
+  document.dispatchEvent(new Event("pointerdown"));
+  const focus = vi.spyOn(heading, "focus");
+  await act(async () => discard.click());
+  assert.equal(heading.isConnected, true);
+  assert.equal(focus.mock.calls.length, 0);
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  assert.equal(focus.mock.calls.length, 1);
+  assert.equal(heading.hasAttribute("data-quiet-focus"), true);
+  assert.ok(document.activeElement === heading);
+  await act(async () => discard.focus());
+  assert.equal(heading.hasAttribute("data-quiet-focus"), false);
+  const before = focus.mock.calls.length;
+  await act(async () => discard.click());
+  await act(async () => root?.unmount());
+  root = undefined;
+  assert.equal(heading.isConnected, false);
+  assert.equal(focus.mock.calls.length - before, 0);
+  await act(async () => vi.advanceTimersByTimeAsync(20));
+  assert.equal(focus.mock.calls.length - before, 0);
+  assert.equal(heading.hasAttribute("data-quiet-focus"), false);
+  assert.ok(document.activeElement === document.body);
 });
 
 it("keeps the heading focused quietly after a pointer repair and visibly after a keyboard repair", async () => {

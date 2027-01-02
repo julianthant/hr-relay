@@ -32,6 +32,7 @@ export function refocusRecord(review: HTMLElement | null, id: string | undefined
   const previous = document.activeElement;
   const dialog = previous === trigger ? review?.closest('[role="dialog"]') : undefined;
   requestAnimationFrame(() => {
+    if (!review?.isConnected) return;
     const active = document.activeElement;
     const stranded = active !== null && active === dialog
       && (previous?.isConnected === false || (previous instanceof HTMLButtonElement && previous.disabled && active.contains(previous)));
