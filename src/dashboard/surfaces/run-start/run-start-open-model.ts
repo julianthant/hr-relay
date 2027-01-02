@@ -51,8 +51,10 @@ function resetOpenDraft({ form, options: { rerunSource }, refs }: OpenContext): 
   const { update, setCustomizeSteps, workflows, selectedWorkflowRef, commandBindingRef } = form;
   update(current => ({ ...current, valueDrafts: {}, copiedOmissions: {}, sourceInputUnchanged: false,
     ...(rerunSource === undefined ? {} : { typed: { workflowId: "", draft: {} }, text: "" }) }));
-  if (rerunSource !== undefined) setCustomizeSteps(true);
-  else if (refs.live.fromRerun) {
+  if (rerunSource !== undefined) {
+    refs.live.keptPending = false;
+    setCustomizeSteps(true);
+  } else if (refs.live.fromRerun) {
     setCustomizeSteps(false);
     update(() => launchDraft.freshLaunchDraft(workflowById(workflows, selectedWorkflowRef.current), commandBindingRef.current?.authority.today));
   }
