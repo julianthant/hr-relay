@@ -102,7 +102,7 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
   useEffect(() => {
     if (fullscreenId !== undefined) lastFullscreen.current = fullscreenId;
     const frame = requestAnimationFrame(() => {
-      if (fullscreenId !== undefined) body.current?.parentElement?.querySelector<HTMLElement>('[data-review-fullscreen] button[aria-label="Exit full screen"]')?.focus();
+      if (fullscreenId !== undefined) focusOpened(body.current?.parentElement?.querySelector<HTMLElement>('[data-review-fullscreen] button[aria-label="Exit full screen"]'));
       else if (lastFullscreen.current !== undefined) focusRecord(body.current, lastFullscreen.current, 'button[aria-label="Full screen"]', true);
     });
     return () => cancelAnimationFrame(frame);

@@ -51,6 +51,7 @@ it('full screen hides the record column, the first Escape leaves it and the seco
     assert.equal(document.querySelector('[aria-label="Record review cards"]')!.classList.contains('hidden'), true);
     await finishFocusFrame();
     assert.ok(document.activeElement === exit);
+    assert.equal(exit.hasAttribute('aria-describedby'), false);
     act(pressEscape);
     assert.equal(onOpenChange.mock.calls.length, 0);
     assert.equal(document.querySelector('[data-review-fullscreen]') === null, true);
