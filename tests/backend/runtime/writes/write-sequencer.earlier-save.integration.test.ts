@@ -142,6 +142,7 @@ function countedReads({ database: { authority } }: Stored) {
         reads.items += 1;
         return authority.runs.listByItem(item);
       },
+      listChildren: id => authority.runs.listChildren(id),
       listStartedFrom: workflow => {
         reads.startedFrom += 1;
         return authority.runs.listStartedFrom(workflow);
@@ -157,10 +158,8 @@ function countedReads({ database: { authority } }: Stored) {
         return authority.deletedRuns.listByItem(item);
       },
     },
-    writeIntents: { listRetryableByRun: id => authority.writeIntents.listRetryableByRun(id), listUnresolved: () => {
-      reads.unresolved += 1;
-      return authority.writeIntents.listUnresolved();
-    } },
+    writeIntents: { listOpenByRun: id => authority.writeIntents.listOpenByRun(id),
+      listUnresolved: () => { reads.unresolved += 1; return authority.writeIntents.listUnresolved(); } },
   };
   return { reads, repositories };
 }
@@ -310,15 +309,15 @@ it("reads each found workflow once while one checker walks a stored batch of man
   assert.equal(reads.startedFrom, 2);
 });
 
-it("ignores a damaged retry of another workflow but stops the item that owns it", async () => {
+it.each(["attempting", "parked", "retryable", "owner"])("ignores a damaged %s save of another workflow but stops its own item", async status => {
   const h = await harness();
   const { run } = claimRunning(h.database, h.clock, queuedRun());
-  const id = parkSave(h, run, "damaged-retry");
+  const id = fenceSave(h, run, "damaged-save");
   const raw = new DatabaseSync(h.authorityPath);
-  assert.equal(raw.prepare("UPDATE write_intents SET status='retryable', payload_json='{}' WHERE id=?").run(id).changes, 1);
+  if (status === "owner") assert.equal(raw.prepare("UPDATE write_intents SET run_id=NULL WHERE id=?").run(id).changes, 1);
+  else assert.equal(raw.prepare("UPDATE write_intents SET status=?, payload_json='{}' WHERE id=?").run(status, id).changes, 1);
   raw.close();
-  const other = queuedRun(run.envelope.itemId);
-  const onboarding = RunRecordSchema.parse({ ...other, envelope: { ...other.envelope, workflow: "onboarding" } });
+  const onboarding = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: randomUUID(), workflow: "onboarding" } });
   assert.equal(checkEarlierSaves(h.database.authority, onboarding, () => true).state, "clear");
   assert.throws(() => checkEarlierSaves(h.database.authority, rerun(run), () => true), /Recorded save could not be read/u);
 });

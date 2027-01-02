@@ -4,9 +4,9 @@ import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
-  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom">;
+  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom" | "listChildren">;
   deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem">;
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved" | "listForShutdown">;
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved" | "listOpenByRun">;
 }>;
 type UnresolvedSave = Extract<WriteIntentRecord, { status: "attempting" | "parked" | "retryable" }>;
 type IncludeRetryable = (save: Extract<WriteIntentRecord, { status: "retryable" }>) => boolean;
@@ -120,7 +120,7 @@ function saveFamily(stored: StoredRuns, save: UnresolvedSave): Family {
   return { lineage: parentLineage(stored, save.runId), items };
 }
 
-function itemsThroughLinks(stored: StoredRuns, family: Family): ReadonlySet<string> {
+function itemsThroughLinks(stored: StoredRuns, family: Family, owners?: Set<string>): ReadonlySet<string> {
   const found = new Set<string>();
   const pending = [...family.items.values()];
   for (const item of pending) {
@@ -131,6 +131,7 @@ function itemsThroughLinks(stored: StoredRuns, family: Family): ReadonlySet<stri
       if (source !== undefined) pending.push(source);
     }
     for (const run of stored.runsOfItem(item)) {
+      owners?.add(run.runId);
       for (const successor of stored.successorsOf(run)) pending.push(successor);
     }
   }
@@ -142,10 +143,24 @@ function sharesItemUnderOneRoot(own: Family, saved: Family): boolean {
   return [...saved.items].some(([runId, item]) => saved.lineage.has(runId) && !own.lineage.has(runId) && ownItems.has(itemKey(item)));
 }
 
-function matchingSaves(stored: StoredRuns, own: Family, unresolved: readonly UnresolvedSave[]): readonly UnresolvedSave[] {
-  if (unresolved.length === 0) return [];
-  const ownItems = itemsThroughLinks(stored, own);
-  return unresolved.filter(save => {
+function openSaves({ runs, writeIntents }: EarlierSaveRepositories, owners: Set<string>, include: IncludeRetryable) {
+  const saves: UnresolvedSave[] = [];
+  for (const id of owners) {
+    for (const child of runs.listChildren(id)) owners.add(child.envelope.runId);
+    for (const save of writeIntents.listOpenByRun(id)) {
+      if (save.status === "attempting" || save.status === "parked" || (save.status === "retryable" && include(save))) saves.push(save);
+    }
+  }
+  return saves;
+}
+
+function matchingSaves(stored: StoredRuns, own: Family, repositories: EarlierSaveRepositories, include?: IncludeRetryable): readonly UnresolvedSave[] {
+  const unresolved = include === undefined ? repositories.writeIntents.listUnresolved() : [];
+  if (include === undefined && unresolved.length === 0) return [];
+  const owners = new Set(own.items.keys());
+  const ownItems = itemsThroughLinks(stored, own, include && owners);
+  const candidates = include === undefined ? unresolved : openSaves(repositories, owners, include);
+  return candidates.filter(save => {
     if (save.status === "retryable" && own.lineage.has(save.runId)) return true;
     const saved = saveFamily(stored, save);
     if ([...saved.lineage].some(runId => own.lineage.has(runId))) return sharesItemUnderOneRoot(own, saved);
@@ -153,18 +168,12 @@ function matchingSaves(stored: StoredRuns, own: Family, unresolved: readonly Unr
   });
 }
 
-function unresolvedSaves({ writeIntents }: EarlierSaveRepositories, include?: IncludeRetryable) {
-  if (include === undefined) return writeIntents.listUnresolved();
-  return writeIntents.listForShutdown().filter((save): save is UnresolvedSave =>
-    save.status === "attempting" || save.status === "parked" || (save.status === "retryable" && include(save)));
-}
-
 export function earlierSaveChecker(repositories: EarlierSaveRepositories, include?: IncludeRetryable) {
   const stored = storedRuns(repositories);
   return (run: RunRecord): EarlierSaveCheck => {
     stored.remember(run);
     const own = ownFamily(stored, run);
-    const saves = matchingSaves(stored, own, unresolvedSaves(repositories, include));
+    const saves = matchingSaves(stored, own, repositories, include);
     const save = saves.find(other => other.status === "attempting") ?? saves[0];
     return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save, saves };
   };

@@ -1,5 +1,4 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { I9CreateProfile } from "../../../../models/systems/i9/create-profile.js";
 import { descriptorRuntimeNodes } from "../../../../workflow-kit/workflow.js";
 import type { SessionNeed } from "../../../../models/sessions/session.js";
 import type { EvidenceSchemaReader } from "../../../../models/storage/evidence-schema-admission.js";
@@ -20,7 +19,7 @@ import { readEarlierSave, type WriteSequencerContext } from "../../execution/run
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
-  readonly runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom">;
+  readonly runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom" | "listChildren">;
 };
 
 export interface WriteSequencerAuthority {
@@ -80,10 +79,11 @@ export interface WriteSequencerDependencies {
 
 export function requireEarlierSavesSettled(repositories: EarlierSaveRepositories, { run, node, descriptor }: WriteSequencerContext): void {
   const taskId = node.commit.uses.id;
-  const blocksProfile = (save: Extract<WriteIntentRecord, { status: "retryable" }>) =>
+  const checkRetries = node.onAbsence === "stay-parked" && node.commit.uses.writeSafety.idempotency.oneOpenWrite === undefined;
+  const blocksRetry = (save: Extract<WriteIntentRecord, { status: "retryable" }>) =>
     save.workflowId === descriptor.id && (save.taskId === taskId || save.settlement.state === "operator-confirmed-absent")
     && descriptorRuntimeNodes(descriptor).some(step => step.kind === "transaction" && step.onAbsence === "stay-parked" && step.commit.uses.id === save.taskId);
-  const check = readEarlierSave(taskId, () => checkEarlierSaves(repositories, run, taskId === I9CreateProfile.id ? blocksProfile : undefined));
+  const check = readEarlierSave(taskId, () => checkEarlierSaves(repositories, run, checkRetries ? blocksRetry : undefined));
   if (check.state === "unresolved") {
     throw new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId: check.save.writeIntentId });
   }

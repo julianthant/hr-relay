@@ -166,7 +166,6 @@ type DependencyRepository = Readonly<{
   waitState(parentRunId: string, view?: "timeline"): (import("../../../models/run/summary.js").DelegationWaitState & { consumedHandoff?: true; childrenReady?: true }) | null;
   wait(parentRunId: string, descriptor: AnyWorkflowDescriptor): ReturnType<typeof readDelegationWait>;
 }>;
-
 type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
@@ -185,6 +184,7 @@ type WriteIntentRepository = Readonly<{
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listOwned(runId: string): readonly WriteIntentRecord[];
+  listOpenByRun(runId: string): readonly WriteIntentRecord[];
   listForShutdown(): readonly WriteIntentRecord[];
   listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;

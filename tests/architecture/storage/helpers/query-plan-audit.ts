@@ -141,7 +141,7 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     const { runId } = run.envelope;
     record("write intents by run", () => writeIntents.listByRun(runId));
     record("writeIntents.listOwned", () => writeIntents.listOwned(runId));
-    record("writeIntents.listRetryableByRun", () => writeIntents.listRetryableByRun(runId));
+    record("writeIntents.listOpenByRun", () => writeIntents.listOpenByRun(runId));
     record("writeIntents.listForShutdown", () => writeIntents.listForShutdown());
     record("writeAttempts.latestForIntent", () => writeAttempts.latestForIntent(randomUUID()));
     record("commands.listSaveDecisions", () => commands.listSaveDecisions(runId, randomUUID()));

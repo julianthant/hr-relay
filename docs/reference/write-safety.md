@@ -99,7 +99,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `observed-present` | External work discovered without this automation crossing a fence; no attempt or confirmed submission history is created |
 | `attempting` | A durable fence exists for the current generation; an active owner blocks another fence, and a lost owner requires recovery |
 | `committed` | Validated proof and durable settlement exist; ordinary execution reuses them without another click |
-| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
+| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation unless the step declares `onAbsence: "stay-parked"` |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
 The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A resolved intent can keep a `parked` attempt, because the operator's answer settles the intent and never rewrites the attempt. A workflow attempt ordinal and an intent generation are different identities.
@@ -598,10 +598,10 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
 build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
-Not saved choice for it. Both UCPath hire steps and the I-9 profile save declare it. An empty
-transaction list or profile search cannot prove that the first save failed.
+Not saved choice for it. Both UCPath hire steps, the I-9 profile save and the remote I-9 record
+submission declare it. An empty search cannot prove that the first save failed.
 
-Before saving an I-9 profile, Relay also checks for an earlier profile or hire that an operator
+Before either I-9 save, Relay also checks for an earlier I-9 save or hire that an operator
 marked absent in an older build. The same item and Rerun checks apply even if a corrected name
 changes the profile key. Relay repeats the check inside the fence transaction.
 
