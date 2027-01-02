@@ -112,7 +112,13 @@ function observeSave(hub: ReturnType<typeof createDashboardStreamHub>, resume: b
     assert.equal(view.state, "loaded");
     return view.projection?.steps.flatMap(step => step.entries.flatMap(entry => entry.kind === "decision" ? [entry.decision.state] : []));
   });
-  return { connected, day, subscription, snapshots, shown, decisions, close: () => { stop(); subscription.close(); } };
+  return {
+    connected, day, subscription, snapshots, shown, decisions,
+    close: () => {
+      stop();
+      subscription.close();
+    },
+  };
 }
 
 it.each([
