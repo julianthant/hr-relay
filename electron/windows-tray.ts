@@ -99,10 +99,44 @@ function sleepBlocker() {
   return { watch, stop };
 }
 
-export function installWindowsTray(window: BrowserWindow, path: string, quit: () => void, drain: () => void) {
+function watchWindowsSession(window: BrowserWindow, drain: () => void) {
   const power = sleepBlocker();
-  let hung = false;
   let ended = false;
+  let active = false;
+  window.on("query-session-end", event => {
+    if (ended || !active) return;
+    event.preventDefault();
+    try {
+      drain();
+    } catch (error) {
+      active = false;
+      throw error;
+    }
+  });
+  window.on("session-end", () => {
+    ended = true;
+    power.stop();
+    drain();
+  });
+  window.on("close", event => {
+    if (ended) return;
+    event.preventDefault();
+    window.minimize();
+  });
+  return {
+    watch(child: ChildProcess, disconnected: () => void) {
+      active = child.pid !== undefined;
+      power.watch(child, disconnected);
+    },
+    stop() {
+      active = false;
+      power.stop();
+    },
+  };
+}
+
+export function installWindowsTray(window: BrowserWindow, path: string, quit: () => void, drain: () => void) {
+  let hung = false;
   function open() {
     if (window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
@@ -130,16 +164,5 @@ export function installWindowsTray(window: BrowserWindow, path: string, quit: ()
   window.on("resized", save);
   window.on("unresponsive", () => { hung = true; });
   window.on("responsive", () => { hung = false; });
-  window.on("query-session-end", drain);
-  window.on("session-end", () => {
-    ended = true;
-    power.stop();
-    drain();
-  });
-  window.on("close", event => {
-    if (ended) return;
-    event.preventDefault();
-    window.minimize();
-  });
-  return { open, initialize, ...power };
+  return { open, initialize, ...watchWindowsSession(window, drain) };
 }
