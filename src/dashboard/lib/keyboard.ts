@@ -16,7 +16,7 @@ export function editing(target: EventTarget | null): boolean {
 
 export function undoKey(event: KeyboardEvent): boolean {
   return !event.defaultPrevented && !event.repeat && !event.altKey && !event.shiftKey && primaryKey(event)
-    && event.key.toLowerCase() === "z" && !(windowsKeyboard() && editing(event.target));
+    && event.key.toLowerCase() === "z";
 }
 
 export function platformChord(chord: string): string {
