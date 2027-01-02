@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Hono } from "hono";
 import { act, createElement, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, it, onTestFinished, vi } from "vitest";
 import { WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { workflowPreflightScope } from "../../../../src/backend/runs/start/preflight-scope.js";
 import { createPreflightReportService } from "../../../../src/backend/runtime/preflight/report-service.js";
@@ -43,16 +43,15 @@ afterEach(async () => {
 
 const SAMPLE_REASON = "Synthetic sample reason.";
 const sampleRows = () => [...document.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => row.textContent);
-
 interface ChecksHarnessOptions {
   failingCheck?: "config.valid" | "secrets.ucpath-sso" | false;
   beforeRerun?: () => Promise<void>;
   beforeRead?: () => Promise<void>;
   sample?: boolean;
-  firstAttempt?: Readonly<Record<string, "lost" | "silent">>;
+  firstAttempt?: Readonly<Record<string, "lost" | "silent" | "refused">>;
+  hold?: Readonly<Record<string, number>>;
 }
-
-function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, sample = false, firstAttempt = {} }: ChecksHarnessOptions = {}) {
+function checksHarness(workflowId: string, { failingCheck = "config.valid", beforeRerun, beforeRead, sample = false, firstAttempt = {}, hold = {} }: ChecksHarnessOptions = {}) {
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === workflowId)?.descriptor;
   assert.ok(descriptor, `registered workflow ${workflowId}`);
   const clock = manualClock(new Date("2026-11-17T12:00:00Z"));
@@ -89,28 +88,38 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   registerSettingsPreflightRoutes(app, { preflight: service });
   const requests: string[] = [];
   const reports: unknown[] = [];
-  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", surface: () => "run-start", fetchImpl: async (url, init) => {
+  const held: RequestInit["signal"][] = [];
+  const gate = Promise.withResolvers<void>();
+  onTestFinished(() => gate.resolve());
+  const client = createDashboardClient({ baseUrl: "http://127.0.0.1:3938", surface: () => "run-start", fetchImpl: async (url, init = {}) => {
     const path = new URL(url).pathname;
-    requests.push(`${init?.method ?? "GET"} ${path}`);
+    requests.push(`${init.method ?? "GET"} ${path}`);
     if (path === "/api/v1/profile/state") return Response.json({ state: "active", profileId: "00000000-0000-4000-8000-000000000001", epoch: 1, duoState: "ready" });
-    if (path === "/api/v1/debug/errors") { assert.ok(typeof init?.body === "string"); reports.push(JSON.parse(init.body)); return Response.json({ state: "recorded" }); }
+    if (path === "/api/v1/debug/errors") {
+      assert.ok(typeof init.body === "string");
+      reports.push(JSON.parse(init.body));
+      return Response.json({ state: "recorded" });
+    }
     if (firstAttempt[path] !== undefined && requests.filter(request => request === `GET ${path}`).length === 1) {
       if (firstAttempt[path] === "lost") throw new TypeError("Failed to fetch");
+      if (firstAttempt[path] === "refused") return Response.json({ state: "error", code: "DASHBOARD_READ_FAILED", message: "Synthetic refusal.", retryable: false }, { status: 500 });
       await new Promise<never>(() => undefined);
+    }
+    if (hold[path] === requests.filter(request => request === `GET ${path}`).length) {
+      held.push(init.signal);
+      await gate.promise;
     }
     if (path === "/api/v1/preflight/rerun") await beforeRerun?.();
     if (path === "/api/v1/preflight") {
       await beforeRead?.();
       if (sample) return Response.json({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: SAMPLE_REASON });
     }
-    return app.request(url, { ...init, headers: { ...init?.headers, host: "127.0.0.1:3938" } });
+    return app.request(url, { ...init, headers: { ...init.headers, host: "127.0.0.1:3938" } });
   } });
-  return { client, clock, observations, reports, requests, scope };
+  return { client, clock, gate, held, observations, reports, requests, scope };
 }
-
 const checksRetry = () => document.querySelector<HTMLButtonElement>('section[aria-label="Checks"] [role="alert"] button[aria-label="Retry"]');
 const checksUnavailable = () => checksRetry() !== null;
-
 function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
   client: DashboardClient;
   workflowId: string;
@@ -125,7 +134,6 @@ function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
     createElement(RunChecksStage, { checks: checks.state, onFix: () => undefined, onRecheck: checks.recheck }),
     createElement("button", { disabled: blocked, "data-checks-start": true }, "Start dry run"));
 }
-
 async function mount(client: DashboardClient, workflowId: string, requiresOcr = false) {
   const host = document.createElement("div");
   document.body.append(host);
@@ -439,15 +447,43 @@ it.each([false, true])("enables OCR Start only when the connected account's fres
 });
 
 it("does not execute a late check after the dialog has closed during settings acquisition", async () => {
-  const h = checksHarness("emergency-contact", { failingCheck: false });
-  const settings = Promise.withResolvers<typeof FIXTURE_LAUNCH_SETTINGS>();
-  await mount({ ...h.client, launchSettings: () => settings.promise }, "emergency-contact");
+  const h = checksHarness("emergency-contact", { failingCheck: false, hold: { "/api/v1/settings/editable": 1, "/api/v1/bootstrap": 1 } });
+  await h.client.readProfileSession();
+  await mount(h.client, "emergency-contact");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
+  assert.deepEqual(h.held.map(signal => signal?.aborted), [false, false]);
   await act(async () => { root?.unmount(); });
   root = undefined;
-  settings.resolve(FIXTURE_LAUNCH_SETTINGS);
+  assert.deepEqual(h.held.map(signal => signal?.aborted), [true, true]);
+  h.gate.resolve();
   await settle();
   assert.deepEqual(h.observations, []);
+  assert.equal(h.requests.filter(request => request === "POST /api/v1/preflight/rerun").length, 0);
+  assert.deepEqual(h.reports, []);
+});
+
+it("cancels the read after a completed preparation when the dialog closes and reports nothing late", async () => {
+  const h = checksHarness("emergency-contact", { failingCheck: false, hold: { "/api/v1/preflight": 2 } });
+  await h.client.readProfileSession();
+  await mount(h.client, "emergency-contact");
+  assert.deepEqual(h.observations, requiredPreflightChecks(h.scope.requestedCapabilities));
+  assert.deepEqual(h.held.map(signal => signal?.aborted), [false]);
+  await act(async () => { root?.unmount(); });
+  root = undefined;
+  assert.deepEqual(h.held.map(signal => signal?.aborted), [true]);
+  h.gate.reject(new TypeError("Failed to fetch"));
+  await settle();
+  assert.deepEqual(h.requests.filter(request => request.includes("/preflight")), ["GET /api/v1/preflight", "POST /api/v1/preflight/rerun", "GET /api/v1/preflight"]);
+  assert.deepEqual(h.reports, []);
+});
+
+it.each([["/api/v1/settings/editable", "/api/v1/bootstrap"], ["/api/v1/bootstrap", "/api/v1/settings/editable"]])("keeps the refusal of %s and stops the pending %s", async (refused, pending) => {
+  const h = checksHarness("emergency-contact", { firstAttempt: { [refused]: "refused" }, hold: { [pending]: 1 } });
+  await mount(h.client, "emergency-contact");
+  assert.deepEqual(h.held.map(signal => signal?.aborted), [true]);
+  h.gate.resolve();
+  await settle();
+  assert.ok(checksRetry()?.closest('[role="alert"]')?.textContent?.includes("Could not run checks"), document.body.textContent ?? "");
   assert.equal(h.requests.filter(request => request === "POST /api/v1/preflight/rerun").length, 0);
 });
 
