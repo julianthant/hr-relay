@@ -91,9 +91,9 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
   const close = () => setEditing(undefined);
   const submit = () => {
     if (!writable || !editing || saving) return;
-    const id = editing[1];
+    const [, id, revision] = editing;
     setSaving(true);
-    void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
+    void (rename ? model.rename(id, title, revision) : model.remove(id, revision)).then(saved => {
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);
