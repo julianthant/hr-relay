@@ -1,6 +1,6 @@
 import { isBackendEntrypoint } from "../../src/backend/app/host/backend-entry.js";
 import type { z } from "zod";
-import { DashboardFailedSchema, DashboardStoppedSchema } from "../../src/models/runtime/dashboard-control.js";
+import { BackendCauseSchema, DashboardFailedSchema, DashboardStoppedSchema } from "../../src/models/runtime/dashboard-control.js";
 import { ERROR_CATALOG, ErrorCatalogCodeSchema } from "../../src/models/failures/error-catalog.js";
 import { StorageMaintenanceCustodyUnavailableError } from "../../src/backend/storage/maintenance/custody-availability.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
@@ -52,6 +52,29 @@ function codedFailureReason(error: unknown): string {
   return "Relay encountered an unexpected failure; preserve its state and report the failed step.";
 }
 
+function backendCauseDetail(error: Error) {
+  if (error.message === "powershell reported a display resolution in an unrecognized shape") return "host-display-probe-failed";
+  if (error.message.startsWith("directory-integrity:")) return "directory-integrity";
+  if (error.name === "WindowsPrivatePathError" && "reason" in error) return BackendCauseSchema.shape.detail.safeParse(error.reason).data;
+  return undefined;
+}
+
+export function relayBackendFailure(error: unknown) {
+  const causes: z.infer<typeof BackendCauseSchema>[] = [];
+  const seen = new Set<Error>();
+  let cause = error;
+  while (cause instanceof Error && !seen.has(cause) && causes.length < 4) {
+    seen.add(cause);
+    const name = BackendCauseSchema.shape.name.safeParse(cause.name).data ?? "Error";
+    const code = BackendCauseSchema.shape.code.safeParse("code" in cause ? cause.code : undefined).data;
+    const message = BackendCauseSchema.shape.message.safeParse(cause.message).data;
+    const detail = backendCauseDetail(cause);
+    causes.push({ name, ...(code !== undefined && { code }), ...(message && { message }), ...(detail && { detail }) });
+    cause = cause.cause;
+  }
+  return DashboardFailedSchema.parse({ type: "relay-dashboard-failed", reason: relayFailureReason(error), causes });
+}
+
 export async function runRelayBackend(run: () => Promise<void> = async () => {
   const { runSecureEnvironmentEntrypoint } = await import("./secure-env-bootstrap.js");
   await runSecureEnvironmentEntrypoint(["cli", "dashboard", "--prod"]);
@@ -74,7 +97,7 @@ if (isBackendEntrypoint(import.meta.url)) {
     if (send === undefined) throw new RelayPublicFailure("The Relay backend must be started by relay.cmd.");
     result = await runRelayBackend();
   } catch (error) {
-    result = DashboardFailedSchema.parse({ type: "relay-dashboard-failed", reason: relayFailureReason(error) });
+    result = relayBackendFailure(error);
     process.exitCode = 1;
   }
   if (send !== undefined && process.connected) {

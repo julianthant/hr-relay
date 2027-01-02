@@ -135,6 +135,26 @@ it("starts the checkout sidecar from the locked selection and releases its pin o
   expect(remove).toHaveBeenCalledExactlyOnceWith("shell-pin", { force: true });
 });
 
+it("logs the reported backend failure and causes before exit while showing only the public reason", async () => {
+  const { child, log, loadURL } = await shell();
+  const reason = "A required local port is already in use.";
+  child.emit("message", { type: "relay-dashboard-failed", reason, causes: [{ name: "Error", code: "EADDRINUSE" }] });
+  child.emit("exit", 1, null);
+  child.emit("close", 1, null);
+  expect(await text(log)).toBe(`backend failed: ${reason}\nbackend cause: Error EADDRINUSE\nbackend exited with code 1\n`);
+  const notice = decodeURIComponent(loadURL.mock.calls[1][0]);
+  expect(notice).toContain(reason);
+  expect(notice).not.toContain("EADDRINUSE");
+});
+
+it("prevents multiline IPC reasons from injecting log entries", async () => {
+  const { child, log } = await shell();
+  child.emit("message", { type: "relay-dashboard-failed", reason: "private-account\nprivate-path" });
+  child.emit("exit", 1, null);
+  child.emit("close", 1, null);
+  expect(await text(log)).not.toContain("private");
+});
+
 it("reports a crash immediately and logs trailing output until the backend pipes close", async () => {
   const { child, log, loadURL } = await shell();
   child.emit("message", { type: "hrauto-dashboard-ready" });
@@ -152,7 +172,8 @@ it("reports a crash immediately and logs trailing output until the backend pipes
 });
 
 it("replays a spawn failure raised before the backend watcher attaches", async () => {
-  const { loadURL } = await shell(true);
+  const { loadURL, log } = await shell(true);
+  expect(await text(log)).toBe("backend spawn failed\n");
   expect(loadURL).toHaveBeenCalledTimes(2);
   expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
 });

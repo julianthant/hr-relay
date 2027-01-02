@@ -58,6 +58,14 @@ $probe = {
     if ((Protect-Text '3f9c1d7ab2e84c60915df7a2') -ne '[redacted]' -or (Protect-Text 'windows-root-protected-process') -ne 'windows-root-protected-process') {
         throw 'Setup diagnostics hide failure codes'
     }
+    foreach ($line in @(
+        'backend failed: STORAGE_FIXED_LAYOUT_REFUSED: The app data location could not be verified. Startup stopped; data is kept.',
+        'backend cause: FixedLayoutRefusedError STORAGE_FIXED_LAYOUT_REFUSED',
+        'backend cause: Error fixed-layout-directory-unsafe',
+        'backend cause: Error ERR_MODULE_NOT_FOUND'
+    )) {
+        if ((Protect-Text $line) -cne $line) { throw 'Setup diagnostics hide backend failure details' }
+    }
     function Save-Diagnostics {
         $snapshot = [ordered]@{ logExists = $null; logBytes = $null; tail = @(); children = @(); title = $null }
         try {

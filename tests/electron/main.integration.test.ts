@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
@@ -240,6 +240,10 @@ describe.skipIf(process.platform !== "darwin")("Electron shell", { timeout: scal
       const page = await app.firstWindow();
       await page.getByText("A required local port is already in use.").waitFor({ timeout: scaledMs(120_000) });
       await page.getByText(`Boot log: ${join(root, "electron", "backend.log")}`).waitFor();
+      await vi.waitFor(() => {
+        const log = readFileSync(join(root, "electron", "backend.log"), "utf8");
+        assert.match(log, /backend failed: A required local port is already in use\.[\s\S]*backend exited with code 1/u);
+      });
       await quitWithoutOrphans(app, false);
     } finally { await new Promise(resolve => { server.close(resolve); }); }
   });

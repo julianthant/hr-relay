@@ -4,10 +4,10 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { app, dialog, type BrowserWindow } from "electron";
 import { z } from "zod";
-import { DashboardFailedSchema, DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
+import { DashboardStopSchema, DashboardStoppedSchema } from "../src/models/runtime/dashboard-control.ts";
 import { currentGeneration, startPinned } from "../scripts/build/output-lock.ts";
 import { forceStop, forceWindowsStop, reconcileBackendExit } from "./forced-stop.ts";
-import { confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
+import { backendFailureNotice, confirmQuit, countActiveRuns, noticePage, openDashboardWindow } from "./dashboard-window.ts";
 
 const STOP_TIMEOUT_MS = 5 * 60_000;
 const LISTENING = /^dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
@@ -143,7 +143,7 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
   child.on("message", (message: unknown) => {
     if (DashboardReadySchema.safeParse(message).success) { ready = true; openBackendWindow(address, ready); }
     receipt ??= DashboardStoppedSchema.safeParse(message).data;
-    failure ??= DashboardFailedSchema.safeParse(message).data?.reason;
+    failure ??= backendFailureNotice(message, log);
   });
   desktop?.watch(child, () => {
     if (receipt || backend !== child) return;
@@ -151,8 +151,8 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
     showFailure("The backend control channel disconnected.");
   });
   child.once("error", error => {
-    if (child.pid === undefined) { backend = undefined; unpin(); log.end(`${error.message}\n`); }
-    else log.write(`${error.message}\n`);
+    if (child.pid === undefined) { backend = undefined; unpin(); log.end("backend spawn failed\n"); }
+    else log.write("backend process error\n");
     showFailure(`The backend could not start: ${error.message}`);
   });
   child.once("exit", (code, signal) => {

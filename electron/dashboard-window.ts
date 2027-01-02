@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog } from "electron";
-import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
+import { DashboardFailedSchema, UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
 const MAC_FRAME = { titleBarStyle: "hiddenInset", titleBarOverlay: { height: 56 }, trafficLightPosition: { x: 15, y: 27 }, minWidth: 1024, minHeight: 720 } as const;
@@ -9,6 +9,16 @@ interface DashboardWindowOptions {
   readonly frame?: Electron.Rectangle;
   readonly origin: () => string | undefined;
   readonly onCredential: (credential: string) => void;
+}
+
+export function backendFailureNotice(message: unknown, log: NodeJS.WritableStream): string | undefined {
+  const failure = DashboardFailedSchema.safeParse(message).data;
+  if (!failure) return undefined;
+  if (!/[\r\n]/u.test(failure.reason)) log.write(`backend failed: ${failure.reason}\n`);
+  for (const { name, code, message: token, detail } of failure.causes ?? []) {
+    log.write(`backend cause: ${[name, code, token, detail].filter(value => value !== undefined).join(" ")}\n`);
+  }
+  return failure.reason;
 }
 
 export function noticePage(title: string, detail: string): string {
