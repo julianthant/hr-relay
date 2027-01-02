@@ -11,7 +11,6 @@ import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { backupIdentity, linkedAttempt, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
-import { withWindowsQueryHost } from "./windows-query-host.js";
 import { custodyFailureStage, LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
 
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
@@ -90,6 +89,7 @@ export function windowsBackupScope() {
 
 export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, profileId: string, work: () => Promise<T>): Promise<T> {
   if (process.platform !== "win32") return work();
+  const { withWindowsQueryHost } = await import("./windows-query-host.js");
   const operation = machine.machine.maintenanceOperation();
   const root = join(machine.stateRoot, "profiles", profileId);
   const checkFolder = (path: string) => windowsClosureCensus(machine, operation, [path])();

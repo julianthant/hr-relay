@@ -73,6 +73,15 @@ function showBackupNotice(line: string): void {
   void window.loadURL(noticePage("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
 }
 
+function sidecar() {
+  return app.isPackaged ? { node: join(process.resourcesPath, "node", "bin", "node"), root: realpathSync(join(process.resourcesPath, "relay")) } : { node: "node", root: join(import.meta.dirname, "..") };
+}
+
+function quitInstead(event: { preventDefault(): void }): void {
+  event.preventDefault();
+  void quit();
+}
+
 function openBackendWindow(address: string | undefined, ready: boolean): void {
   if (address === undefined || !ready || origin !== undefined || window === undefined) return;
   origin = `http://${address}`;
@@ -96,8 +105,7 @@ async function startBackend(): Promise<void> {
     watchBackend(job.child, undefined, undefined);
     return;
   }
-  const root = app.isPackaged ? realpathSync(join(process.resourcesPath, "relay")) : join(import.meta.dirname, "..");
-  const node = app.isPackaged ? join(process.resourcesPath, "node", "bin", "node") : "node";
+  const { node, root } = sidecar();
   const env = app.isPackaged ? (await import("../src/models/config/secrets.ts")).workerBootstrapEnvironment() : undefined;
   const outdir = join(root, "dist", "backend");
   mkdirSync(app.getPath("userData"), { recursive: true, mode: 0o700 });
@@ -243,11 +251,7 @@ else if (updateStartup !== "failed") {
     app.focus({ steal: true });
     window.focus();
   });
-  app.on("before-quit", event => {
-    if (backend === undefined && updater === undefined) return;
-    event.preventDefault();
-    void quit();
-  });
+  app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) quitInstead(event); });
   app.on("window-all-closed", () => { void quit(); });
   const opening = app.whenReady().then(async () => {
     if (trialBoot) process.on("SIGTERM", stopTrial);
@@ -261,11 +265,7 @@ else if (updateStartup !== "failed") {
       if (backend) stopBackend(backend);
       else void quit();
     });
-    else window.on("close", event => {
-      if (backend === undefined) return;
-      event.preventDefault();
-      void quit();
-    });
+    else window.on("close", event => { if (backend !== undefined) quitInstead(event); });
     const starting = window.loadURL(noticePage("Relay is starting", "This takes a few seconds."));
     if (desktop) void desktop.initialize(starting);
     if (windows && exiting) return;
