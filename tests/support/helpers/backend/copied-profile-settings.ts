@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
+import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
+import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { activeSettingsConfig, readBootSettings } from "../../../../src/backend/runtime/settings/settings-runtime.js";
+import type { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
+import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../../src/models/config/settings.js";
+import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { systemClock } from "../../../../src/rules/time/clock.js";
+import { testRunService } from "../../fixtures/run-lifecycle-fixtures.js";
+import { createProfileFixtureCredentials } from "../synthetic-database-admission.js";
+import { runRecordOf } from "./dashboard-run-seeds.js";
+
+const host = hostConfigFacts({});
+
+function openSettings(person: RuntimeAdmission) {
+  const credentials = createProfileFixtureCredentials(person);
+  const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "clone-settings-test" },
+    { clock: systemClock, credentials });
+  const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock,
+    { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
+  return { authority, credentials, resolve };
+}
+
+export function saveSettings(person: RuntimeAdmission, paths: Readonly<Record<string, string>>): void {
+  const { authority, credentials, resolve } = openSettings(person);
+  try {
+    const saved = authority.withAuthorityTransaction(repositories => {
+      const current = readBootSettings(repositories);
+      if (repositories.runtimeConfig.get() === undefined) {
+        const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolve(current.settings);
+        repositories.runtimeConfig.initialize({ configSnapshotId: randomUUID(), revision: current.revision, config, fingerprint, provenance,
+          preferences, preferencesFingerprint, capturedAt: systemClock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID });
+      }
+      return current;
+    });
+    if (Object.keys(paths).length === 0) return;
+    const patch = SettingsPatchSchema.parse(Object.fromEntries(Object.entries(paths).map(([key, set]) => [`paths.${key}`, { set }])));
+    const applied = executeSettingsCommand({ authority, settings: createSettingsApplicationExecutor(resolve, credentials), clock: systemClock, ids: systemIdFactory }, {
+      commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+      source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
+      payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
+    });
+    assert.equal(applied.state, "applied");
+  } finally { authority.close(); }
+}
+
+export function queueCopiedRuns(person: RuntimeAdmission): void {
+  const { authority } = openSettings(person);
+  try {
+    const active = authority.authority.runtimeConfig.get();
+    assert.ok(active);
+    const { configSnapshotId, configFingerprint } = active;
+    const [queued, paused] = [1, 2].map(seed => runRecordOf({ seed, dryRun: true, enqueuedAt: systemClock.now().toISOString() }))
+      .map(run => ({ ...run, envelope: { ...run.envelope, configSnapshotId, configFingerprint } }));
+    for (const run of [queued, paused]) authority.authority.runs.enqueue(run);
+    requireLifecycleApplied(testRunService(authority, systemClock).pause({ commandId: randomUUID(), runId: paused.envelope.runId,
+      expectedVersion: paused.version, origin: "shutdown" }));
+  } finally { authority.close(); }
+}
+
+export function holdAdmission(person: RuntimeAdmission, reason: "shutdown" | "update" | "logout" = "shutdown"): void {
+  const { authority } = openSettings(person);
+  try {
+    authority.withAuthorityTransaction(repositories => {
+      const active = repositories.runtimeConfig.get();
+      assert.ok(active);
+      repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: active.generation, reason });
+    });
+  } finally { authority.close(); }
+}
+
+export function activeState(person: RuntimeAdmission) {
+  const { authority } = openSettings(person);
+  try {
+    return authority.withAuthorityReadSnapshot(() => {
+      const saved = readBootSettings(authority.authority);
+      const current = authority.authority.settingsCurrent.get();
+      const history = current && {
+        current,
+        command: authority.authority.commands.getSettingsHistory(current.commandId),
+        audit: authority.authority.commandAudits.findSettingsHistory(current.commandId),
+      };
+      return { history, paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
+        active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission(),
+        runs: authority.authority.runs.listNonTerminal() };
+    });
+  } finally { authority.close(); }
+}

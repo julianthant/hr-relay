@@ -1,25 +1,38 @@
 import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
+import { WORKER_PROCESS_MECHANIC_KEYS } from "../../../src/models/config/secrets.js";
+import { credentialKeychainTestEnvironment, FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
 
 const fixture = vi.hoisted(() => {
   process.env.RELAY_RUNTIME_PROFILE = "development";
-  return { home: "", keychain: [] as string[][] };
+  return { home: "", keychain: [] as string[][], copiedKeys: false };
 });
 vi.mock("node:os", async original => {
   const os = await original<typeof import("node:os")>();
   return { ...os, userInfo: () => ({ ...os.userInfo(), homedir: fixture.home }) };
 });
-vi.mock("@napi-rs/keyring", () => ({ Entry: class {
-  constructor(readonly service: string, readonly account: string) {}
-  getPassword() { fixture.keychain.push(["get", this.service, this.account]); return null; }
-  setPassword() { throw new Error("OS keychain write in a test"); }
-  deletePassword() { throw new Error("OS keychain delete in a test"); }
-} }));
+vi.mock("@napi-rs/keyring", async () => {
+  const { FakeKeyringEntry } = await import("../../support/helpers/credential-keychain-fake.js");
+  return { Entry: class {
+    constructor(readonly service: string, readonly account: string) {}
+    getPassword() {
+      if (fixture.copiedKeys) return new FakeKeyringEntry(this.service, this.account).getPassword();
+      fixture.keychain.push(["get", this.service, this.account]);
+      return null;
+    }
+    setPassword(secret: string) {
+      if (!fixture.copiedKeys) throw new Error("OS keychain write in a test");
+      new FakeKeyringEntry(this.service, this.account).setPassword(secret);
+    }
+    deletePassword() { throw new Error("OS keychain delete in a test"); }
+  } };
+});
 vi.mock("../../../src/backend/runtime/browser/onboarding-duo-provider.js", { spy: true });
 
 const { composeDashboardApplication } = await import("../../../src/backend/app/composition/dashboard/compose.js");
@@ -27,8 +40,17 @@ const { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } = aw
 const { acquireEntrypointAdmission } = await import("../../../src/backend/storage/admission/bootstrap-admission.js");
 const { RuntimeLifetimeLock } = await import("../../../src/backend/storage/admission/lifetime-lock.js");
 const { createCredentialKeyCustody } = await import("../../../src/backend/storage/configuration/credential-key-custody.js");
+const { readPendingShutdownBackup } = await import("../../../src/backend/storage/maintenance/shutdown-backup-launch.js");
+const { parseCurrentBackupManifest } = await import("../../../src/backend/storage/sqlite/backup-manifests.js");
+const { verifyBackupBytesAtPath, verifyBackupLogFiles } = await import("../../../src/backend/storage/sqlite/backup-service.js");
 const duo = await import("../../../src/backend/runtime/browser/onboarding-duo-provider.js");
 const { runtimeProfiles } = await import("../../../src/models/config/define-runtime-isolation.js");
+
+const { launchDashboard } = await import("../../../scripts/dev/dashboard.js");
+const { readCopyWorkspace } = await import("../../../scripts/profiles/copy-signin.js");
+const { copyDisposableProfile, rebindControlWorkspace } = await import("../../../scripts/verify/prelogin-rehearsal.js");
+const { createBoundProfileFixture } = await import("../../support/helpers/admission-fixture.js");
+const { activeState, holdAdmission, queueCopiedRuns, saveSettings } = await import("../../support/helpers/backend/copied-profile-settings.js");
 
 const copySignin = { profile: "development" as const,
   credentials(): never { throw new Error("UCPath credentials read during composition"); },
@@ -161,3 +183,128 @@ it("refuses a fixture workspace outside the temporary root before the owned back
     expect(readdirSync(workspace)).toEqual([]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 60_000);
+
+async function openCopy(root: string): Promise<{ status: number; state: string }> {
+  const signals = new EventEmitter(), ready = Promise.withResolvers<string>();
+  const finished = launchDashboard({ profile: "development", signals, frontendOwnerFile: join(root, "frontend-owner"),
+    webArgs: ["--eval", "setInterval(() => undefined, 60_000)"],
+    copySignin: { backendEntry: join(repositoryRoot, "scripts/profiles/copy-signin.ts"), skipQueuedRestore: true,
+      ready: ready.resolve, phone() { throw new Error("Duo approval while opening a copy"); } } });
+  let state: string;
+  try {
+    await Promise.race([ready.promise, finished.then(() => { throw new Error("copy stopped before it was ready"); })]);
+    const origin = `http://127.0.0.1:${String(runtimeProfiles.development.backendPort)}`;
+    state = await readCopyWorkspace(origin, AbortSignal.timeout(60_000)).then(opened => opened.state,
+      (error: unknown) => error instanceof Error ? error.message : String(error));
+  } finally { signals.emit("SIGTERM"); }
+  return { status: await finished, state };
+}
+
+function stoppedLifetime(copy: string) {
+  const log = join(copy, rebuildRuntimeIsolation.stateRoot, "logs", "shutdown-backup.log");
+  return vi.waitFor(() => {
+    if (readPendingShutdownBackup(copy) !== undefined) throw new Error(`shutdown backup pending\n${existsSync(log) ? readFileSync(log, "utf8") : ""}`);
+    return RuntimeLifetimeLock.acquire(runtimeProfiles.development.lockPort);
+  }, { timeout: 60_000, interval: 250 });
+}
+
+async function verifiedShutdownBackups(copy: string, profileId: string): Promise<number> {
+  const directory = join(copy, rebuildRuntimeIsolation.stateRoot, "profiles", profileId, "backups", "authority");
+  const names = readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
+  for (const name of names) {
+    const manifest = parseCurrentBackupManifest(JSON.parse(readFileSync(join(directory, name), "utf8")));
+    const path = join(directory, manifest.backupFileName);
+    await verifyBackupBytesAtPath(path, manifest);
+    await verifyBackupLogFiles(path, manifest);
+  }
+  return names.length;
+}
+
+function writeCopyPreload(root: string, copy: string): string {
+  const preload = join(root, "copy-process-preload.mjs");
+  writeFileSync(preload, `
+    import childProcess from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import os from "node:os";
+    import threads from "node:worker_threads";
+    const read = os.userInfo;
+    os.userInfo = options => ({ ...read(options), homedir: ${JSON.stringify(fixture.home)} });
+    const isolated = options => options?.env?.RELAY_DISPOSABLE_PROFILE_WORKSPACE !== ${JSON.stringify(copy)} ? options : { ...options,
+      env: { ...options.env, NODE_OPTIONS: process.env.NODE_OPTIONS, RELAY_TEST_KEYCHAIN: process.env.RELAY_TEST_KEYCHAIN } };
+    const { fork, spawn } = childProcess;
+    childProcess.fork = (entry, args, options) => fork(entry, args, isolated(options));
+    childProcess.spawn = (command, args, options) => spawn(command, args, isolated(options));
+    threads.Worker = class extends threads.Worker {
+      constructor(entry, options) { super(entry, isolated(options)); }
+    };
+    syncBuiltinESMExports();
+    if (threads.isMainThread && process.argv.includes("finish-shutdown-backup")) appendFileSync(${JSON.stringify(join(root, "isolated-finishers"))}, "started\\n");
+  `);
+  return pathToFileURL(preload).href;
+}
+
+function isolateCopyProcesses(root: string, copy: string): void {
+  const kept = new Set<string>([...WORKER_PROCESS_MECHANIC_KEYS, "NODE_ENV", "VITEST"]);
+  for (const key of Object.keys(process.env)) if (!kept.has(key)) vi.stubEnv(key, undefined);
+  const keychain = credentialKeychainTestEnvironment({});
+  const environment = { ...keychain, NODE_OPTIONS: `${keychain.NODE_OPTIONS ?? ""} --import=${writeCopyPreload(root, copy)}`,
+    HOME: fixture.home, PLAYWRIGHT_BROWSERS_PATH: browsers, RELAY_RUNTIME_PROFILE: "development", RELAY_DISPOSABLE_PROFILE_WORKSPACE: copy };
+  for (const [key, value] of Object.entries(environment)) vi.stubEnv(key, value);
+}
+
+async function verifyStoppedCopy(copy: string, profileId: string, saved: ReturnType<typeof activeState>["saved"]): Promise<void> {
+  const lifetime = await stoppedLifetime(copy);
+  try {
+    const machine = acquireEntrypointAdmission(copy, "exclusive", lifetime);
+    try {
+      const person = machine.profiles.admitProfile(profileId);
+      try {
+        const opened = activeState(person);
+        expect(opened.paths.browserProfileRoot).toBe(join(person.stateRoot, "browsers"));
+        expect(opened.saved).toEqual(saved);
+        expect(opened.runs.map(run => [run.lifecycle.state, run.pause?.state, run.claimGeneration])).toEqual([["queued", "paused", 0], ["queued", "paused", 0]]);
+      } finally { person.release(); }
+    } finally { machine.release(); }
+  } finally { await lifetime.close(); }
+}
+
+it.skipIf(process.platform === "win32")("opens and reopens a disposable copy whose active settings name the installed browser folder", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-copy-reopen-"))), copy = join(root, "copy");
+  fixture.home = join(root, "home");
+  fixture.copiedKeys = true;
+  const installed = applicationDataWorkspace({ platform: "darwin", homeDirectory: fixture.home }, "development");
+  for (const directory of [installed, copy]) mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const source = await createBoundProfileFixture({ workspace: installed });
+  try {
+    const { installationId, profileId } = source.admission.profileBinding;
+    saveSettings(source.admission, {});
+    queueCopiedRuns(source.admission);
+    holdAdmission(source.admission);
+    const before = activeState(source.admission);
+    await source.closeController();
+    const bytes = readFileSync(source.path);
+    copyDisposableProfile(installed, copy, "tracker");
+    rebindControlWorkspace(copy, copy);
+    isolateCopyProcesses(root, copy);
+    expect(process.env.NODE_OPTIONS).toContain("/credential-keychain-process-preload.mjs");
+    expect(FakeKeyringEntry.snapshot().map(([account]) => account)).toContain(`Relay:development:${installationId}:${profileId}`);
+    expect(process.env.RELAY_TEST_KEYCHAIN).toBe(JSON.stringify(FakeKeyringEntry.snapshot()));
+    for (const [index, start] of ["first start", "reopen"].entries()) {
+      expect(await openCopy(root), start).toEqual({ status: 0, state: "active" });
+      await (await stoppedLifetime(copy)).close();
+      expect(await verifiedShutdownBackups(copy, profileId), start).toBe(index + 1);
+      expect(readFileSync(join(root, "isolated-finishers"), "utf8"), start).toBe("started\n".repeat(index + 1));
+    }
+
+    await verifyStoppedCopy(copy, profileId, before.saved);
+    expect(before.paths.browserProfileRoot).toBe(join(source.stateRoot, "browsers"));
+    expect(readFileSync(source.path).equals(bytes)).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.copiedKeys = false;
+    try { await (await stoppedLifetime(copy)).close(); }
+    finally { await source.close(); }
+  }
+  rmSync(root, { recursive: true, force: true });
+}, 300_000);
