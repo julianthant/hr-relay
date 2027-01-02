@@ -1,13 +1,12 @@
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { isOpenableAuthoritySchemaVersion } from "../../../models/config/authority-schema-versions.js";
 import { ProfileOperationSchema, readyPeople } from "../../../models/profiles/profile.js";
 import { isRetainedBrowserRegistryStage } from "../browser-root-contract.js";
 import { fixedLayoutAdmits, readFixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { proveProfileRootsUnused } from "../maintenance/process-closure.js";
-import { readIntPragma } from "../sqlite/authority-connection.js";
-import { assertReleaseUpgrade, inspectOpenDatabase } from "../sqlite/backup-inspection.js";
+import { inspectReleaseStore, ShutdownBackupRequired } from "./release-store.js";
+import { prepareReleaseUpgrade } from "../sqlite/backup-inspection.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
 import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
 import { assertLoginMembership, ProfileVerifierDocumentSchema, type StoppedRegistryV5Schema } from "../stopped-login-formats.js";
@@ -75,26 +74,25 @@ function assertRegistryContinuity(locator: InstallationLocator, source: ReleaseS
   if (!matchesProfileRegistryContinuity(locator, source)) fail("profile-registry-continuity-mismatch");
 }
 
-function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitness>[0], key: Buffer, initialWorkspace?: string): void {
+function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitness>[0], key: Buffer, paths: ReleasePaths): void {
+  const { initialWorkspace, locator } = paths;
   const witness = assertConversionStoreWitness(store, key, initialWorkspace !== undefined);
   if (initialWorkspace !== undefined && witness !== null) fail("release-unexpected-store-enrollment");
-  const { installationId, profileId } = store.binding;
-  const root = join(store.stateRoot, "profiles", profileId);
+  const root = join(store.stateRoot, "profiles", store.binding.profileId);
+  const directory = join(root, "backups", "authority");
   if (initialWorkspace !== undefined) {
-    assertNoSymlinkComponents(join(root, "backups", "authority"));
+    assertNoSymlinkComponents(directory);
     privateDirectory(root);
-    for (const directory of [join(root, "backups"), join(root, "backups", "authority")]) {
-      if (lstatMaybe(directory)) privateDirectory(directory);
+    for (const folder of [join(root, "backups"), directory]) {
+      if (lstatMaybe(folder)) privateDirectory(folder);
     }
   }
-  const path = join(root, "state.db");
-  withReadonlyAuthoritySnapshot(path, database => {
-    const version = readIntPragma(database, "user_version");
-    if (!isOpenableAuthoritySchemaVersion(version)) fail("release-authority-schema-unsupported");
-    const inspection = inspectOpenDatabase(database, version);
-    if (inspection.installationId !== installationId || inspection.profileId !== profileId) fail("release-authority-membership-mismatch");
+  const rehearse = initialWorkspace === undefined ? undefined
+    : prepareReleaseUpgrade([initialWorkspace, locator.stateRoot, locator.artifactRoot, root], store.binding);
+  withReadonlyAuthoritySnapshot(join(root, "state.db"), database => {
+    const inspection = inspectReleaseStore(database, store.binding, initialWorkspace === undefined ? undefined : directory);
     using fences = captureRestoreWriteFenceProof(readSource => readSource(database));
-    if (initialWorkspace !== undefined) return assertReleaseUpgrade(database, initialWorkspace, store.binding);
+    if (rehearse) return rehearse(database);
     if (witness === null) fail("release-stopped-store-witness-missing");
     if (inspection.schemaVersion !== witness.schemaVersion || inspection.authorityGeneration !== witness.generation
       || fences.digest !== witness.fences) fail("release-authority-witness-mismatch");
@@ -103,12 +101,12 @@ function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitnes
 
 type ReleasePaths = Readonly<{ control: string; machine: string; locator: InstallationLocator; initialWorkspace?: string }>;
 
-function assertReleaseStores({ control, locator, initialWorkspace }: ReleasePaths, document: ReleaseRegistry, keyPath: string): void {
+function assertReleaseStores(paths: ReleasePaths, document: ReleaseRegistry, keyPath: string): void {
   if (document.profiles.length === 0) fail("release-person-lookup-workspace-required");
   const key = readLoginSealKey(keyPath, fail);
-  const { stateRoot, installationId } = locator;
+  const { control, locator: { stateRoot, installationId } } = paths;
   for (const { profileId } of document.profiles) {
-    assertReleaseStore({ control, stateRoot, binding: { installationId, profileId } }, key, initialWorkspace);
+    assertReleaseStore({ control, stateRoot, binding: { installationId, profileId } }, key, paths);
   }
 }
 
@@ -179,7 +177,10 @@ export function assertStoppedReleaseControl(workspace: string, lifetime: Runtime
     proveProfileRootsUnused([locator.stateRoot, locator.artifactRoot]);
   } catch (cause) {
     lifetime.retainSourceClosure(cause);
-    throw Object.assign(new Error("Release storage preflight refused. Keep production stopped for recovery.", { cause }),
+    const message = cause instanceof ShutdownBackupRequired
+      ? "No verified shutdown backup matches the stopped workspace. If the installed version is safe to reopen, use Quit Relay and confirm backup completion before retrying. Otherwise keep Relay stopped for recovery."
+      : "Release storage preflight refused. Keep production stopped for recovery.";
+    throw Object.assign(new Error(message, { cause }),
       { name: "ProductionStoragePreflightError" });
   }
 }

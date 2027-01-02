@@ -56,7 +56,11 @@ it.each([
     vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
     if (fault !== "absent") {
       const path = shutdownBackup(profileRoot, fault === "foreign");
-      if (fault === "damaged") writeFileSync(path, Buffer.alloc(readFileSync(path).length));
+      if (fault === "damaged") {
+        const bytes = readFileSync(path);
+        bytes[bytes.length - 1] ^= 1;
+        writeFileSync(path, bytes);
+      }
       if (fault === "older" || fault === "different content") advanceStore(database, fault === "older");
     }
     const before = snapshot();

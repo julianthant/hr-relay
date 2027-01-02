@@ -108,13 +108,13 @@ export function withVerifiedBackupTimeline<T>(backupPath: string, logs: LogDiges
 export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePath: string): string {
   const context = requireRuntimeAdmission(admission).readInstallationContext();
   if (context === undefined) throw new Error("authority-backup-upgrade-destination-unbound");
-  return scratchRoot([applicationDataWorkspace(undefined, "production"), context.workspace, admission.stateRoot,
+  return scratchRoot([context.workspace, admission.stateRoot,
     admission.artifactRoot, dirname(sourcePath)]);
 }
 
 function scratchRoot(protectedRoots: readonly string[]) {
   const root = realpathSync(tmpdir());
-  if (protectedRoots.some(path => {
+  if ([applicationDataWorkspace(undefined, "production"), ...protectedRoots].some(path => {
     const offset = relative(existsSync(path) ? realpathSync(path) : path, root);
     return !isAbsolute(offset) && offset.split(sep)[0] !== "..";
   })) throw new Error("authority-backup-upgrade-temp-root-refused");
@@ -128,11 +128,12 @@ function withAdmittedBackupCopy<T>(admission: RuntimeAdmission, source: Database
   return withUpgradedBackupCopy(source, { version, binding, now }, path => isolatedBackupScratchRoot(admission, path), read);
 }
 
-export function assertReleaseUpgrade(source: DatabaseSync, workspace: string, binding: ProfileDatabaseBinding): void {
-  withUpgradedBackupCopy(source, { version: 30, binding, now: systemClock.now().toISOString() }, path => {
+export function prepareReleaseUpgrade(protectedRoots: readonly string[], binding: ProfileDatabaseBinding) {
+  const scratch = scratchRoot(protectedRoots);
+  return (source: DatabaseSync) => withUpgradedBackupCopy(source, { version: 30, binding, now: systemClock.now().toISOString() }, path => {
     const root = dirname(path);
     if (PROFILE_LOG_FILES.some(name => fileStatus(join(root, name), true) !== undefined)) throw new Error("release-unexpected-profile-logs");
-    return scratchRoot([workspace, root]);
+    return scratch;
   }, () => undefined);
 }
 
