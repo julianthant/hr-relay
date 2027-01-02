@@ -82,12 +82,11 @@ async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): P
     }
     if (store.drafts.get(id) !== entry) return false;
     markSaved(store, entry);
-    return true;
   } catch {
     entry.state = 'failed';
     if (store.drafts.get(id) === entry && !store.signal.aborted) flagUnsaved(store);
-    return false;
   }
+  return entry.state === 'saved';
 }
 
 export function saveDraft(store: HistoryStore, id: string, draft: string, composer: string): void {

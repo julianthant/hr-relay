@@ -415,7 +415,10 @@ it("refreshes automatic naming after newer typing without repeating the rename",
   let renamed = false, held = false;
   const view = await shell(true, undefined, undefined, {
     title: "New chat",
-    editReceipt: (_, response) => { renamed = true; return response; },
+    editReceipt: (_, response) => {
+      renamed = true;
+      return response;
+    },
     detail: async (id, response) => {
       if (id === CHAT && renamed && !held) {
         held = true;

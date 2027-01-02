@@ -27,7 +27,10 @@ function sessionDraft(retainedDraft: RetainedDraft | undefined) {
     subscribe(listener: () => void) {
       const stopDraft = draft.subscribe(listener), stopHistory = retainedDraft?.subscribe?.(reconcile);
       reconcile();
-      return () => { stopDraft(); stopHistory?.(); };
+      return () => {
+        stopDraft();
+        stopHistory?.();
+      };
     },
   };
 }
