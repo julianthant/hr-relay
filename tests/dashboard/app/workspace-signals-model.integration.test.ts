@@ -4,6 +4,7 @@ import { act, createElement, StrictMode } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { BOUNDED_READ_BUDGET_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
 import { SEARCH_PAUSE_MS } from "../../../src/dashboard/state/search-wiring-adapter.js";
@@ -210,6 +211,56 @@ it("cancels a status read that a return to the window replaces or closing the da
     hold = false;
     for (const read of reads) read.release();
   }
+}, 180_000);
+
+it("cancels the startup attention check when the dashboard closes before its answer and reads again when reopened", async () => {
+  const relay = await world.open();
+  const checks: (AbortSignal | null | undefined)[] = [];
+  const posts: { path: string; body: unknown }[] = [];
+  const release = Promise.withResolvers<void>();
+  const decoded = Promise.withResolvers<void>();
+  const client = createDashboardClient({ baseUrl: relay.origin, surface: () => "queue", fetchImpl: async (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    const { pathname, search } = new URL(url);
+    if (init?.method === "POST") posts.push({ path: pathname, body: init.body });
+    if (pathname !== "/api/v1/preflight" || search !== "" || checks.push(init?.signal) > 1) return fetch(url, { ...init, headers });
+    await release.promise;
+    const busy = Response.json({ state: "error", code: "PREFLIGHT_READ_UNAVAILABLE", message: "Synthetic busy check", retryable: true }, { status: 503 });
+    const json = busy.json.bind(busy);
+    busy.json = () => json().finally(() => decoded.resolve());
+    return busy;
+  } });
+  const children = createElement(DashboardApp);
+  const openDashboard = () => screen.mount(createElement(StrictMode, null, createElement(DashboardClientProvider, { client, children })));
+  try {
+    await openDashboard();
+    const pending = await relay.waitFor(() => checks[0], "the startup attention check");
+    assert.equal(checks.length, 1);
+    assert.equal(pending.aborted, false);
+    await screen.dispose();
+    assert.equal(pending.aborted, true, "closing the dashboard cancels its pending attention check");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      release.resolve();
+      await decoded.promise;
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(BOUNDED_READ_BUDGET_MS); });
+    vi.useRealTimers();
+    assert.equal(checks.length, 1);
+    assert.deepEqual(posts.filter(({ path, body }) => path === "/api/v1/debug/errors" && typeof body === "string" && /preflight/iu.test(body)), []);
+
+    await openDashboard();
+    await relay.waitFor(() => document.querySelector('button[aria-label="Search"]'), "Search after reopening");
+    const reopened = await relay.waitFor(() => checks[1], "the reopened attention check");
+    assert.equal(reopened.aborted, false);
+    assert.equal(checks.length, 2);
+    assert.deepEqual(posts.filter(({ path }) => path === "/api/v1/preflight/rerun" || path.startsWith("/api/v1/commands")), []);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally { release.resolve(); }
 }, 180_000);
 
 it("keeps a renamed spreadsheet out of Search until its failed catalog read recovers", async () => {
