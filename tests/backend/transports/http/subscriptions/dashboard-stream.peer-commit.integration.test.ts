@@ -224,7 +224,8 @@ it("pushes a peer commit at its model sequence without a projection fold or anot
       runPanels: { read, describeRefusal: failureStatus } });
     let stop: (() => void) | undefined;
     try {
-      await Promise.all([lanes.ready, model.whenAt(projection.position(), AbortSignal.timeout(5_000))]);
+      await lanes.ready;
+      await model.whenAt(projection.position(), AbortSignal.timeout(5_000));
       const day = searchPartitionDay(new Date(f.run.envelope.enqueuedAt));
       const pins = new Set<string>([`queue-day:${day}`, `run-panel:${f.run.envelope.runId}`]);
       const expected = [...pins];
