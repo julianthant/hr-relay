@@ -64,5 +64,35 @@
     "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
     "line": "expect(unchanged.collections).toBe(first.collections);",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
+  },
+  {
+    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
+    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
+    "line": ".toEqual([\"oath-upload\"]);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3397#issuecomment-8313653212"
+  },
+  {
+    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
+    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
+    "line": "expect(withReader.start).toEqual({ ...upload.start, launchModes: { state: \"live\", supportsDryRun: true } });",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3397#issuecomment-8313653212"
+  },
+  {
+    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
+    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
+    "line": "expect(withReader.start.readiness).toEqual(upload.start.readiness);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3397#issuecomment-8313653212"
+  },
+  {
+    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
+    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
+    "line": "expect(withReader.start.uploadRun).toEqual(upload.start.uploadRun);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3397#issuecomment-8313653212"
+  },
+  {
+    "path": "tests/backend/runs/queries/bootstrap.integration.test.ts",
+    "title": "bootstrap storage summary > serves GET /api/v1/bootstrap through the composed shell with authority and workbook compatibility read on the read lane",
+    "line": "expect(readAttachment).not.toHaveBeenCalled();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3397#issuecomment-8313653212"
   }
 ]

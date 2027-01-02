@@ -485,6 +485,7 @@ describe("bootstrap storage summary", () => {
           assert.ok(upload);
           assert.ok(signer);
           expect(upload.start.launchModes).toEqual({ state: "live", supportsDryRun: true });
+          expect(JSON.stringify(wire.workflows)).not.toContain("Oath Upload requires a dry run");
           expect(signer.start.launchModes.state).toBe("live");
           expect(upload.start.uploadRun?.supportsDryRun).toBe(true);
           expect(upload.start.readiness.state).toBe("unavailable");
