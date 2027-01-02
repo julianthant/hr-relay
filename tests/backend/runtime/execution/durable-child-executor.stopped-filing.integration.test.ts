@@ -338,7 +338,7 @@ it("resumes a batch without its damaged child and refuses to resume that child b
   unchanged();
   const refused = resume(f.runId);
   assert.ok(refused.state === "rejected");
-  assert.equal(refused.message, `Could not resume the run: the Mark as failed record for run ${f.runId} is damaged.`);
+  assert.equal(refused.message, `Could not resume the run. The save record for run ${f.runId} is damaged.`);
   unchanged();
 });
 

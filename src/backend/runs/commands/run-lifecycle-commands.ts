@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, linkedFailure } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, holdsWriteAnswer, linkedFailure, SAVE_ANSWER_HOLD } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
@@ -157,6 +157,7 @@ function refuseCancelOverUnresolvedWrite(repositories: AuthorityRepositories, re
       if (linkedFailure(repositories, intent) !== undefined) {
         reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
       }
+      if (holdsWriteAnswer(repositories, target.run)) reject(request, "invalid-state", SAVE_ANSWER_HOLD);
       const scope = runId === request.target.runId
         ? `run ${runId}`
         : `run ${runId}, a cascade-cancelled member of ${request.target.runId},`;
@@ -391,7 +392,7 @@ function resumeDelegatedDescendants(dependencies: CommandKernelDependencies, rep
     const resumable = pause?.commandId === descendantPauseCommandId(rootPauseId, runId) && lifecycle.state !== "terminal" && lifecycle.state !== "parked-write" && cancelRequested !== true
       && !repositories.commands.listRunPauses(runId).some(source => lifecycleCommandId("operator-pause", source.commandId) === pause.commandId)
       && !repositories.workerSlots.list().some(slot => workerPauseCommandId(slot.workerId, child) === pause.commandId)
-      && !hasUnreadableEnding(repositories, child) && captureDelegationResume(repositories, runId)?.length === 0;
+      && !hasUnreadableEnding(repositories, child) && !holdsWriteAnswer(repositories, child) && captureDelegationResume(repositories, runId)?.length === 0;
     const resumed = resumable ? [{ target: runTarget(runId), before: version, after: lifecycleRun(request, dependencies.lifecycle.resumePaused({
       commandId: lifecycleCommandId("delegated-resume", { commandId: request.commandId, runId }), runId, expectedVersion: version })).version }] : [];
     return [...resumed, ...resumeDelegatedDescendants(dependencies, repositories, request, { parentRunId: runId, rootPauseId })];

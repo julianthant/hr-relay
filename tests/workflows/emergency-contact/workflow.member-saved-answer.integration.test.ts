@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../src/backend/runs/start/step-selection.js";
@@ -6,6 +7,7 @@ import { createReceiptService } from "../../../src/backend/runs/trust/receipt-se
 import { EmergencyContactResultSchema } from "../../../src/models/workflows/emergency-contact/result.js";
 import { contactSaveMember, createEmergencyContactRetryWorld } from "../../support/helpers/backend/emergency-contact-retry-world.js";
 import { answerParkedSave, claimAnsweredRun, parkedSaveOf } from "../../support/helpers/backend/parked-save-answer.js";
+import { damageQueuedAnswer } from "../../support/helpers/backend/stored-proof-edit.js";
 
 const world = createEmergencyContactRetryWorld();
 beforeAll(() => world.prepareStartProfile());
@@ -75,4 +77,30 @@ it("submits each batch contact once when the first save remains unclear after Ma
     assert.equal(writeAttempts.listByIntent(save.writeIntentId).length, 1);
   }
   assert.deepEqual([...persistence.values()].map(contact => contact.submissions.length), [1, 1]);
+});
+
+it.each(["newer attempt", "unsettled transition"] as const)("holds a delegated Not saved claim with a %s", async damage => {
+  const f = await world.startWithSteps({ selectedStepKeys }, { singleContact: true });
+  const { database, clock, canonical, parentRun, persistence } = f;
+  f.control.unknownAfterSave = true;
+  await canonical.execute(parentRun, new AbortController().signal);
+  const parked = f.children().find(child => child.lifecycle.state === "parked-write");
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { runId } = parked.envelope;
+  assert.equal(answerParkedSave({ database, clock, kernel: canonical.kernel }, runId, "resolve-write-absent").state, "applied");
+  const queued = f.current(runId);
+  const claim = () => claimAnsweredRun({ database, lifecycle: canonical.lifecycle }, runId, parentRun.envelope.workflow);
+  assert.throws(() => database.withAuthorityTransaction(() => {
+    const valid = claim();
+    assert.ok(valid.state === "applied" && valid.run.envelope.runId === runId);
+    throw new Error("restore delegated answer");
+  }), /restore delegated answer/u);
+  const retained = damageQueuedAnswer(DatabaseSync, { database, profile: f }, parked.lifecycle.writeIntentId, damage);
+  assert.deepEqual(claim(),
+    { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(f.current(runId), queued);
+  assert.equal([...persistence.values()].flatMap(contact => contact.submissions).length, 1);
+  assert.equal(f.filing.imports(), 0);
+  assert.deepEqual(database.authority.runs.listChildren(runId), []);
+  retained();
 });

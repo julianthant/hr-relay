@@ -14,7 +14,7 @@ type RunClaimConnection = Pick<AuthorityConnection, "authorityWrite" | "exec" | 
   delegation: Pick<AuthorityDelegationOperations, "continuationDelegationGroups" | "getRun">;
   nativeOperations: Pick<AuthorityNativeOperations, "appendRunStateFact" | "assertNativeSchema" | "changeLogHighWater" | "readIntPragma">;
   runRows: Pick<AuthorityConnection["runRows"], "read" | "write">;
-  writeReads: Pick<AuthorityWriteReads, "authenticDescendantHome" | "workerSlot">;
+  writeReads: Pick<AuthorityWriteReads, "authenticDescendantHome" | "holdsWriteAnswer" | "workerSlot">;
 }>;
 type Runs = AuthorityRepositories["runs"];
 type RunClaimRepository = Pick<Runs, "claimEligible" | "claimNext" | "renewClaim">;
@@ -24,7 +24,6 @@ type RouteRefresh = Readonly<{ reset: boolean; cursor: number | undefined; schem
 
 const HeldRunRowSchema = z.strictObject({ run_id: z.string().nullable() });
 
-/** A queued run's ancestors and the workflow of its root; the home stays null when the chain cannot be read. */
 function routeHome(parent: Statement, anchor: unknown, id: string): Readonly<{ ancestors: Set<string>; home: string | null }> {
   const ancestors = new Set<string>();
   let row: unknown = anchor, current: string | undefined = id, home: string | null = null;
@@ -59,14 +58,12 @@ function rebuildClaimRoutes(connection: RunClaimConnection, { reset, cursor, sch
     const anchor = queued.get(id);
     if (anchor === undefined) continue;
     const { ancestors, home } = routeHome(parent, anchor, id);
-    // Unknown routes stay in every home's ordered candidates and go through the original refusal checks.
     route.run(id, home);
     for (const ancestor of ancestors) link.run(ancestor, id);
   }
   connection.prepare("INSERT OR REPLACE INTO temp.claim_route_state VALUES(1,?,?)").run(schemaCookie, high);
 }
 
-/** Whether the change log since `cursor` has a gap, so the routes cannot be patched from it. */
 function routesNeedReset(connection: RunClaimConnection, cursor: number | undefined, high: number): boolean {
   const tail = cursor === undefined ? undefined : z.strictObject({ count: z.number(), newest: z.number().nullable() })
     .parse(connection.prepare(`SELECT count(*) AS count,max(seq) AS newest FROM ${CHANGE_LOG_TABLE} WHERE seq>?`).get(cursor));
@@ -90,15 +87,12 @@ function refreshClaimRoutes(connection: RunClaimConnection): void {
   connection.claims.withTemporaryChanges(() => { rebuildClaimRoutes(connection, { reset, cursor, schemaCookie, high }); });
 }
 
-/** The worker's slot when it may claim for the requested workflow. */
 function claimingSlot(connection: RunClaimConnection, request: RunClaimRequest) {
   const slot = connection.writeReads.workerSlot(request.workerId);
-  // A paused worker takes no run; the pause commit and this claim serialize in SQLite.
   if (slot === undefined || slot.retiredAt !== null || slot.workflow !== request.workflow || slot.paused) return undefined;
   return slot;
 }
 
-/** The refusal for stale runtime settings or a worker that already holds a run; a plain claim throws instead. */
 function staleOrBusyRefusal(connection: RunClaimConnection, request: RunClaimRequest, canonical: boolean): CanonicalRunClaimOutcome | undefined {
   if (request.runtimeConfig !== undefined) {
     if (!connection.claims.matchesClaim(request.runtimeConfig)) {
@@ -128,8 +122,8 @@ function claimCandidates(connection: RunClaimConnection, request: RunClaimReques
           ORDER BY CASE run.priority WHEN 'interactive' THEN 0 ELSE 1 END,run.created_at,run.id`).all(home);
 }
 
-/** The candidate as reconciled with its delegations, or undefined when it may not be claimed yet. */
 function readyCandidate(connection: RunClaimConnection, request: RunClaimRequest, candidate: RunRecord, filter: Readonly<{ home: string; eligible: ClaimMode["eligible"] }>): RunRecord | undefined {
+  if (filter.eligible === undefined && connection.writeReads.holdsWriteAnswer(candidate)) return undefined;
   if (filter.eligible !== undefined && (!connection.writeReads.authenticDescendantHome(candidate, filter.home) || !filter.eligible(candidate))) return undefined;
   if (candidate.envelope.continuation !== undefined && connection.delegation.continuationDelegationGroups(candidate.envelope)
     .some(({ group }) => group.children.some(({ child }) => child.lifecycle.state !== "terminal"))) return undefined;
@@ -159,7 +153,6 @@ function selectClaim(connection: RunClaimConnection, request: RunClaimRequest, c
   return { current, nextEligibleAt };
 }
 
-/** The refusal when the run's config fingerprint or stored snapshot does not match the worker's boot; a plain claim throws instead. */
 function configRefusal(connection: RunClaimConnection, request: RunClaimRequest, current: RunRecord, canonical: boolean): CanonicalRunClaimOutcome | undefined {
   if (request.configFingerprint !== undefined) {
     if (!connection.claims.matchesRun(request.configFingerprint, current.envelope.configFingerprint)) {
@@ -191,7 +184,7 @@ function writeClaim(connection: RunClaimConnection, request: RunClaimRequest, cu
   if (canonical) connection.claims.afterClaimSelection();
   admit?.(current);
   const selected = connection.runRows.read(current.envelope.runId);
-  if (connection.claims.runAdmission().state !== "open" || selected?.version !== current.version
+  if (connection.claims.runAdmission().state !== "open" || selected?.version !== current.version || connection.writeReads.holdsWriteAnswer(selected)
     || interruptTransition(selected, { kind: "lifecycle", to: "claimed" }).state === "refused") {
     return canonical ? { state: "refused", refusal: { reason: "none-eligible" } } : { state: "idle" };
   }
@@ -266,7 +259,6 @@ function renewClaim(connection: RunClaimConnection, input: unknown) {
   });
 }
 
-/** Worker claims over the queued runs, and the heartbeat that renews one. */
 export function createRunClaimRepository(connection: RunClaimConnection): RunClaimRepository {
   return Object.freeze({
     claimNext: (input: unknown) => claimNextRun(connection, input, { canonical: false }),
