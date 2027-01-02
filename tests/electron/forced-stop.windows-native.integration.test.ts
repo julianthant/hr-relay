@@ -113,6 +113,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     expect(start).toHaveBeenCalledOnce();
     expect(child.send).not.toHaveBeenCalled();
   });
+
   it.each(["missing", "empty", "destroyed", "unregistered"])("keeps idle and active runs reachable when the tray is %s", async problem => {
     const { window, question, child, event, ready, fetch, app, tray } = await shell(problem);
     if (problem === "unregistered") expect(tray.isDestroyed()).toBe(false);
@@ -130,6 +131,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     expect(child.send).not.toHaveBeenCalled();
     expect(app.exit).not.toHaveBeenCalled();
   });
+
   it.each(["notice", "decode"])("starts without waiting for the %s and ignores a late icon", async problem => {
     vi.useFakeTimers();
     const { window, pending, menu, child, event, app } = await shell(problem);
@@ -145,6 +147,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     expect(window.setIcon).not.toHaveBeenCalled();
     expect(menu).toEqual([]);
   });
+
   it("keeps the window Quit action and respects cancellation without the tray", async () => {
     const { window, child, ready, question } = await shell("missing");
     ready();
@@ -155,6 +158,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     await vi.waitFor(() => { expect(question).toHaveBeenCalledOnce(); });
     expect(child.send).not.toHaveBeenCalled();
   });
+
   it("restores normal bounds on the next start", async () => {
     const root = folder();
     const first = await shell("", root);
@@ -164,6 +168,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     const next = await shell("", root);
     expect(next.BrowserWindow).toHaveBeenCalledWith(expect.objectContaining(first.bounds));
   });
+
   it("opens the active-run question from the tray and bounds a hung drain", async () => {
     const { app, window, ready, event, menu, child, question, kill, start, power } = await shell();
     child.emit("message", { type: "relay-keep-awake", needed: true });
@@ -193,6 +198,20 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     child.emit("exit", 1, null);
     expect(decodeURIComponent(String(window.loadURL.mock.lastCall?.[0]))).toContain("did not stop cleanly");
   });
+
+  it("lets sign-out proceed when the backend stop cannot start", async () => {
+    const { window, event, child } = await shell();
+    using log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    child.send.mockImplementationOnce(() => { throw new Error("private detail"); });
+    window.emit("query-session-end", event);
+    window.emit("query-session-end", event);
+    window.emit("session-end", event);
+    expect(log).toHaveBeenCalledExactlyOnceWith("Relay could not start the shutdown drain.\n");
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(child.send).toHaveBeenCalledOnce();
+    child.emit("exit", 1, null);
+  });
+
   it("lets session shutdown take over a pending Quit question without a second stop", async () => {
     const { window, event, menu, child, question } = await shell();
     const answer = Promise.withResolvers<{ response: number }>();
@@ -248,6 +267,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     if (path === "disconnect" || path === "session-end") child.emit("exit", 1, null);
     expect(power.stop).toHaveBeenCalledOnce();
   });
+
   it("keeps an interrupted save parked across startup and Resume without another attempt", async () => {
     const world = createRunRecordServiceTestWorld();
     try {
@@ -268,6 +288,7 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
       await world.cleanup();
     }
   });
+
   it("forces only the assigned tree and leaves a separate job alive", async () => {
     const { forceWindowsStop } = await import("../../electron/forced-stop.js");
     const root = folder();
