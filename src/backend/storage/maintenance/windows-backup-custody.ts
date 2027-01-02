@@ -137,7 +137,6 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   const scope = windowsBackupScope();
   if (!scope?.probed || !scope.verify || dirname(path) !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
   if (dirname(stage) !== dirname(path)) {
-    if (basename(stage) === "state.sqlite.tmp") scope.census();
     scope.verify();
     for (const check of scope.sources.values()) check();
     check(dirname(stage));

@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { dirname, join, relative } from "node:path";
+import { channel } from "node:diagnostics_channel";
+import * as entry from "../../../../src/backend/app/host/backend-entry.js";
+import * as roots from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { checkCloseFailure, childDiagnostics, maskedChild, traceBackup } from "./custody-availability.windows-diagnostics.js";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
@@ -256,10 +259,39 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   } finally { warnings.mockRestore(); }
 }
 
+function countCustody() {
+  const census = roots.windowsClosureCensus;
+  const backendEntry = entry.backendEntry;
+  const counts = { censuses: 0, readers: 0, compiles: 0, queries: 0 };
+  const activity = channel("relay.windows.process-query");
+  const observe = (event: unknown) => {
+    if (event === "compiled") counts.compiles++;
+    if (event === "query") counts.queries++;
+  };
+  const censuses = vi.spyOn(roots, "windowsClosureCensus").mockImplementation((...args) => {
+    const check = census(...args);
+    return pins => {
+      counts.censuses++;
+      check(pins);
+    };
+  });
+  const readers = vi.spyOn(entry, "backendEntry").mockImplementation(module => {
+    if (/\/windows-query-worker\.[jt]s$/u.test(String(module))) counts.readers++;
+    return backendEntry(module);
+  });
+  activity.subscribe(observe);
+  return { counts, [Symbol.dispose]() {
+    activity.unsubscribe(observe);
+    censuses.mockRestore();
+    readers.mockRestore();
+  } };
+}
+
 export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity" | "publish") {
   f.admission.release();
   f.machine.release();
   writePendingShutdownBackup(f.workspace, [id]);
+  using custody = scenario === "retention" ? countCustody() : undefined;
   const warnings = vi.spyOn(process.stderr, "write");
   const retain = vi.spyOn(retention, "retainCleanShutdownBackups");
   const publish = windowsPaths.publishWindowsPrivateFile;
@@ -281,6 +313,11 @@ export async function checkBackupFailure(f: Profile, id: string, scenario: "clos
       if (scenario === "retry") await initializeDashboard(f.workspace, () => f.lifetime, async () => ({ primaryDisplay: null }));
       else await backupNotedPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
       const made = scenario !== "identity";
+      if (custody) {
+        const { queries, ...calls } = custody.counts;
+        assert.deepEqual(calls, { censuses: 6, readers: 1, compiles: 1 });
+        assert.ok(queries >= 2 * calls.censuses);
+      }
       assert.equal(readdirSync(join(f.stateRoot, "backups", "authority")).some(name => name.endsWith(".shutdown.sqlite.manifest.json")), made);
       assert.equal(warnings.mock.calls.some(([message]) => String(message).includes("Backup made. Clean-up is not finished.")), made);
       assert.equal(warnings.mock.calls.some(([message]) => String(message).includes("Backup could not be confirmed.")), !made);
