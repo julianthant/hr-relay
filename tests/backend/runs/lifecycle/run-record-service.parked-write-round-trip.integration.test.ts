@@ -1,4 +1,5 @@
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { holdsWriteAnswer } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
@@ -586,6 +587,9 @@ it("keeps an answered run paused when an automatically retryable save borrows it
         '$.status','retryable','$.currentAttemptId',?,'$.settlement',json(?),'$.resolvedAt',?) WHERE id=?`,
     [first.currentAttemptId, JSON.stringify(settlement), updatedAt, writeIntentId]);
   }
+  const answered = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(answered);
+  assert.equal(holdsWriteAnswer(database.authority, answered), true);
   const facts = database.custody.readProfileResourceCustody();
   assert.equal(facts.recordedEndingWriteAttempts, undefined);
   assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);

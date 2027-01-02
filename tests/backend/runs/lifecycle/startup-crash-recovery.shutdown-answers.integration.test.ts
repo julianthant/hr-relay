@@ -9,6 +9,8 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
+import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
 import { editOpenStore, editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 
@@ -176,4 +178,37 @@ it("finishes a healthy run after restart while a damaged Mark as failed record s
   assert.equal(writes.parkedIntent(database).status, "parked");
   assert.equal(database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
+});
+
+it("closes after Saved on an interrupted Submit and confirms the original attempt after restart", async () => {
+  const h = await writes.roundTrip();
+  const { database, clock, world, profile } = h;
+  const runId = WRITE_FIXTURE_RUN_ID;
+  world.afterCommitClickBeforeTaskSettlement = async () => {
+    assert.equal(writes.parkedIntent(database).status, "attempting");
+    recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
+  };
+  assert.equal((await h.park(false)).outcomes[0]?.state, "abandoned");
+  const { intent } = parkedSaveOf(database, runId);
+  assert.equal(intent.parkedCode, "unknown");
+  const attempt = database.authority.writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt?.outcome.state === "parked");
+  assert.equal(answerParkedSave(h, runId, "Saved").state, "applied");
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  const paused = requireLifecycleApplied(testRunService(database, clock).pause({
+    commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown",
+  }));
+  assert.equal(paused.pause?.state, "paused");
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
+  const restarted = h.restart();
+  resumeSystemPausedRuns(restarted.database, testRunService(restarted.database, clock));
+  assert.equal(restarted.database.authority.runs.get(runId)?.pause, undefined);
+  world.probeResults.push({ state: "present", proof: { transactionId: "T123456" } });
+  assert.equal((await restarted.resume()).outcomes[0]?.state, "done");
+  const saved = writes.parkedIntent(restarted.database);
+  assert.ok(saved.status === "committed");
+  assert.equal(saved.resolution?.writeAttemptId, intent.currentAttemptId);
+  assert.deepEqual(restarted.database.authority.writeAttempts.listByIntent(intent.writeIntentId), [attempt]);
+  assert.deepEqual(world.events.filter(event => event.startsWith("commit-click:")), ["commit-click:ucpath.write-fixture.save-submit"]);
 });

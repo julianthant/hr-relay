@@ -10,6 +10,7 @@ import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FI
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
 import { answerParkedSave, claimAnsweredRun, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
 import { damageQueuedAnswer, editOpenStore, editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
 
@@ -408,4 +409,21 @@ it("parks a lost claim after an authenticated earlier check and asks for a fresh
   assert.deepEqual(claimAnsweredRun({ database, lifecycle: testRunService(database, clock) }, runId),
     { state: "refused", refusal: { reason: "none-eligible" } });
   assert.deepEqual(h.world.events, []);
+});
+
+it("blocks a new fence when another run checks the same attempt after claim", async () => {
+  const { h, runId, check } = await waiting();
+  const { world, database } = h;
+  const { hook, assertReached } = reachedHooks();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const intent = parkedIntent(database);
+  const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
+  delete world.commitThrows;
+  world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  world.onPrepare = hook("competing check after a fresh absence", () => check(randomUUID()));
+  await h.resume();
+  assertReached();
+  assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
+  assert.equal(parkedIntent(database).status, "parked");
+  assert.deepEqual(world.events.filter(event => event.startsWith("commit-click:")), []);
 });
