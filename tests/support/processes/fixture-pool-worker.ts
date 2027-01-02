@@ -74,7 +74,7 @@ try {
     };
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
-      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
+      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
