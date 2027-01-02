@@ -79,13 +79,13 @@ async function sendWork(round: SendRound): Promise<AssistantUpload | undefined> 
   const { value, served, ports, isCurrent, progress } = round;
   const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
   const { upload, reconciled } = await uploadForSend(value, served, press, isCurrent);
-  if (!isCurrent()) return;
   if (reconciled !== undefined) {
     progress.requested = true;
     if (reconciled === 'received') return;
     progress.result = 'settled';
     return upload;
   }
+  if (!isCurrent()) return;
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
   if (!isCurrent()) return;
   progress.requested = true;
