@@ -74,9 +74,6 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
 function LaunchHoldNotice({ view }: { view: RunDialogView }) {
   const { currentStage, isRerun, supportsDryRun, stepsView: { snapshot }, launchHold: hold } = view;
   const besideDryRun = currentStage === "Start" && !isRerun && supportsDryRun;
-  if (currentStage === "Start" && !isRerun && !supportsDryRun && hold === undefined && view.input.workflow !== undefined) {
-    return <Banner form="row" title="This workflow does not support dry runs." />;
-  }
   if (hold === undefined || besideDryRun || (isRerun && snapshot === null)) return null;
   return <Banner form="row" title={hold.reason}>{hold.state === "preview-only" && hold.stopPoint}</Banner>;
 }
@@ -132,6 +129,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
       {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={hold?.state === "preview-only" ? `${hold.reason}. ${hold.stopPoint}` : dryRunNote}
         locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
+      {!isRerun && !supportsDryRun && hold === undefined && workflow !== undefined && <RunListRow title="This workflow does not support dry runs." />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
 }
