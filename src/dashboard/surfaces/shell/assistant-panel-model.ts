@@ -103,7 +103,6 @@ async function runStop(stop: () => Promise<void>, generation: { readonly current
 
 function usePanelWork(conversationPort: AssistantConversationPort) {
   const [conversation, setConversation] = useState(() => conversationPort.initial());
-  useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unsentFile, setUnsentFile] = useState<UnsentFile>();
@@ -116,8 +115,16 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
     setUnsentFile(undefined);
     const identity = generation.current;
     let committed = false;
-    try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }
-    catch (cause) { if (onFailed) onFailed(cause); else if (identity === generation.current) setError(failureSentence(cause)); }
+    try {
+      const next = await work();
+      if (identity !== generation.current) return false;
+      conversationPort.retain?.(next);
+      setConversation(next);
+      committed = true;
+    } catch (cause) {
+      if (onFailed) onFailed(cause);
+      else if (identity === generation.current) setError(failureSentence(cause));
+    }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }

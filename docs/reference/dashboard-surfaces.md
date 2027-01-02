@@ -951,6 +951,8 @@ the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
 and only the refusals present at Send in the originating chat, even after a chat switch.
+If the chat is still open when a send settles, it keeps the sent files even if the operator
+switches chats before the panel redraws.
 It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.

@@ -65,7 +65,8 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  const show = (away: boolean) => act(async () => mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away }))));
+  const render = (away: boolean) => { mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away }))); };
+  const show = (away: boolean) => act(async () => { render(away); });
   await show(false);
   const button = (label: string) => {
     const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
@@ -73,7 +74,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, render };
 }
 
 function fileStatus(removeButton: HTMLButtonElement) {
@@ -463,6 +464,52 @@ it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted 
   expect(panel.button('Remove attachment later.zip').closest('.hub-file')?.textContent).toContain('Type not supported');
   await panel.press('Send message');
   expect(panel.queued).toHaveBeenCalledTimes(1);
+});
+
+async function sendHeldSpreadsheet() {
+  const gate = Promise.withResolvers<void>();
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null,
+    [{ id: 'roster', name: 'Roster.csv', status: 'Updated', stage: { state: 'spreadsheet' } }]);
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  const spreadsheets = () => [...panel.host.querySelectorAll('[aria-label="Spreadsheets"] .hub-file-name')].map(name => name.textContent);
+  expect(spreadsheets()).toEqual([]);
+  panel.chat.rename('Roster check');
+  return { panel, gate, spreadsheets, title: () => panel.host.querySelector('.hub-chat-title')?.textContent };
+}
+
+it('keeps the sent spreadsheet and the new title when the chat switches as the send settles', async () => {
+  const { panel, gate, spreadsheets, title } = await sendHeldSpreadsheet();
+  const switched = Promise.withResolvers<void>();
+  const unsubscribe = panel.chat.draft.subscribe(() => {
+    panel.render(true);
+    switched.resolve();
+  });
+  await act(async () => {
+    gate.resolve();
+    await switched.promise;
+  });
+  unsubscribe();
+  expect(spreadsheets()).toEqual([]);
+  expect(title()).toBe('New chat');
+  await panel.show(false);
+  expect(spreadsheets()).toEqual(['Roster.csv']);
+  expect(title()).toBe('Roster check');
+});
+
+it.each([
+  { change: 'redraws', away: false, kept: ['Roster.csv'] },
+  { change: 'closes', away: true, kept: [] },
+])('keeps a sent spreadsheet only in a chat that is open when the send settles (chat $change first)', async ({ away, kept }) => {
+  const { panel, gate, spreadsheets, title } = await sendHeldSpreadsheet();
+  await panel.show(away);
+  await act(async () => { gate.resolve(); });
+  await panel.show(true);
+  expect(spreadsheets()).toEqual([]);
+  await panel.show(false);
+  expect(spreadsheets()).toEqual(kept);
+  expect(title()).toBe('Roster check');
+  expect(panel.toast).not.toHaveBeenCalled();
 });
 
 it('keeps a later file reading across confirmation and a chat switch', async () => {
