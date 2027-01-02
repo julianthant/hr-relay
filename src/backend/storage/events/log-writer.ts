@@ -106,9 +106,10 @@ function acknowledge(state: State, deadlines: Deadlines, epoch: number, reply: A
 function startThread(state: State, deadlines: Deadlines): void {
   const { input, maxWaitMs, pending, ready, samples, statePath, exited } = state;
   const { watchReplies, failAfterExit } = deadlines;
+  let startup = true;
   function launch() {
     const epoch = ++state.generation;
-    const worker = createLogWriterThread(input, maxWaitMs, state.through);
+    const worker = createLogWriterThread(input, maxWaitMs, state.through, startup);
     state.ownedWorker = worker;
     watchReplies("startup");
     state.stop = observeWriterThread(worker, {
@@ -119,6 +120,7 @@ function startThread(state: State, deadlines: Deadlines): void {
       },
       onReconcile() { if (epoch === 1) state.cancelReplyDeadline?.(); },
       onReady(send) {
+        startup = false;
         state.post = send;
         watchReplies("commit");
         for (const entry of pending.values()) {

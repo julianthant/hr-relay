@@ -27,11 +27,11 @@ export function writerDeadline(phase: "startup" | "commit" | "shutdown" | "state
   };
 }
 
-export function createLogWriterThread(input: LogWriterOptions, maxWaitMs: number, through: number): Worker {
+export function createLogWriterThread(input: LogWriterOptions, maxWaitMs: number, through: number, startup: boolean): Worker {
   const { createWorker } = input;
   const entry = backendEntry(new URL("./log-writer-thread.js", import.meta.url));
   const options = { name: "relay-log-writer", execArgv: workerExecArgv(), env: workerBootstrapEnvironment(),
-    resourceLimits: { maxYoungGenerationSizeMb: 24 }, workerData: { statePath: input.statePath, root: input.root, maxWaitMs, through } };
+    resourceLimits: { maxYoungGenerationSizeMb: 24 }, workerData: { statePath: input.statePath, root: input.root, maxWaitMs, through, startup } };
   return createWorker === undefined ? new Worker(entry, options) : createWorker(entry, options);
 }
 

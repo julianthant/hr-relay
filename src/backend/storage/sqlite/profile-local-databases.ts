@@ -644,8 +644,7 @@ function requireLogStateBinding(state: DatabaseSync, stoppedUpgrade: boolean, ex
   return binding;
 }
 
-const writeBatch = (db: DatabaseSync, write: () => void, protect?: (commit: () => void) => void) =>
-  inTransaction(db, "BEGIN IMMEDIATE", write, protect);
+const writeBatch = (db: DatabaseSync, write: () => void, protect?: (commit: () => void) => void) => inTransaction(db, "BEGIN IMMEDIATE", write, protect);
 
 export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" | "stopped-upgrade" = "existing") {
   if (mode === "live" && isMainThread) throw new Error("debug-log-writer-thread-required");
@@ -670,8 +669,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
     const archive = fileStatus(archivePath, true);
     const archiveIdentity = archive === undefined ? "" : `${archive.dev}:${archive.ino}:${fileModified(archive)}:${archive.size}`;
     if (archive !== undefined) attachHistoryArchive(state, archivePath, { installationId: binding.installation_id, profileId: binding.profile_id }, "validate");
-    const sidecarMode = mode === "initialize" ? "initialize" : "existing";
-    for (const spec of [timeline, dashboard]) opened.push(openSidecar(root, spec, binding, sidecarMode));
+    for (const spec of [timeline, dashboard]) opened.push(openSidecar(root, spec, binding, mode === "initialize" ? "initialize" : "existing"));
     const [timelineLog, dashboardLog] = opened;
     if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
     const runOwner = state.prepare("SELECT * FROM main.runs WHERE id=?");
@@ -698,10 +696,12 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (replay = mode === "live") => {
+      reconcile: (replay: boolean | "startup" = mode === "live") => {
         reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
-        if (replay) replayRunEvidence(state, timelineLog);
+        if (replay) replayRunEvidence(state, timelineLog, replay === "startup" ? {
+          range: timelineLog.db.prepare("SELECT cursor FROM timeline_events WHERE cursor BETWEEN ? AND ? ORDER BY cursor"),
+          take: timelineLog.db.prepare("DELETE FROM timeline_events WHERE cursor=? RETURNING *") } : undefined);
       },
       assertBackupBoundary: () => {
         for (const sidecar of opened) {
