@@ -333,7 +333,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       await checkInterruptedBackup(f, profiles.profileId, scenario);
     });
   });
-  it.each(["close", "retention", "retry", "identity"] as const)("reports a Windows backup failure during %s", async scenario => {
+  it.each(["close", "retention", "retry", "identity", "publish"] as const)("reports a Windows backup failure during %s", async scenario => {
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
   });

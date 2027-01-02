@@ -17,7 +17,7 @@ import { createReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import { assertStoppedProfileResourcesClosed } from "./profile-custody.js";
-import { backupRefusalMessage, verifyWindowsBackup, windowsBackupScope, withWindowsBackupCustody } from "./windows-backup-custody.js";
+import { backupRefusalMessage, isBackupRefusal, verifyWindowsBackup, windowsBackupScope, withWindowsBackupCustody } from "./windows-backup-custody.js";
 import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
 
 export const FINISH_SHUTDOWN_BACKUP = "finish-shutdown-backup";
@@ -85,7 +85,7 @@ const registeredPeople = (machine: RuntimeAdmission): ReadonlySet<string> => new
 
 export class AutomaticShutdownBackupError extends Error {
   readonly code = "STORAGE_AUTOMATIC_BACKUP_FAILED";
-  constructor(cause: unknown) {
+  constructor(cause: unknown, readonly windowsWarning = false) {
     super(ERROR_CATALOG.STORAGE_AUTOMATIC_BACKUP_FAILED.text, { cause });
     this.name = "AutomaticShutdownBackupError";
   }
@@ -175,9 +175,9 @@ type LaunchOptions = {
   readonly startupBuild: () => string;
 };
 
-async function backupOne(person: Omit<StartupReceiptIssuer, "build"> & { startupBuild: () => string }, owned: RuntimeAdmission[], browserClosure: ProfileBrowserClosure,
+async function backupOne(receipt: StartupReceiptIssuer, owned: RuntimeAdmission[], browserClosure: ProfileBrowserClosure,
   { workspace, clock, operation }: { workspace: string; clock: Clock; operation: OfflineMaintenanceOperation }) {
-  const { machine, profileId, startupBuild } = person;
+  const { machine, profileId } = receipt;
   if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
     const repair = machine.profiles.admitStoppedProfileRepair(profileId, operation);
     owned.push(repair);
@@ -186,9 +186,15 @@ async function backupOne(person: Omit<StartupReceiptIssuer, "build"> & { startup
   const admission = machine.profiles.admitStoppedProfileBackup(profileId, operation);
   owned.push(admission);
   const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
-  const capture = () => backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt: { machine, profileId, build: startupBuild() } });
+  const capture = () => backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt });
   await AuthorityDatabase.stopped.withUpgradeInspections(() => process.platform === "win32" ? capture() : withReusableReadonlyAuthoritySnapshots(capture),
     join(admission.stateRoot, "state.db"));
+}
+
+function refuseWindowsBackup(machine: RuntimeAdmission, operation: OfflineMaintenanceOperation, error: unknown): never {
+  if (!isBackupRefusal(error)) throw error;
+  machine.machine.assertOfflineMaintenance(operation);
+  throw new AutomaticShutdownBackupError(error, true);
 }
 
 function notedBackup(run: (workspace: string, lifetime: RuntimeLifetimeLock, clock: Clock) => Promise<ReadonlySet<string>>): ShutdownBackup {
@@ -196,7 +202,7 @@ function notedBackup(run: (workspace: string, lifetime: RuntimeLifetimeLock, clo
     try {
       settlePendingShutdownBackup(workspace, await run(workspace, lifetime, clock));
     } catch (error) {
-      if (process.platform !== "win32" || !(error instanceof AutomaticShutdownBackupError) || hasUnprovedSourceClosure(error)) throw error;
+      if (process.platform !== "win32" || !(error instanceof AutomaticShutdownBackupError) || !error.windowsWarning || hasUnprovedSourceClosure(error)) throw error;
       lifetime.assertHeld();
       error.reportWindowsFailure();
     }
@@ -221,9 +227,9 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
         const registered = registeredPeople(machine);
         const settled = new Set([...only ?? []].filter(person => !registered.has(person)));
         for (const row of ready) {
-          const person = { machine, profileId: row.profileId, startupBuild };
-          const run = () => backupOne(person, owned, profileBrowserClosure, { workspace, clock, operation });
-          if (process.platform === "win32") await withWindowsBackupCustody(machine, row.profileId, run);
+          const receipt = { machine, profileId: row.profileId, build: startupBuild() };
+          const run = () => backupOne(receipt, owned, profileBrowserClosure, { workspace, clock, operation });
+          if (process.platform === "win32") await withWindowsBackupCustody(machine, row.profileId, run).catch((error: unknown) => refuseWindowsBackup(machine, operation, error));
           else await run();
           settled.add(row.profileId);
         }
@@ -231,7 +237,7 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
       });
     } catch (error) {
       if (error instanceof StorageMaintenanceCustodyUnavailableError && error.constructor === StorageMaintenanceCustodyUnavailableError && error.cause === undefined && !hasUnprovedSourceClosure(error)) throw error;
-      throw new AutomaticShutdownBackupError(error);
+      throw error instanceof AutomaticShutdownBackupError ? error : new AutomaticShutdownBackupError(error);
     }
   }
 

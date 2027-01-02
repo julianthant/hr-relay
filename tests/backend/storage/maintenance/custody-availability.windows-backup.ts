@@ -256,7 +256,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   } finally { warnings.mockRestore(); }
 }
 
-export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity") {
+export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity" | "publish") {
   f.admission.release();
   f.machine.release();
   writePendingShutdownBackup(f.workspace, [id]);
@@ -268,11 +268,15 @@ export async function checkBackupFailure(f: Profile, id: string, scenario: "clos
     publish(stage, target);
     if (target.endsWith(".manifest.json")) fs.renameSync(target, target + ".moved");
   });
+  if (scenario === "publish") move.mockImplementationOnce(() => { throw new Error("publication failed"); });
   if (scenario === "retention" || scenario === "retry") retain.mockRejectedValueOnce(new Error("retention failed"));
   try {
     if (scenario === "close") {
       await f.closeController();
       await checkCloseFailure(f.workspace);
+    } else if (scenario === "publish") {
+      await assert.rejects(backupNotedPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), { name: "AutomaticShutdownBackupError" });
+      f.lifetime.assertHeld();
     } else {
       if (scenario === "retry") await initializeDashboard(f.workspace, () => f.lifetime, async () => ({ primaryDisplay: null }));
       else await backupNotedPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
