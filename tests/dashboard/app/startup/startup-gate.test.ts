@@ -124,7 +124,7 @@ it.each([
   try {
     assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
       `Could not start Relay: ${reply.state === "error" ? "Quit and reopen Relay" : "Ask support to check the workspace"} · `
-      + `Could not open the workspace: the Mark as failed record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
+      + `Could not open the workspace. The save record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
   } finally { await app.stop(); }
 });
 
