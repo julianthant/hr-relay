@@ -35,7 +35,7 @@ const notes = ({ blocks }: ReturnType<typeof approvalView>) => blocks.map(block 
 const facts = ({ blocks }: ReturnType<typeof approvalView>) => blocks.map(block => "facts" in block ? block.facts.map(({ label, value: said }) => `${label}: ${said}`) : []);
 const tables = ({ blocks }: ReturnType<typeof approvalView>) => blocks.flatMap(block => block.kind === "table" ? [block.table] : []);
 
-const BROWSER = "Runs in a hidden browser, screenshots off.", SAVES = "Runs for real and saves.", STOPS = "Stops before the commit: Clear Pending Terminations.";
+const BROWSER = "Runs in a hidden browser, screenshots off.", SAVES = "Runs for real and saves.", STOPS = "Stops before the commit: Check Pending Terminations.";
 const HIDDEN: AssistantProposalFact[] = [{ label: "Browser", value: "Hidden", line: BROWSER }, { label: "Screenshots", value: "Off", line: BROWSER }];
 const REAL: AssistantProposalFact[] = [{ label: "Saves", value: "Yes", line: SAVES, saves: true }, ...HIDDEN];
 const NOTHING: AssistantProposalFact[] = [{ label: "Saves", value: "Nothing", line: STOPS }, ...HIDDEN];

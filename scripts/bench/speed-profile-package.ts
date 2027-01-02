@@ -9,6 +9,7 @@ import { buildBackend } from "../build/backend.js";
 import { currentGeneration } from "../build/output-lock.js";
 import { benchServeEnvironment, openBenchmarkBrowser, type BenchBrowserSession } from "./clone-browser.js";
 import { CHECKPOINT_FINISHER_ENTRY, CHECKPOINT_SERVE_ENTRY } from "./dashboard-checkpoint-serve.js";
+import { QUEUE_READY } from "./dashboard-checkpoint-screens.js";
 import { speedPatch } from "./speed-profile-probes.js";
 
 function instrumentShell(entry: string): string {
@@ -121,8 +122,9 @@ export async function withPackagedBrowser<T>(input: BrowserInput, use: (session:
     const port = z.int().positive().parse(await app.evaluate(() => Reflect.get(globalThis, "speedPort") as unknown));
     const origin = `http://127.0.0.1:${String(port)}`;
     if (new URL(page.url()).origin !== origin) throw new Error("speed-profile-package-origin-mismatch");
-    await page.getByRole("button", { name: "Log in", exact: true }).waitFor();
+    await page.locator(QUEUE_READY).first().waitFor();
     speed.visible(systemClock.nowMs());
+    await speed.afterQueue();
     const session = await openBenchmarkBrowser({ workspace, origin, profileId, signal, existing: page.context() },
       () => { throw new Error("speed-profile-package-browser-refused"); });
     return await use(session);

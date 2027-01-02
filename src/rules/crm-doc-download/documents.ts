@@ -4,6 +4,10 @@ import { NamedArtifactFileNameSchema } from "../../models/artifacts/artifacts.js
 import { CrmRosterNamesSchema } from "../../models/workflows/crm-doc-download/documents.js";
 import type { CrmDocumentIdentity, CrmDocumentSubject } from "../../models/systems/crm/documents.js";
 
+export function sameCrmDocumentIdentity(left: CrmDocumentIdentity, right: CrmDocumentIdentity): boolean {
+  return left.recordId === right.recordId && left.eid === right.eid && left.workEmail === right.workEmail && left.personalEmail === right.personalEmail;
+}
+
 export function matchesCrmDocumentSubject(subject: CrmDocumentSubject, identity: CrmDocumentIdentity): boolean {
   return subject.kind === "eid" ? identity.eid === subject.value
     : [identity.workEmail, identity.personalEmail].some(email => email !== null && email.toLowerCase() === subject.value.toLowerCase());
@@ -20,6 +24,15 @@ export function crmDocumentFolderName(input: z.input<typeof CrmRosterNamesSchema
   const initial = rawMiddle.replace(/\.+$/u, "").charAt(0).toUpperCase();
   const middle = initial === "" ? "" : ` ${initial}.`;
   return NamedArtifactFileNameSchema.parse(`${last}, ${first}${lived}${middle} EID`);
+}
+
+export function completeCrmPdf(bytes: Uint8Array): boolean {
+  const decoder = new TextDecoder("latin1");
+  if (decoder.decode(bytes.subarray(0, 5)) !== "%PDF-") return false;
+  const trailer = /startxref\s+(\d+)\s+%%EOF[\s\0]*$/u.exec(decoder.decode(bytes.subarray(-1024)));
+  if (trailer === null) return false;
+  const offset = Number(trailer[1]);
+  return offset > 0 && offset < bytes.length && /^(?:xref\s|\d+\s+\d+\s+obj\b)/u.test(decoder.decode(bytes.subarray(offset, offset + 64)));
 }
 
 export function crmDocumentIndices(total: number, requested?: readonly number[]): readonly number[] {

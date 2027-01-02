@@ -5,6 +5,11 @@ Related contracts own [run transitions](workflow-model.md), [task declarations](
 [write recovery](write-safety.md) including a cancelled run’s later answer, [configuration](clock-config-secrets.md), and
 [dashboard presentation](dashboard-surfaces.md) including a cancelled save question in Logs.
 
+CRM document reads compare the reopened record ID, displayed Employee ID and both email fields
+with the selected record before opening the viewer. The same browser owner retains request
+blocks until identity checks succeed and keeps them installed when cleanup fails. Its document
+task refuses the batch on a missing or failed document.
+
 ## 0. Execution model
 
 `src/backend/runtime/workers/worker-loop.ts` awaits one run per workflow-scoped worker through `worker-turn.ts`.

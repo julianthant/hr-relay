@@ -17,7 +17,7 @@ import { dryRunPreviewForLogs } from "./run-logs-dry-run.js";
 import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches, type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
 
 import { LOGS_PAGE_SIZE, logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
-import { logRowOf, observationRowOf, observedFieldsForLogs, unreadReadFields, type ObservedOperatorField } from "./run-log-rows.js";
+import { archiveFields, logRowOf, observationRowOf, observedFieldsForLogs, unreadReadFields, type ObservedOperatorField } from "./run-log-rows.js";
 export { createRunNoteScanCache, type RunNoteScanCache } from "./run-log-snapshots.js";
 export { projectObservedOperatorFields } from "./run-log-rows.js";
 
@@ -173,7 +173,7 @@ function logLinesForRun(
       assertRunLogIdentity("span", event, line, { runId, authority });
       const producer = producerOf(descriptor, event, line, historical);
       const entry: ObservationScan = { kind: "observed", line, event: retainedObservation(event), producer };
-      const fields = observedFieldsForLogs(entry, historical);
+      const fields = archiveFields(deps, authority, event, observedFieldsForLogs(entry, historical));
       if (fields.length > 0) matches.push({ ...entry, fields });
       continue;
     }

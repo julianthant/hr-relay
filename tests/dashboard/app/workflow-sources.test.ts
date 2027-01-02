@@ -9,8 +9,8 @@ describe("the product workflow sources", () => {
     for (const id of RETIRED) expect(() => workflowSource(id)).toThrow("WORKFLOW_SOURCE_UNDECLARED");
   });
 
-  it("keeps CRM Document Download, which the backend registers, hidden until it is ready", () => {
-    expect(workflowSource("crm-doc-download")).toBe("hidden");
+  it("serves CRM Document Download", () => {
+    expect(workflowSource("crm-doc-download")).toBe("served");
   });
   it("serves the independently executable Oath Signature workflow", () => {
     expect(workflowSource("oath-upload")).toBe("served");

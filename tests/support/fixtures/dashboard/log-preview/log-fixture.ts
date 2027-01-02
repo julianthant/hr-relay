@@ -155,13 +155,15 @@ export const passedApprovalTimeline: readonly LogTimelineStage[] = [
   ] },
   { id: "pending-termination", label: "Pending terminations", state: "completed", system: "UCPath", stepId: "pending-termination", time: "9:32:14 AM", durationLabel: "8s", substeps: [
     recorded("pending-set", "Check pending terminations", "4s"),
-    recorded("clear-pending", "Clear Pending Terminations", "4s"),
+    recorded("clear-pending", "Check Pending Terminations", "4s"),
   ] },
   { id: "ucpath-transaction", label: "UCPath transaction", state: "active", system: "UCPath", stepId: "ucpath-transaction", time: "9:32:22 AM", substeps: [
+    recorded("filing-job", "Job on the termination date", "2s"),
     { id: "file-termination", label: "File Termination", state: "active" },
     upcoming("receipt", "Termination Receipt"),
   ] },
   { id: "kuali-finalization", label: "Kuali finalization", state: "pending", system: "Kuali", substeps: [
+    upcoming("receipt-job", "Job on the manual receipt date"),
     upcoming("filing-presence", "Verify Current UCPath Filing"),
     upcoming("finalize-kuali", "Finalize Kuali Document"),
   ] },

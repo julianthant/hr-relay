@@ -95,7 +95,7 @@ export const PERSON_LOOKUP_SCRIPT: ScriptedWorkflow = {
 export const crmDocEmail = (eid: string): string => `eid${eid}@example.test`;
 const CRM_DOC_FILE_NAME = "Signed Offer Letter.pdf";
 
-export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
+const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
   module: catalogModule("crm-doc-download"),
   submission: eid => ({ people: eid }),
   subjectOf: input => {

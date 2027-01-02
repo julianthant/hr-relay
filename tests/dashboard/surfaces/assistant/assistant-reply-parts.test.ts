@@ -55,7 +55,7 @@ it("draws every inline kind in one message with its bullets", async () => {
 
 const OPTIONS = { browserMode: "headless", captureBrowserScreenshots: true, priority: "interactive" } as const;
 const SAVES = { label: "Saves", value: "Yes", line: "Runs for real and saves.", saves: true as const };
-const STOPS = { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." };
+const STOPS = { label: "Saves", value: "Nothing", line: "Stops before the commit: Check Pending Terminations." };
 const READS = { label: "Saves", value: "Nothing", line: "Reads data and saves nothing." };
 const VALUES = [["Browser", "Hidden"], ["Screenshots", "On"]];
 type Card = { label?: string; dryRun: boolean; effect: AssistantProposalFact };
