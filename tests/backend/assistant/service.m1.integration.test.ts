@@ -258,18 +258,28 @@ for (const fault of ["revision", "foreign", "unknown"] as const) it(`refuses ${f
   } finally { await w.close(); }
 });
 for (const fault of ["model", "owner", "epoch", "clear", "expiry"] as const) it(`holds ${fault} changes after provider dispatch without a retry right`, async () => {
-  const w = await world(); try {
-    const input = w.request(); w.onPost(() => {
-      if (fault === "model") w.changeModel(); if (fault === "owner") w.changeOwner(); if (fault === "epoch") w.storage.changeEpoch();
+  const w = await world();
+  try {
+    const input = w.request();
+    w.onPost(() => {
+      if (fault === "model") w.changeModel();
+      if (fault === "owner") w.changeOwner();
+      if (fault === "epoch") w.storage.changeEpoch();
       if (fault === "clear") {
         const expectedEditToken = historyEditToken(w.storage.history, input.conversationId, w.account.clock.now().toISOString());
         assert.equal(w.service().history({ operation: "clear", conversationId: input.conversationId, expectedRevision: 2, expectedEditToken }).state, "cleared");
       }
       if (fault === "expiry") w.account.clock.advanceWall(31 * 24 * 60 * 60 * 1000);
-    }); w.script.push(message("Late"));
-    const envelope = await w.send(input); assert.equal(envelope.kind, "delivery"); if (envelope.kind !== "delivery") assert.fail();
-    assert.equal(envelope.receipt.delivery, "delivery-unknown"); assert.equal(w.counts().usageAttempts, 1);
-  } finally { await w.close(); }
+    });
+    w.script.push(message("Late"));
+    const envelope = await w.send(input);
+    assert.equal(envelope.kind, "delivery");
+    if (envelope.kind !== "delivery") assert.fail();
+    assert.equal(envelope.receipt.delivery, "delivery-unknown");
+    assert.equal(w.counts().usageAttempts, 1);
+  } finally {
+    await w.close();
+  }
 });
 it.each([undefined, 1_800_000_000, "unverified provider text"])("keeps the provider usage-limit refusal with reset value %s", async resetsAt => {
   const w = await world(); try {
