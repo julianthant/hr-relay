@@ -7,17 +7,22 @@ import nativeFs, { existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync }
 import { join } from "node:path";
 import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
+import { withStoppedMachineStorage } from "../../../../src/backend/app/composition/storage-compose.js";
 import { backupRegisteredPeopleAtCleanShutdown, dashboardShutdownBackup, detachedShutdownBackup } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RUNTIME_PROFILE_ENV } from "../../../../src/models/config/secrets.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
+import * as handles from "../../../../src/backend/storage/windows-backup-handles.js";
+import { StorageMaintenanceCustodyUnavailableError } from "../../../../src/backend/storage/maintenance/custody-availability.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
-import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService, backupLogPaths, verifyBackupManifestAtPath, verifyStoppedBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { createBoundProfileFixture, boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+
+const windows = process.platform === "win32";
 
 it("keeps three verified shutdown backups for a signed-out person and preserves the pre-upgrade backup", async () => {
   const f = await createBoundProfileFixture(), clock = manualClock(new Date("2026-11-02T12:00:00.000Z"));
@@ -29,23 +34,40 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
   const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "shutdown-retention-fixture" },
     { clock, credentials: boundProfileCredentials(f.admission) });
   try {
-    const protectedBackup = await new AuthorityBackupService(f.admission, database.backup, { directory }, clock).request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    const service = new AuthorityBackupService(f.admission, database.backup, { directory }, clock);
+    const migration = () => service.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration });
+    if (windows) assert.throws(migration, StorageMaintenanceCustodyUnavailableError);
+    const protectedBackup = windows ? undefined : await migration();
     database.close(); const source = readFileSync(f.path), credentials = readFileSync(credentialsPath);
-    const manifest = protectedBackup.manifests[0]; assert.ok(manifest);
-    const originalBackup = readFileSync(join(directory, manifest.backupFileName)), originalManifest = readFileSync(join(directory, `${manifest.backupFileName}.manifest.json`));
+    const manifest = protectedBackup?.manifests[0];
+    if (!windows) assert.ok(manifest);
+    const protectedPath = manifest && join(directory, manifest.backupFileName);
+    const originalBackup = protectedPath && readFileSync(protectedPath);
+    const originalManifest = protectedPath && readFileSync(protectedPath + ".manifest.json");
     createProfileRegistry(f.machine).advanceSession(null);
     f.admission.release(); f.machine.release();
     for (let index = 0; index < 5; index++) { clock.advanceWall(1000); await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock); }
     const names = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
-    assert.equal(names.length, 4); assert.equal(names.filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length, 3);
+    assert.equal(names.length, windows ? 3 : 4); assert.equal(names.filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length, 3);
     assert.deepEqual(readdirSync(directory).sort(), names.flatMap(manifest => {
       const name = manifest.slice(0, -".manifest.json".length);
       return [manifest, name, ...backupLogPaths(name)];
     }).sort());
-    assert.deepEqual(readFileSync(join(directory, manifest.backupFileName)), originalBackup);
-    assert.deepEqual(readFileSync(join(directory, `${manifest.backupFileName}.manifest.json`)), originalManifest);
+    if (!windows) {
+      assert.ok(protectedPath);
+      assert.deepEqual(readFileSync(protectedPath), originalBackup);
+      assert.deepEqual(readFileSync(protectedPath + ".manifest.json"), originalManifest);
+    }
     assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credentialsPath), credentials);
     assert.deepEqual(readFileSync(retainedFile), retainedBytes);
+    if (windows) {
+      await withStoppedMachineStorage(f.workspace, f.lifetime, async (machine, owned) => {
+        const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+        owned.push(owner);
+        for (const name of names) assert.equal(verifyStoppedBackupManifestAtPath(owner, join(directory, name)).manifest.profileId, profileId);
+      });
+      return;
+    }
     const machine = (await import("../../../../src/backend/storage/admission/admission.js")).RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
     try { for (const name of names) await verifyBackupManifestAtPath(owner, join(directory, name)); }
@@ -80,9 +102,20 @@ it("finishes an interrupted shutdown backup retirement at the next startup befor
   f.admission.release(); f.machine.release();
   try {
     for (let index = 0; index < 3; index++) { clock.advanceWall(1000); await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock); }
-    const unlink = nativeFs.unlinkSync; let interrupted = false;
-    const fault = vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+    const native = windows ? handles.loadCustodyNative() : undefined;
+    const unlink = nativeFs.unlinkSync.bind(nativeFs);
+    let interrupted = false;
+    const interrupt = (path: nativeFs.PathLike) => {
       if (!interrupted && String(path).endsWith(".manifest.json.retiring")) { interrupted = true; throw new Error("native fixture retirement interruption"); }
+    };
+    const fault = native ? vi.spyOn(handles, "loadCustodyNative").mockReturnValue({
+      ...native,
+      removeBackup(path, identity, folder) {
+        interrupt(path);
+        native.removeBackup(path, identity, folder);
+      },
+    }) : vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
+      interrupt(path);
       unlink(path);
     }); syncBuiltinESMExports();
     try {
@@ -108,7 +141,7 @@ it.each(["development", "staging", "production"] as const)("finishes a Windows %
   try {
     const application = await composeDashboardApplication({
       lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(),
-      backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
+      backendPortOverride: 0, frontendPortOverride: 0, env: { [RUNTIME_PROFILE_ENV]: profile }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       ...dashboardShutdownBackup("win32", {
         command: "no-detached-finisher", prefixArgs: [], environment: { [RUNTIME_PROFILE_ENV]: profile }, cwd: f.workspace,
       }),
@@ -120,6 +153,14 @@ it.each(["development", "staging", "production"] as const)("finishes a Windows %
     assert.equal(shutdownManifestCount(directory), 1);
     const manifest = readdirSync(directory).find(name => name.endsWith(".shutdown.sqlite.manifest.json"));
     assert.ok(manifest);
+    if (windows) {
+      await withStoppedMachineStorage(f.workspace, f.lifetime, async (machine, owned) => {
+        const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
+        owned.push(owner);
+        assert.equal(verifyStoppedBackupManifestAtPath(owner, join(directory, manifest)).manifest.profileId, profileId);
+      });
+      return;
+    }
     const machine = (await import("../../../../src/backend/storage/admission/admission.js")).RuntimeAdmission.issue.acquireStoppedMachineControlMaintenance(f.workspace, f.lifetime);
     try {
       const owner = machine.profiles.admitStoppedProfileRepair(profileId, machine.machine.maintenanceOperation());
