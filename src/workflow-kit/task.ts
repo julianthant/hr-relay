@@ -97,7 +97,7 @@ export interface TaskCtxCommon<Codes extends readonly string[]> {
   readonly recordData: (point: DataPoint | readonly DataPoint[]) => void;
 }
 
-export type PureTaskCtx<Codes extends readonly string[]> = TaskCtxCommon<Codes>;
+export type PureTaskCtx<Codes extends readonly string[]> = TaskCtxCommon<Codes> & { readonly parentEdgeId?: string };
 
 export interface ServiceTaskCtx<
   Codes extends readonly string[],

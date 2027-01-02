@@ -12,6 +12,7 @@ import { checkpointRecordKey } from "../models/workflow/checkpoint.js";
 import type { RuntimeFlowNode } from "../models/workflow/graph.js";
 import type { StepOmissionSpec } from "../models/workflow/step-omission.js";
 import type { ProtectedInputBinding } from "../models/write-safety/protected-input.js";
+import { admittedJoinMatches } from "../rules/workflow/dependencies.js";
 import { delegationInvocationCommandId } from "../rules/commands/lifecycle-command-id.js";
 import type { Fingerprint, NodeId } from "../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../rules/validation/canonical-json.js";
@@ -167,8 +168,7 @@ function resolveDelegationDependency(entry: Extract<TerminalDependencyEvidence, 
   const node = nodeByIdOrThrow(id, nodes, entry.nodeId, purpose);
   if (node.kind !== "child-run" || sourceParent === undefined || entry.edgeId !== node.edgeId
     || entry.invocationCommandId !== delegationInvocationCommandId({ runId: sourceParent.runId, attempt: sourceParent.attempt, nodeId: node.id, revision: entry.manifest.revision })
-    || entry.manifest.cardinality !== node.cardinality || entry.manifest.join !== node.join
-    || canonicalJsonStringify(entry.manifest.policy) !== canonicalJsonStringify(node.policy)
+    || entry.manifest.cardinality !== node.cardinality || !admittedJoinMatches(node, entry.manifest)
     || !delegationSchemasMatch(entry, node, schemaReader)
     || entry.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== currentRun.envelope.dryRun)) throw new Error("terminal-delegation-dependency-identity-mismatch");
   const resolution = resolveDelegationEvidenceOutput(entry, node.target.result, schemaReader);

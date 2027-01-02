@@ -9,6 +9,7 @@ import type { SeparationsCanonicalInput, SeparationsInput } from "../../workflow
 import type { buildIdentity, readJobs } from "../identity-check/step.js";
 import type { buildTimecard } from "../kronos-timecard/step.js";
 import type { buildExtraction } from "../kuali-extraction/step.js";
+import { filingDate, filingJob } from "../../../../rules/separations/index.js";
 import type { buildTermination } from "../ucpath-transaction/step.js";
 import { KUALI_FINALIZATION_DISPLAY } from "./kuali-finalization-display.js";
 import {
@@ -16,6 +17,7 @@ import {
   KUALI_FINALIZATION_OMISSION,
   KUALI_FINALIZATION_STEP,
   filingPresenceNode,
+  receiptJobNode,
   finalizeKualiNode,
 } from "./kuali-finalization-nodes.js";
 
@@ -25,7 +27,7 @@ type Jobs = ReturnType<typeof readJobs>;
 type Timecard = ReturnType<typeof buildTimecard>;
 type Identity = ReturnType<typeof buildIdentity>;
 type Termination = ReturnType<typeof buildTermination>;
-type FilingPresence = ReturnType<typeof filingPresenceEntry>;
+type FilingPresence = ReturnType<typeof filingPresenceEntry>["filingPresence"];
 type FinalizationDependencies = readonly [
   Identity["approval"],
   Extraction["action"],
@@ -50,11 +52,21 @@ function existingComments(comments: { state: "present"; value: string } | { stat
   return comments.state === "present" ? comments.value : "";
 }
 
-function filingPresenceEntry({ task }: Author, receipt: Termination["receipt"], employment: Jobs["employment"]) {
-  return task(filingPresenceNode, [receipt, employment], ({ outputs }) => ({
+function filingPresenceEntry({ task }: Author, { receipt, job }: Termination, employment: Jobs["employment"], dates: Timecard["dates"]) {
+  const receiptJob = task(receiptJobNode, [receipt], ({ outputs }) => ({
+    emplId: outputs["receipt"].emplId,
+    asOf: filingDate(outputs["receipt"].effectiveDate),
+    forTermination: true as const,
+  }));
+  const filingPresence = task(filingPresenceNode, [receipt, employment, dates, job, receiptJob], ({ outputs, asserted }) => ({
     ...outputs["receipt"],
     expectedEmplRecord: outputs["employment"].emplRecord,
+    positionNumber: asserted?.includes("employment") === true
+      ? filingJob(asserted.includes("receipt") ? outputs["receipt-job"] : outputs["filing-job"], outputs["receipt"].emplId, outputs["employment"])?.positionNumber
+      : outputs["employment"].positionNumber,
+    initiatorComments: outputs["dates"].terminationComments,
   }));
+  return { receiptJob, filingPresence };
 }
 
 function finalizationTarget({ input, outputs, protectedInputBindings }: FinalizationScope, transactionNumber: string) {
@@ -108,12 +120,12 @@ export function buildFinalization(author: Author, { extraction, jobs, timecard, 
   const { transaction, group } = author;
   const { action, document, plan } = extraction, { employment, departmentOption } = jobs;
   const { dates } = timecard, { approval } = identity, { receipt } = termination;
-  const filingPresence = filingPresenceEntry(author, receipt, employment);
+  const { receiptJob, filingPresence } = filingPresenceEntry(author, termination, employment, dates);
   const dependencies: FinalizationDependencies = [approval, action, document, plan, employment, departmentOption, dates, receipt, filingPresence];
   const finalizeKuali = transaction(finalizeKualiNode, dependencies, {
     prepareBind: scope => finalizationTarget(scope, scope.outputs[FILING_PRESENCE_NODE].transactionId),
     commitBind: scope => finalizationTarget(scope, scope.outputs[FILING_PRESENCE_NODE].transactionId),
     previewBind: finalizationPreview,
   });
-  return { finalizeKuali, steps: [[group(KUALI_FINALIZATION_STEP, { ...KUALI_FINALIZATION_DISPLAY, manual: KUALI_FINALIZATION_OMISSION }), [filingPresence, finalizeKuali]]] as const };
+  return { finalizeKuali, steps: [[group(KUALI_FINALIZATION_STEP, { ...KUALI_FINALIZATION_DISPLAY, manual: KUALI_FINALIZATION_OMISSION }), [receiptJob, filingPresence, finalizeKuali]]] as const };
 }

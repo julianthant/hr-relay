@@ -164,6 +164,7 @@ export const separationsRows: readonly unknown[] = deepFreeze([
     "kualiLastDayWorked", "kualiSeparationDate", "asOfDate", "timecardWindow.start", "timecardWindow.end"]),
   ...rows(taskOutput("workflow:separations/match-separation-subject"), [person, "emplId", "searchedEmployeeId",
     "searchedName"], [open, "emplIdSource", "candidateCount"]),
+  ...person(taskOutput("workflow:separations/match-active-employment"), "positionNumber"),
   ...open(taskOutput("workflow:separations/match-active-employment"), "rowIndex", "emplRecord", "hrStatus", "businessUnit",
     "deptId.state", "deptId.value", "deptId.reason", "department.state", "department.value", "department.reason",
     "payrollTitleCode", "payrollTitle", "effectiveDate.state", "effectiveDate.value", "effectiveDate.reason", "rowCount"),

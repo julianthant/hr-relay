@@ -135,6 +135,8 @@ it("accounts for every person child and refuses failed, foreign, reordered or mi
   ]) expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [altered, input.outcomes[1]] }))).toThrow("i9-check-child-result-mismatch");
   const absent = i9RetentionRow({ input: prepared.children[0], initial: { status: "not-found", candidateCount: 0 }, candidates: i9EmploymentCandidates(i9Search([])).candidates });
   const notFound = i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output: absent }, input.outcomes[1]] }));
+  const stale = { ...absent, row: { ...absent.row, action: "Shred" } };
+  expect(() => i9CheckBatchRows(ReadI9CheckRows.input.parse({ ...input, outcomes: [{ ...first, output: stale }, input.outcomes[1]] }))).toThrow("i9-check-child-result-mismatch");
   expect(notFound.personCount).toBe(2);
-  expect(notFound.tracker.rows[0]).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "Shred" });
+  expect(notFound.tracker.rows[0]).toMatchObject({ foundInUcpath: "Not found in UCPath", action: "", ucpathEmplId: "" });
 });

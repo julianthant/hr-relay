@@ -1,4 +1,4 @@
-import { delegationReadiness } from "../../../rules/workflow/dependencies.js";
+import { delegationReadiness, savedI9Group } from "../../../rules/workflow/dependencies.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -65,7 +65,7 @@ function delegatedRetry({ repositories, reader, run, parent, descriptor, owner }
 function heldParentChildRetryAvailable(repositories: AuthorityRepositories, run: RunRecord, parent: RunRecord, descriptor: AnyWorkflowDescriptor): boolean {
   if (parent.lifecycle.state === "terminal") return false;
   const members = repositories.dependencies.groups(parent.envelope.runId)
-    .filter(({ manifest }) => manifest.join !== "none" && manifest.policy.onChildFailed === "block-parent")
+    .filter(({ manifest }) => manifest.join !== "none" && (manifest.policy.onChildFailed === "block-parent" || savedI9Group(manifest)))
     .flatMap(({ group }) => group.children).filter(member => member.child.envelope.runId === run.envelope.runId);
   return members.length === 1 && members[0]?.dependency.state === "failed" && childTerminalSettlement(run, repositories)?.state === "failed"
     && delegationRetryWriteRefusal(repositories, run, descriptor) === undefined;

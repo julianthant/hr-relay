@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { I9CheckInput } from "../../../src/models/workflows/i9-check/input.js";
 import { i9EmploymentCandidates, i9MatchOutcome, i9RetentionRow } from "../../../src/rules/i9-check/retention.js";
 import { i9CheckInput, i9Candidate, i9Search } from "../../support/fixtures/i9-check.js";
+import { deriveStableUuid } from "../../../src/rules/identity/stable-uuid.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 
 const absent = { status: "not-found", candidateCount: 0 } as const;
@@ -9,6 +10,15 @@ const found = i9MatchOutcome({ hits: [i9Candidate], confirmed: [i9Candidate], dr
 const row = (input = i9CheckInput) => i9RetentionRow({ input, initial: found });
 
 describe("I-9 identity and retention", () => {
+  it.each([true, false])("withholds a different employee from an approved check with roster present %s", present => {
+    const input = { ...i9CheckInput, recordId: deriveStableUuid("i9-check-person", "10000002"), roster: { rows: present ? i9CheckInput.roster.rows : [] } };
+    for (const args of [{ input, initial: found }, { input, initial: absent, candidates: i9EmploymentCandidates(i9Search()).candidates }]) {
+      const result = i9RetentionRow(args, "i9-people");
+      expect(result.row).toMatchObject({ ucpathEmplId: "", action: "", notes: "Needs review", ppsEid: "", separationDate: "" });
+      expect(JSON.stringify(result)).not.toContain(i9Candidate.emplId);
+    }
+    expect(row(input).row.ucpathEmplId).toBe(i9Candidate.emplId);
+  });
   it("accepts one distinct confirmed EID and keeps ambiguity explicit", () => {
     expect(i9MatchOutcome()).toEqual(absent);
     expect(i9MatchOutcome({ hits: [], confirmed: [i9Candidate, i9Candidate], dropped: [] })).toEqual(found);
@@ -76,7 +86,7 @@ describe("I-9 identity and retention", () => {
     expect(JSON.stringify(output)).not.toContain("2000-01-15");
   });
   it("keeps not-found distinct from unavailable and rejects malformed roster/date input", () => {
-    expect(i9RetentionRow({ input: i9CheckInput, initial: absent, candidates: i9EmploymentCandidates(i9Search([])).candidates }).row.action).toBe("Shred");
+    expect(i9RetentionRow({ input: i9CheckInput, initial: absent, candidates: i9EmploymentCandidates(i9Search([])).candidates }).row.action).toBe("");
     expect(I9CheckInput.safeParse({ ...i9CheckInput, roster: undefined }).success).toBe(false);
     expect(I9CheckInput.safeParse({ ...i9CheckInput, asOf: "2026-02-30" }).success).toBe(false);
     expect(I9CheckInput.safeParse({ ...i9CheckInput, roster: { rows: [{ eid: "bad" }] } }).success).toBe(false);

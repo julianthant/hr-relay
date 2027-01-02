@@ -5,7 +5,6 @@ import {
 } from "../../../models/workflows/separations/match-active-employment.js";
 import { selectSeparationEmployment } from "../../../rules/separations/index.js";
 
-/** The employment fold's refusal, executed. The gate still shows every row (match-identity carries the classification); this node decides which employment the form names. */
 export const matchActiveEmploymentTask = defineTask(SeparationsMatchActiveEmployment, {
   sessions: [],
   async run({ input, ctx }) {
@@ -20,6 +19,7 @@ export const matchActiveEmploymentTask = defineTask(SeparationsMatchActiveEmploy
     ctx.recordData([
       { direction: "read", field: "rowIndex", value: output.rowIndex },
       { direction: "read", field: "emplRecord", value: output.emplRecord },
+      ...(output.positionNumber === undefined ? [] : [{ direction: "read" as const, field: "positionNumber", value: output.positionNumber }]),
       { direction: "read", field: "hrStatus", value: output.hrStatus },
       { direction: "read", field: "businessUnit", value: output.businessUnit },
       { direction: "read", field: "deptId", value: output.deptId },

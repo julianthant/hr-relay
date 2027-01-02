@@ -10,7 +10,7 @@ import { retainedRunProtectedBindings } from "../../../../models/write-safety/pr
 import { PositiveIntSchema } from "../../../../rules/identity/ids.js";
 import { interruptTransition, pendingInterruptOf } from "../../../../rules/runs/run-interrupt.js";
 import { panelKindOf } from "../../../../rules/runs/run-status.js";
-import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
@@ -259,7 +259,9 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle, envelope }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+function cardLine({ lifecycle, envelope }: RunRecord, row: PreparedRow): string | undefined {
+  if (partialRetention(row)) return "Partial";
+  const { failure, pauseControl, unresolvedWrite } = row;
   if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (envelope.workflow === "oath-upload" && lifecycle.state === "parked-write") return "Check the ticket and PDF in ServiceNow";
@@ -291,6 +293,13 @@ function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
   if (row.status !== "cancelled") return {};
   const needsAnswer = row.descriptor !== undefined && row.unresolvedWrite && deps.authority.needsSaveAnswer?.(run);
   return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
+}
+
+function partialRetention(row: PreparedRow) {
+  if (row.status !== "blocked" || row.delegationWait?.nodeId !== "check-people" || row.descriptor === undefined) return false;
+  const node = descriptorRuntimeNodes(row.descriptor).find(entry => entry.id === row.delegationWait?.nodeId);
+  return node?.kind === "child-run" && row.terminalMembers.some(member => member.envelope.workflow === node.target.id
+    && member.envelope.parent?.edgeId === node.edgeId && member.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
 }
 
 function readyChildren({ status, delegationWait }: PreparedRow) {

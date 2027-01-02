@@ -207,6 +207,7 @@ describe_m1("approved mixed queue presentation", () => {
     }
     const unloaded = render(operation);
     assert_m1.ok(unloaded.textContent?.includes("Members not loaded"));
+    assert_m1.equal(unloaded.textContent?.match(/loaded/gu)?.length, 1);
     assert_m1.equal(unloaded.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal} of ${operation.memberRollup.total} ended`);
     assert_m1.deepEqual([...unloaded.querySelectorAll("th")].map(cell => cell.textContent), ["Name", "Status"]);
   });

@@ -172,9 +172,9 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
   const completed = completedIdentities(repositories, source, review);
   const facts = presentedFacts(includeFacts, { repositories, owner, seed: source.seed, review, completed, records,
     ...(includeFacts === true ? { publishedLookupRunIds: publishedLookups(repositories, owner, source) } : {}) });
-  const members = recordRows({ repositories, owner, source, review, pages: pages?.group, lookupChildren, link, statusOf, applyLookupVisibility }, completed);
-  return { members: QueueRecordMembersSchema.parse({ runIds, members: [...members, ...failures] }),
-    facts };
+  const { members, separate } = recordRows({ repositories, resolve, owner, source, review, pages: pages?.group, lookupChildren, link, statusOf, applyLookupVisibility }, completed);
+  const grouped = runIds.filter(id => !separate.has(id));
+  return { members: QueueRecordMembersSchema.parse({ runIds: grouped, members: [...members, ...failures] }), facts };
 }
 
 export function readOcrQueueMembers(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,

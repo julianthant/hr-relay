@@ -7,10 +7,11 @@ import { sameContactName } from "../../../../../src/rules/ucpath/contact-differe
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/source-pages.js";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import { act } from "react";
+import { act, createElement } from "react";
+import * as dropdown from "../../../../../src/dashboard/ds/primitives/dropdown-menu.js";
 import { afterEach, describe, it, vi } from "vitest";
 import { CommandExecutor } from "../../../../../src/dashboard/app/commands/command-executor.js";
-import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
@@ -19,7 +20,7 @@ import type { LostSubmit } from "../../../../support/helpers/separations-journey
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
 const TITLE = "Did the termination save in UCPath?";
-const FILED_ONCE = [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(String);
+const FILED_ONCE = [String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)];
 const world = createRunJourneyWorld();
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -40,6 +41,7 @@ const stagesShown = (state: string) => [...document.querySelectorAll(`nav[aria-l
 
 async function runWithLostSubmit(lost: LostSubmit) {
   const initial = await world.open();
+  initial.ucpath.startWithNoTransactions();
   initial.ucpath.loseNextSubmit(lost);
   const runId = await initial.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, separationSteps);
   if (lost === "crash") {
@@ -57,6 +59,17 @@ async function runWithLostSubmit(lost: LostSubmit) {
   const { facts } = await relay.queueRow(runId);
   assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
+}
+
+async function waitForCancelledCheck(relay: Awaited<ReturnType<typeof runWithLostSubmit>>, read: () => unknown, what: string) {
+  try {
+    await relay.waitFor(read, what);
+  } catch (cause) {
+    const commands = ["recheck-write", "resolve-write-absent"].map(type => ({
+      type, states: relay.stored.runCommands(relay.runId, type).map(command => command.state),
+    }));
+    throw new Error(`Cancelled save answer audits ${JSON.stringify(commands)}`, { cause });
+  }
 }
 
 type SaveJourney = Awaited<ReturnType<typeof runWithLostSubmit>>;
@@ -215,7 +228,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(() => stagesShown("parked").length === 0 || undefined, "the answered save to leave Parked");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
-    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["committed", 1], ["committed", 1], ["committed", 1]]);
+    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["observed-present", 1], ["committed", 1], ["committed", 1]]);
   }, 180_000);
 
   it("files once more after the operator says it did not save", async () => {
@@ -245,7 +258,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
     await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     await relay.press(confirmDialog, /^It saved$/u);
-    await relay.waitFor(() => relay.termination()?.status === "committed" || undefined, "the original save to settle");
+    await waitForCancelledCheck(relay, () => relay.termination()?.status === "committed" || undefined, "the original save to settle");
     const empty = `No ${separationsDescriptor.label} runs need your attention`;
     await relay.waitFor(() => document.querySelector('[aria-label="Queue"]')?.textContent?.includes(empty) || undefined,
       "the Separations Queue to finish filtering the answered run");
@@ -272,7 +285,7 @@ describe("a termination whose Submit did not confirm", () => {
     let scope: Element;
     try {
       await relay.press(confirmDialog, /^It saved$/u);
-      await relay.waitFor(() => relay.worker.searchHeld() || undefined, "the transaction check to stall");
+      await waitForCancelledCheck(relay, () => relay.worker.searchHeld() || undefined, "the transaction check to stall");
       other = await relay.secondWindow();
       scope = await relay.waitFor(() => document.querySelectorAll("[data-app-root]")[1], "a second window");
       await checkCancelledQueue(scope, relay);
@@ -324,9 +337,14 @@ describe("a termination whose Submit did not confirm", () => {
     const execute = vi.spyOn(CommandExecutor.prototype, "execute");
     await confirmCancelledAnswer(relay, lost);
     const status = lost === "landed" ? "committed" : "retryable";
-    await relay.waitFor(() => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
+    await waitForCancelledCheck(relay, () => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
     await relay.ends(relay.runId, "cancelled");
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
+    assert.deepEqual(relay.stored.writes(), [
+      { task: "ucpath/delete-pending-terminations", status: "observed-present", tries: 1 },
+      { task: "ucpath/create-termination", status, tries: 1 },
+    ]);
+    assert.equal(relay.stored.writeAttempts().length, 1);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.equal(relay.stored.runs().length, 1);
     await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run after settlement");
@@ -347,12 +365,23 @@ describe("a termination whose Submit did not confirm", () => {
   }, 180_000);
 
   it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {
+    const events: string[] = [];
+    const focus = (node = document.activeElement) => node?.getAttribute("aria-label") ?? node?.getAttribute("role") ?? node?.localName;
+    const original = dropdown.DropdownMenu;
+    vi.spyOn(dropdown, "DropdownMenu").mockImplementation(props => createElement(original, {
+      ...props, onOpenChange(open, details) {
+        events.push(`${focus(details.trigger ?? null)} ${open ? "open" : "close"} ${details.reason} focus=${focus()}`);
+        props.onOpenChange?.(open, details);
+      },
+    }));
     const relay = await runWithLostSubmit(lost);
     const saved = lost === "landed" ? [COMPOSITION_RECEIPT] : [];
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
-    await relay.waitFor(confirmDialog, "the failure to be confirmed");
-    assert.match(confirmDialog()?.textContent ?? "", /Relay cannot save this record again/u);
+    const dialog = await relay.waitFor(confirmDialog, "the failure to be confirmed");
+    events.length = 0;
+    dialog.addEventListener("focusScope.autoFocusOnUnmount", () => events.push("dialog focus restoration"));
+    assert.match(dialog.textContent ?? "", /Relay cannot save this record again/u);
     await relay.press(confirmDialog, /^Mark as failed$/u);
     await relay.ends(relay.runId, "failed");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
@@ -361,9 +390,13 @@ describe("a termination whose Submit did not confirm", () => {
 
     const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
     await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
-    const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
+    await relay.waitFor(() => confirmDialog() === null || undefined, "the confirmed failure to close");
+    const trigger = () => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]');
+    const menu = await relay.waitFor(trigger, "More actions");
     await act(async () => { menu.click(); });
-    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun").catch(cause => {
+      throw new Error(`More actions ${JSON.stringify({ events, focus: focus(), sameTrigger: trigger() === menu, expanded: menu.ariaExpanded })}`, { cause });
+    });
     assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
     const parked = relay.stored.parkedWrites();
     await act(async () => { rerun.click(); });
