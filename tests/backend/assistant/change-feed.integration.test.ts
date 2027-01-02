@@ -8,6 +8,7 @@ import { assistantRunWatchPart, AssistantRunWatchEventSchema } from "../../../sr
 import { aggregateAssistantUsage } from "../../../src/models/dashboard/assistant-usage.js";
 import { ASSISTANT_CHANGED_CHATS_MAX } from "../../../src/models/dashboard/subscription.js";
 import { ActorIdSchema } from "../../../src/rules/identity/ids.js";
+import { assistantDraftDigest } from "../../../src/rules/validation/assistant-draft-digest.js";
 import { assistantHistoryServer } from "../../support/helpers/dashboard/assistant-history-server.js";
 
 afterEach(() => { vi.useRealTimers(); });
@@ -59,7 +60,8 @@ it("reports a created, renamed and deleted chat and stays quiet for a draft", ()
     history.apply({ operation: "draft", conversationId, draft: "unsent", composer: "" }, server.now());
     const draftToken = historyEditToken(history, conversationId, server.now());
     expect(draftToken).not.toBe(initialToken);
-    history.apply({ operation: "draft", conversationId, previous: { draft: "unsent", composer: "" }, draft: "unsent", composer: "typing" }, server.now());
+    const previousDigest = assistantDraftDigest(conversationId, { draft: "unsent", composer: "" });
+    history.apply({ operation: "draft", conversationId, previousDigest, draft: "unsent", composer: "typing" }, server.now());
     const expectedEditToken = historyEditToken(history, conversationId, server.now());
     expect(expectedEditToken).not.toBe(draftToken);
     expect(changed).toHaveBeenCalledTimes(1);

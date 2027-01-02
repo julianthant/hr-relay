@@ -1,4 +1,5 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire } from '../../../models/dashboard/assistant.js';
+import { assistantDraftDigest } from '../../../rules/validation/assistant-draft-digest.js';
 import { flagNotice, readServedChat, write, type HistoryStore } from './assistant-history-store.js';
 
 type DraftText = Readonly<{ draft: string; composer: string }>;
@@ -70,9 +71,9 @@ async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): P
       if (store.drafts.get(id) !== entry) return false;
       if (entry.next !== undefined) continue;
       entry.attempted = next;
-      const { draft, composer } = entry.previous;
-      const previous = draft === '' && composer === '' ? {} : { previous: { draft, composer } };
-      const result = await write(store, { operation: 'draft', conversationId: id, ...previous, ...next });
+      const previousDigest = assistantDraftDigest(id, entry.previous);
+      const result = await write(store, { operation: 'draft', conversationId: id, ...next,
+        ...(previousDigest === undefined ? {} : { previousDigest }) });
       if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
       if (store.drafts.get(id) !== entry) return false;
       delete entry.attempted;

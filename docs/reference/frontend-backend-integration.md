@@ -96,9 +96,9 @@ complete stored waiting queue. Every new chat gets a private identity in its sto
 including an import that creates a chat. Deleting and recreating the same chat ID ends the earlier
 confirmation. Writes to other chats leave its confirmation valid. A server-only key gives tokens
 the lifetime of the server process. A restart requires a fresh summary. Draft saves and queue
-changes keep their existing revision rules. A draft write compares both stored text fields with
-the previous draft and composer in the same transaction. Omitting the pair requires two empty
-fields. A mismatch refuses the save and leaves the other window’s text in place. Each coalesced
+changes keep their existing revision rules. A draft write includes a fingerprint of the chat ID,
+previous draft and composer when either text field contains text. The server compares it with
+the stored fields in the same transaction. Omitting the fingerprint requires two empty fields. A mismatch refuses the save and leaves the other window’s text in place. Each coalesced
 save uses the preceding acknowledgment. The dashboard never resubmits a refused save on its own.
 
 `src/models/dashboard/assistant-usage.ts` owns token accounting and aggregation. Missing call measurements remain unavailable. Assistant command attribution joins the accepted turn and its exact proposal-row or session claim to canonical command and audit evidence.

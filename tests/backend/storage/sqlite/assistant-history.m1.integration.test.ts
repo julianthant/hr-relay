@@ -6,6 +6,7 @@ import { afterEach, it } from "vitest";
 import { assistantMessageFromRow, assistantM1MessageFromRow } from "../../../../src/backend/storage/sqlite/assistant-history.js";
 import { historyEditToken, assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { ASSISTANT_CHATS_MAX, AssistantM1MessagePayloadSchema } from "../../../../src/models/dashboard/assistant.js";
+import { assistantDraftDigest } from "../../../../src/rules/validation/assistant-draft-digest.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 
 const NOW = "2026-11-08T12:00:00.000Z", LATER = "2026-11-08T12:05:00.000Z";
@@ -220,7 +221,7 @@ it("imports literal/empty inert rows once and keeps CAS, drafts, selection, limi
   const view = w.history.conversation(id, NOW); assert.ok(view);
   assert.deepEqual(view.messages.map(row => row.payload.parts), [[], parts(rows[1].text)]);
   assert.ok(view.messages.every(row => row.payload.recording.kind === "unrecorded")); assert.deepEqual(w.history.replay(id, 9, NOW), []);
-  w.history.apply({ operation: "draft", conversationId: id, previous: { draft: batch.draft, composer: batch.composer }, draft: "new", composer: "composer" }, NOW);
+  w.history.apply({ operation: "draft", conversationId: id, previousDigest: assistantDraftDigest(id, batch), draft: "new", composer: "composer" }, NOW);
   assert.equal(w.revision(id), 2);
   w.history.apply({ operation: "rename", conversationId: id, expectedRevision: 2, expectedEditToken: historyEditToken(w.history, id, NOW), title: "Renamed" }, NOW);
   assert.throws(() => w.history.apply({ operation: "select", conversationId: id, expectedRevision: 2 }, NOW));

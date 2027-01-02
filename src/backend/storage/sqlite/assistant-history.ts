@@ -9,10 +9,10 @@ import {
   ASSISTANT_TURN_QUEUE_MAX, AssistantAttachmentNameSchema, type AssistantTurnQueue,
 } from "../../../models/dashboard/assistant.js";
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
+import { assistantDraftDigest } from "../../../rules/validation/assistant-draft-digest.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-import { conversationHistoryView, editableConversationFromRow, matchesEditToken, newConversationPayload,
-  readConversationRow, SelectionTimestampSchema, updatedConversationPayload } from "./assistant-conversation-row.js";
+import { conversationHistoryView, editableConversationFromRow, matchesEditToken, newConversationPayload, readConversationRow, SelectionTimestampSchema, updatedConversationPayload } from "./assistant-conversation-row.js";
 import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, withoutFullAccess,
   type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
@@ -298,7 +298,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
       case "draft": return ports.mutate("assistant_conversations", () => {
         const record = requireOwned(operation.conversationId, now);
-        if (record.draft !== (operation.previous?.draft ?? "") || record.composer !== (operation.previous?.composer ?? "")) refuse("ASSISTANT_CONVERSATION_STALE");
+        if (operation.previousDigest !== assistantDraftDigest(record.id, record)) refuse("ASSISTANT_CONVERSATION_STALE");
         database.prepare("UPDATE assistant_conversations SET draft=?,composer=? WHERE id=?").run(operation.draft, operation.composer, operation.conversationId);
         return withinBudget(now, { result: saved(record.id, record.revision), changes: 1 });
       });

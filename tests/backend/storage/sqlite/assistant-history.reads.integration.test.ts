@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { ASSISTANT_HISTORY_METADATA_MAX_UNITS } from "../../../../src/models/dashboard/assistant.js";
+import { assistantDraftDigest } from "../../../../src/rules/validation/assistant-draft-digest.js";
 import { historyEditToken, assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 
 const NOW = "2026-11-08T12:00:00.000Z", LATER = "2026-11-08T12:05:00.000Z";
@@ -318,8 +319,8 @@ function filled() {
   const rows = (count: number) => Array.from({ length: count }, () => ({ messageId: randomUUID(), role: "assistant" as const, text: "x".repeat(8000) }));
   w.history.apply({ ...base, conversationId: full, title: "A", total: 200, messages: rows(200) }, NOW);
   w.history.apply({ ...base, conversationId: rest, title: "B", total: 49, messages: rows(49) }, NOW);
-  return { w, rest, save: (draft: string, composer: string, previous = { draft: "", composer: "" }) =>
-    w.history.apply({ operation: "draft", conversationId: rest, previous, draft, composer }, NOW) };
+  return { w, rest, save: (draft: string, composer: string, previous: Readonly<{ previousDigest?: string }> = {}) =>
+    w.history.apply({ operation: "draft", conversationId: rest, ...previous, draft, composer }, NOW) };
 }
 
 it("saves a draft without holding every stored message, and counts text to the exact limit", () => {
@@ -330,10 +331,42 @@ it("saves a draft without holding every stored message, and counts text to the e
   assert.equal(read.mock.calls.length, 0);
   read.mockRestore();
   const generation = w.generation();
-  assert.throws(() => save(exact[0], `${exact[1]}x`, { draft: exact[0], composer: exact[1] }), /ASSISTANT_HISTORY_FULL/u);
+  const previousDigest = assistantDraftDigest(rest, { draft: exact[0], composer: exact[1] });
+  assert.throws(() => save(exact[0], `${exact[1]}x`, { previousDigest }), /ASSISTANT_HISTORY_FULL/u);
   assert.equal(w.generation(), generation);
   const { draft, composer } = w.history.conversation(rest, NOW) ?? assert.fail();
   assert.deepEqual([draft, composer], exact);
+});
+
+it("replaces a draft only for the digest of its exact stored text, even after a queue change", () => {
+  const w = world(), conversationId = w.create(), other = w.create();
+  const pair = { draft: "Résumé 😀", composer: "Typing" }, next = { draft: "Next", composer: "" };
+  const previousDigest = assistantDraftDigest(conversationId, pair);
+  const canonical = JSON.stringify({ composer: pair.composer, conversationId, draft: pair.draft });
+  assert.equal(previousDigest, createHash("sha256").update(canonical).digest("hex"));
+  assert.equal(assistantDraftDigest(conversationId, { draft: "", composer: "" }), undefined);
+
+  const save = { operation: "draft" as const, conversationId };
+  const refuses = (previous: Readonly<{ previousDigest?: string }>) => {
+    const before = w.history.conversation(conversationId, NOW), generation = w.generation();
+    assert.throws(() => w.history.apply({ ...save, ...previous, ...next }, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+    assert.deepEqual(w.history.conversation(conversationId, NOW), before);
+    assert.equal(w.generation(), generation);
+  };
+  refuses({ previousDigest });
+  assert.equal(w.history.apply({ ...save, ...pair }, NOW).state, "saved");
+  refuses({});
+  refuses({ previousDigest: assistantDraftDigest(conversationId, { draft: pair.composer, composer: pair.draft }) });
+  refuses({ previousDigest: assistantDraftDigest(conversationId, { ...pair, composer: "Older" }) });
+  refuses({ previousDigest: assistantDraftDigest(conversationId, { ...pair, draft: "Older" }) });
+  refuses({ previousDigest: assistantDraftDigest(other, pair) });
+
+  const request = { conversationId, expectedRevision: w.revision(conversationId), messageId: randomUUID(), message: "Queued" };
+  assert.equal(w.history.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request }, NOW, { slug: "gpt-6.1-sol", effort: "medium" }), true);
+  assert.equal(w.history.apply({ ...save, previousDigest, ...next }, NOW).state, "saved");
+  const { draft, composer } = w.history.conversation(conversationId, NOW) ?? assert.fail();
+  assert.deepEqual({ draft, composer }, next);
+  assert.equal(w.history.queueView(conversationId, NOW)?.items.length, 1);
 });
 
 it("saves no draft while the last stored message cannot be read", () => {

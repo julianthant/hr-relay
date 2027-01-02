@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { assistantNeeds } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
+import { assistantDraftDigest } from "../../../../src/rules/validation/assistant-draft-digest.js";
 import { CHAT, OTHER, click, confirmEdit, delayedPeerDraft, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
 
 setupHistoryShell();
@@ -68,7 +69,7 @@ it.each(["empty", "locally saved"] as const)("shows the peer composer on returni
     const saved = { draft: "Peer draft", composer: "Peer composer" };
     const beforeSwitch = writes.length;
     await switchChats(async () => {
-      const previous = initial === "locally saved" ? { previous: local } : {};
+      const previous = initial === "locally saved" ? { previousDigest: assistantDraftDigest(CHAT, local) } : {};
       expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: CHAT, ...previous, ...saved }))
         .toMatchObject({ state: "saved" });
     });
@@ -84,7 +85,7 @@ it.each(["empty", "locally saved"] as const)("shows the peer composer on returni
     const start = writes.length;
     const next = { draft: "Peer composer!", composer: "Peer composer!" };
     await typeDraft(next.composer);
-    expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT, previous: saved, ...next }]);
+    expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT, previousDigest: assistantDraftDigest(CHAT, saved), ...next }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject(next);
   } finally { await view.close(); }
 });
@@ -118,7 +119,7 @@ it.each(["empty", "locally saved"] as const)("refuses a newer detail on return t
       expectedRevision: row.revision, expectedEditToken: row.editToken } as const;
     const saved = { draft: "Peer draft", composer: "Peer composer" };
     const draft = { operation: "draft", conversationId: CHAT, ...saved,
-      ...(initial === "locally saved" ? { previous: local } : {}) } as const;
+      ...(initial === "locally saved" ? { previousDigest: assistantDraftDigest(CHAT, local) } : {}) } as const;
     expect(await peer.assistantHistoryWrite?.(rename)).toMatchObject({ state: "saved" });
     expect(await peer.assistantHistoryWrite?.(draft)).toMatchObject({ state: "saved" });
     await act(async () => release.resolve());
@@ -156,7 +157,7 @@ it.each(["empty", "locally saved"] as const)("saves the first edit after a refus
     await view.settle();
     const { expectedRevision } = await editEvidence(client, CHAT), start = writes.length, target = ".hub-chat-open:not([aria-current])";
     const select = { operation: "select", conversationId: CHAT, expectedRevision } as const;
-    const draft = { operation: "draft", conversationId: CHAT, ...saved, ...(initial === "locally saved" ? { previous: local } : {}) } as const;
+    const draft = { operation: "draft", conversationId: CHAT, ...saved, ...(initial === "locally saved" ? { previousDigest: assistantDraftDigest(CHAT, local) } : {}) } as const;
     for (const write of [select, draft]) expect(await peer.assistantHistoryWrite?.(write)).toMatchObject({ state: "saved" });
     await click(target);
     await view.settle();
@@ -169,7 +170,7 @@ it.each(["empty", "locally saved"] as const)("saves the first edit after a refus
     const next = { draft: "Peer composer!", composer: "Peer composer!" };
     await typeDraft(next.composer);
     expect(writes.slice(start)).toEqual([select, draft, select, { ...select, expectedRevision: expectedRevision + 1 },
-      { operation: "draft", conversationId: CHAT, previous: saved, ...next }]);
+      { operation: "draft", conversationId: CHAT, previousDigest: assistantDraftDigest(CHAT, saved), ...next }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject(next);
     expect(document.querySelector("#hub-shell-assistant")?.textContent).not.toContain("Chat not saved");
   } finally { await view.close(); }
@@ -197,8 +198,8 @@ it("keeps the local draft when a peer saves during the replacement read", async 
     const start = writes.length;
     await click(target);
     expect(held).toBe(true);
-    const previous = { draft: peerDraft.draft, composer: peerDraft.composer };
-    const changed = { ...peerDraft, previous, draft: "New draft", composer: "New composer" };
+    const previousDigest = assistantDraftDigest(CHAT, peerDraft);
+    const changed = { ...peerDraft, previousDigest, draft: "New draft", composer: "New composer" };
     expect(await peer.assistantHistoryWrite?.(changed)).toMatchObject({ state: "saved" });
     await act(async () => hold.resolve());
     expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
@@ -364,7 +365,7 @@ it("keeps newer local typing on return while a draft receipt is held", async () 
     expect(field.value).toBe(next.composer);
     expect(writes.slice(start)).toMatchObject([{ operation: "select", conversationId: OTHER }, { operation: "select", conversationId: CHAT }]);
     await act(async () => hold.resolve());
-    expect(writes.slice(start + 2)).toEqual([{ operation: "draft", conversationId: CHAT, previous: first, ...next }]);
+    expect(writes.slice(start + 2)).toEqual([{ operation: "draft", conversationId: CHAT, previousDigest: assistantDraftDigest(CHAT, first), ...next }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject(next);
     expect(field.value).toBe(next.composer);
   } finally {
@@ -477,7 +478,7 @@ it.each(["draft", "queue", "title only"] as const)("checks a peer %s change afte
       .toMatchObject({ state: "saved" });
     if (changed === "draft") {
       expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: OTHER, draft: "Peer draft", composer: "Peer draft",
-        previous: { draft: "Local saved draft", composer: "Local saved draft" } }))
+        previousDigest: assistantDraftDigest(OTHER, { draft: "Local saved draft", composer: "Local saved draft" }) }))
         .toMatchObject({ state: "saved" });
     } else if (changed === "queue") {
       seedWaiting(view.server, OTHER);
@@ -587,7 +588,7 @@ it("checks both fields before saving new typing directly after a lost response",
     const start = writes.length;
     await typeDraft("New typing");
     expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT,
-      previous: { draft: "Earlier", composer: "Earlier" }, draft: "New typing", composer: "New typing" }]);
+      previousDigest: assistantDraftDigest(CHAT, { draft: "Earlier", composer: "Earlier" }), draft: "New typing", composer: "New typing" }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: "New typing", composer: "New typing" });
     await click(history);
     await click('[aria-label="Delete chat Saved chat"]');
