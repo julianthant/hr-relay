@@ -45,7 +45,13 @@ function saveStream(projection: Awaited<ReturnType<typeof makeWorld>>["projectio
   const seq = projection.position();
   const live = { state: "live", seq, acknowledged: 0 } as const;
   events.publish({ ...live, views: [], removed: [] });
-  const push = (offset: number, body: string) => events.publish({ ...live, seq: seq + offset, acknowledged, removed: [], views: [{ key, pinned: true, body }] });
+  const push = (offset: number, body: string) => {
+    const panel = { key, pinned: true, body };
+    const day = projection.buildLaneDay(DAY);
+    day.f.position = seq + offset;
+    const queue = { key: `queue-day:${DAY}` as const, pinned: true, body: JSON.stringify(day) };
+    events.publish({ ...live, seq: seq + offset, acknowledged, removed: [], views: offset === 1 ? [queue, panel] : [panel] });
+  };
   const available = (body: string) => ({ state: "available" as const, ...LanePanelSchema.parse(JSON.parse(body)) });
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: { model, onModelFrame: events.onModelFrame, panel: async (_, body) => available(body) },
@@ -88,8 +94,12 @@ it.each([
   } });
   const stop = rows.subscribe(() => { shown.push(rows.runPanel(run)); });
   const day = Promise.withResolvers<QueueSurfaceWire | undefined>();
+  const snapshots: string[] = [];
   const subscription = client.subscribeDay({ day: DAY, rows, ...(resume ? {} : { run }),
-    onDay: value => day.resolve(value.queueSurfaces.find(item => item.runId === run)), onState: () => {} });
+    onDay(value) {
+      snapshots.push(value.snapshotCursor);
+      day.resolve(value.queueSurfaces.find(item => item.runId === run));
+    }, onState: () => {} });
   try {
     if (resume) { await day.promise; subscription.select(run); }
     assert.equal(await connected.promise, resume);
@@ -106,6 +116,7 @@ it.each([
       const last = shown.at(-1);
       assert.ok(last?.state === "available" && last.detail.rowRevision === 3);
     });
+    assert.equal(new Set(snapshots).size, 2);
     const decisions = shown.map(panel => {
       assert.ok(panel?.state === "available");
       const view = streamedRunState({ client, authority: { epoch: undefined, actorId: undefined }, row, panel, candidate: panel,
