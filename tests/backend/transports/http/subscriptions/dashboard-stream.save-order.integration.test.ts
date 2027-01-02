@@ -3,6 +3,7 @@ import { it, vi } from "vitest";
 import { openRunBodies } from "../../../../../src/backend/runs/queries/run-detail/model-bodies.js";
 import { LanePanelSchema } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
 import { dashboardModelEvents } from "../../../../../src/backend/storage/sqlite/dashboard-model-events.js";
+import type { ReadModel } from "../../../../../src/backend/storage/sqlite/read-model/read-model.js";
 import { ReadLaneReadError } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { createDashboardStreamHub } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
@@ -30,12 +31,18 @@ function saveBody(revision: number, answered: boolean) {
 
 function saveStream(projection: Awaited<ReturnType<typeof makeWorld>>["projection"]) {
   const events = dashboardModelEvents();
-  const model = events.readModel;
+  let acknowledged = 0;
+  const model: ReadModel = { ...events.readModel, open(view, signal, queue, options) {
+    return events.readModel.open(view, signal, queue, { ...options, onIssued(request) {
+      acknowledged = request;
+      options?.onIssued?.(request);
+    } });
+  } };
   const opening = Promise.withResolvers<void>();
   const seq = projection.position();
   const live = { state: "live", seq, acknowledged: 0 } as const;
   events.publish({ ...live, views: [], removed: [] });
-  const push = (offset: number, body: string) => events.publish({ ...live, seq: seq + offset, acknowledged: 2, removed: [], views: [{ key, pinned: true, body }] });
+  const push = (offset: number, body: string) => events.publish({ ...live, seq: seq + offset, acknowledged, removed: [], views: [{ key, pinned: true, body }] });
   const available = (body: string) => ({ state: "available" as const, ...LanePanelSchema.parse(JSON.parse(body)) });
   const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected gap") },
     modelStream: { model, onModelFrame: events.onModelFrame, panel: async (_, body) => available(body) },
@@ -45,7 +52,7 @@ function saveStream(projection: Awaited<ReturnType<typeof makeWorld>>["projectio
         "{}", { signal, unwrap: value => value, panel: value => LanePanelSchema.parse(value) });
       const current = model.body(key);
       assert.ok(current);
-      events.publish({ ...live, seq: current.seq, acknowledged: 3, removed: [], views: [{ key, pinned: true, body: current.body }] });
+      events.publish({ ...live, seq: current.seq, acknowledged, removed: [], views: [{ key, pinned: true, body: current.body }] });
       return available(await pending);
     } } });
   return { hub, opening, push };
