@@ -177,6 +177,7 @@ it("cancels a status read that a return to the window replaces or closing the da
     assert.ok(replaced.signal, "the status read carries a cancellation signal");
     assert.equal(replaced.signal.aborted, false);
     await hide();
+    assert.equal(replaced.signal.aborted, false);
     hold = false;
     const current = await reveal();
     assert.equal(replaced.signal.aborted, true);
