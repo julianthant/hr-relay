@@ -76,8 +76,12 @@ function ownedSaves(repositories: AuthorityRepositories, runId: string) {
 
 function unresolvedOwners(repositories: AuthorityRepositories) {
   const owners = new Map<string, string | null>();
-  for (const intent of repositories.writeIntents.listUnresolved()) {
+  for (const intent of repositories.writeIntents.listForShutdown()) {
+    if (intent.status === "committed" || intent.status === "observed-present") continue;
     const keys = [`run:${intent.runId}`, `attempt:${intent.currentAttemptId}`];
+    if (intent.status === "retryable" && intent.resolution !== undefined) {
+      keys.push(`command:${intent.resolution.commandId}`, `audit:${intent.resolution.auditId}`);
+    }
     if (intent.status === "parked" && intent.recheck !== undefined) {
       keys.push(`command:${intent.recheck.commandId}`, `audit:${intent.recheck.auditId}`);
     }
@@ -106,8 +110,8 @@ function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
     && soleOwner(repositories, answer.intent) && latestSaveDecision(repositories, run, answer.intent, id => writeAnswerVersion(repositories, run, id));
 }
 
-export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, replay?: "claim-replay"): boolean {
-  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed" && (replay === undefined || runClaim(run) === undefined)) return false;
+export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, scope?: "active-claim"): boolean {
+  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed" && (scope === undefined || runClaim(run) === undefined)) return false;
   const { holds } = saveReads(repositories);
   const { runId, workflow, itemId, attempt, traceId, startAt, dryRun } = run.envelope;
   const key = canonicalJsonStringify([runId, workflow, itemId, attempt, traceId, startAt ?? null, dryRun, run.version, run.claimGeneration]);
@@ -237,10 +241,9 @@ function hasSettledShutdownAnswer(repositories: AuthorityRepositories, commandId
 
 export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord, counts: ReadonlyMap<string, number>) {
   if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
-  if (holdsWriteAnswer(repositories, run)) return undefined;
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
-  if (answer === undefined || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  if (answer === undefined || holdsWriteAnswer(repositories, run) || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
   return hasShutdownTransition(repositories, answer) ? answer : undefined;
 }
 

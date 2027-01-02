@@ -725,7 +725,8 @@ audit matches the stored command outcome and proves a refusal or conflict. A sam
 unversioned competing save transition blocks close and startup resume even when its answer
 command and audit are missing. Check again supersedes earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
 the same attempt, Relay refuses to close and leaves the answered run paused at startup.
-These checks do not cover manual Resume or a run that was still queued when Relay stopped.
+Manual Resume, delegated Resume and worker claims also require a current answer with one owner.
+The claim check applies even if Relay stopped before recording a shutdown pause.
 Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
 If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
 run only when the audit's request and its saved write name the same run. When the damage appears while the store
@@ -761,6 +762,8 @@ for that save, even if no one has answered the newer attempt. The command that q
 must have succeeded with the exact outcome in its audit. Relay checks the command journal in insertion order because
 Check again can leave the run version unchanged. A pause or restart gives an older answer no
 new authority. Missing, damaged, superseded or shared proof blocks the claim and Resume.
+After a fresh read finds no save, Relay checks the answer again in the transaction that records
+absence and fences the next attempt. A conflicting Check again during preparation blocks that fence.
 Relay keeps the original evidence and directs the operator to ask support to check the record
 without saving again.
 

@@ -177,7 +177,7 @@ export class RunRecordService extends RunDelegation {
     const replayed = this.replayRun(journal.result);
     if (replayed.state !== "refused" && "run" in replayed
       && (("workerId" in replayed.run.lifecycle && replayed.run.lifecycle.workerId !== workerId)
-        || holdsWriteAnswer(repositories, replayed.run, "claim-replay"))) return refused({ reason: "none-eligible" });
+        || holdsWriteAnswer(repositories, replayed.run, "active-claim"))) return refused({ reason: "none-eligible" });
     return replayed;
   }
 
