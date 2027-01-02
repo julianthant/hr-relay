@@ -1,4 +1,5 @@
 import { DatabaseSync, StatementSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { loggedRunEvidence, pruneDebug, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
@@ -12,6 +13,76 @@ import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { APP_VERSION, DESCRIPTOR_SET_HASH } from "../../../support/helpers/backend/dashboard-run-seeds.js";
+
+it.each(["runtime reconcile", "writer thread replacement"])("keeps the live projection cursor valid across %s and orders a fresh projection at startup", async recovery => {
+  const { database, path, stateRoot, clock, profile, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const threads: Worker[] = [];
+  const start = () => startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      const thread = new Worker(entry, options);
+      threads.push(thread);
+      return thread;
+    },
+  });
+  const run = RunRecordSchema.parse(QUEUED_RUN);
+  const { runId, workflow, traceId, attempt } = run.envelope;
+  const project = () => {
+    const reader = openTimelineLogReader(stateRoot, profile.admission.profileBinding, 250);
+    const projection = createOperatorProjection({ database, stateRoot, clock, appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH,
+      ledger: createTransactionHistory(database.authority), reader: createRunReadLaneReader(database), descriptors: { resolve: () => undefined },
+      timeline: { ...database.authority.timelineEvents, ...reader }, workerBaseline: "on-use" });
+    return { projection, gates: () => projection.runFold(runId)?.openGates.map(entry => entry.gate), [Symbol.dispose]: () => reader.close() };
+  };
+  try {
+    const writer = start();
+    try {
+      await writer.ready;
+      const captured = captureLogs(database);
+      try {
+        database.authority.runs.enqueue(run);
+        const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+        emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
+        for (const gate of ["earlier", "later"]) emitter.emit({ t: "gate.opened", ts: clock.now().toISOString(),
+          runId, workflow, traceId, attempt, spanPath: traceId, gate });
+      } finally { captured.unbind(); }
+      expect(captured.mutations).toHaveLength(3);
+      writer.publish(captured.mutations[0]);
+      writer.publish(captured.mutations[2]);
+      await writer.flush();
+      using live = project();
+      live.projection.ingestFromTimeline();
+      expect(live.projection.logPosition()).toBe(2);
+      expect(live.gates()).toEqual(["later"]);
+      if (recovery === "runtime reconcile") await writer.reconcile();
+      else {
+        await threads[0].terminate();
+        await writer.flush();
+        expect(threads).toHaveLength(2);
+      }
+      live.projection.ingestFromTimeline();
+      live.projection.ingestFromTimeline();
+      expect(live.projection.logPosition()).toBe(3);
+      expect(live.projection.logHealth().state).toBe("live");
+      expect(live.gates()).toEqual(["later", "earlier"]);
+    } finally { await writer.close(); }
+    const restarted = start();
+    try {
+      await restarted.ready;
+      using fresh = project();
+      fresh.projection.rebuildFromTimeline();
+      expect(fresh.projection.logPosition()).toBe(3);
+      expect(fresh.projection.logHealth().state).toBe("live");
+      expect(fresh.gates()).toEqual(["earlier", "later"]);
+    } finally { await restarted.close(); }
+    expect(faults).toEqual([]);
+  } finally { await dispose(); }
+});
 
 it.each(["missing", "delayed"] as const)("restores Logs to run record order when attempt one is %s", async delivery => {
   const { database, path, stateRoot, clock, profile, dispose } = await openAuthorityHarness();
