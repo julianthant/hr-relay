@@ -1188,7 +1188,9 @@ Search defaults to `/` and Start run to `r`. Open assistant defaults to ⌘J on 
 Windows when the shortcut is free. Ctrl+J stays available for Downloads in Edge. Edit or remove the
 shortcut in Keyboard settings. The Assistant, Search and Start run hints show the first active key.
 An exact saved key takes priority over a translated key. Keyboard shows reserved or displaced
-keys as Inactive. Editing another shortcut leaves those saved keys in place.
+keys as Inactive in the list and the editor. They stay saved until the operator changes or removes
+them. Editing another shortcut leaves those saved keys in place. Shortcut search matches command
+names and the key labels shown on the current system, such as ⌘J on Mac and Ctrl+/ on Windows.
 
 Windows displays saved Command bindings with Ctrl and leaves the stored values intact. The keyboard
 editor and dashboard skip Windows and browser shortcuts and Ctrl+Alt combinations used by AltGr.

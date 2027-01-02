@@ -300,6 +300,11 @@ it.each(shortcutPlatforms)('shows and edits the saved binding on $platform', asy
   const { port, host, done } = await mountKeyboard([]);
   try {
     expect(host.textContent).toContain(label);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search shortcuts"]')!;
+    for (const [query, row] of [[label, 'Open assistant'], [send, 'Send shortcut'], ['', 'Search']]) {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, query); search.dispatchEvent(new Event('input', { bubbles: true })); });
+      expect(host.querySelector('.ds-result-row .ds-field-label')?.textContent).toBe(row);
+    }
     await click(byLabel(host, 'Send shortcut'));
     expect(document.querySelector('[role="option"][data-value="mod-enter"]')?.textContent).toBe(send);
     await click(document.querySelector<HTMLButtonElement>('[role="option"][data-value="mod-enter"]')!);
@@ -348,6 +353,12 @@ it('keeps two Windows collisions and a reserved binding while saving an unrelate
     await press(keyFields()[0], { key: 'v', ctrlKey: true });
     await click(dialogButton('Save'));
     expect(host.textContent?.match(/Inactive/g)).toHaveLength(2);
+    await click(byLabel(host, 'Edit Search shortcut'));
+    expect(keyFields().map(field => field.value)).toEqual(['Inactive', 'Inactive']);
+    await press(keyFields()[0], { key: 'y', ctrlKey: true });
+    expect(keyFields().map(field => field.value)).toEqual(['Ctrl+Y', 'Inactive']);
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.search).toEqual(['Ctrl+y', 'Meta+b']);
   } finally {
     done();
     system.mockRestore();
