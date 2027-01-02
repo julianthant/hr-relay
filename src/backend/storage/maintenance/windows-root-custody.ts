@@ -7,7 +7,7 @@ import { loadCustodyNative } from "../windows-backup-handles.js";
 import { type QueryOutcome, windowsCommandState } from "./process-closure.js";
 
 type Native = ReturnType<typeof loadCustodyNative>;
-type Reason = "busy" | "changed" | "command" | "unproved";
+type Reason = "busy" | "changed" | "command" | "protected-process" | "unproved";
 
 type Stage = "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
 const stages = new WeakMap<Error, Stage>();
@@ -184,6 +184,7 @@ function census(root: string) {
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
       const available = clearProcesses(volume) && !busy && !atStage("restart-manager", () => hasUsers(files));
       if (clear && available) {
+        if (protectedProcesses !== "clear") throw new CustodyError("protected-process");
         if (pins) pinEntries(native, entries, pins);
         return;
       }

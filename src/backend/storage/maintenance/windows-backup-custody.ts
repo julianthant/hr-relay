@@ -17,7 +17,6 @@ export function removeBackupEntry(path: string, expected: { device: string | num
   if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
   else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
 }
-
 function reportCustodyStage(error: unknown, pending = false) {
   if (!(error instanceof Error)) return;
   const stage = custodyFailureStage(error);
@@ -27,6 +26,7 @@ function reportCustodyStage(error: unknown, pending = false) {
 const diagnostics = new Map([
   ["windows-backup-pending", "Backup could not be confirmed. Relay will try again."],
   ["windows-backup-published", "Backup made. Clean-up is not finished."],
+  ["windows-root-protected-process", "Backup not made. Windows could not inspect a protected process for mapped files."],
   ["windows-root-unproved", "Backup not made. Windows could not confirm that the files were closed."],
 ]);
 const refusals = new Map([
@@ -44,7 +44,7 @@ export function isBackupRefusal(error: unknown) {
   if (!(error instanceof Error) || hasUnprovedSourceClosure(error)) return false;
   const seen = new Set<Error>();
   for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
-    if (seen.has(cause) || cause instanceof AggregateError || cause.name === "AbortError" || cause.message === "windows-root-unproved") return false;
+    if (seen.has(cause) || cause instanceof AggregateError || cause.name === "AbortError" || cause.message === "windows-root-unproved" || cause.message === "windows-root-protected-process") return false;
     seen.add(cause);
   }
   if (!(error instanceof PublicationFailure)) return refusals.has(error.message);
