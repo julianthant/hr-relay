@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
@@ -9,10 +10,11 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { assertStoppedReleaseControl } from "../../../../src/backend/storage/admission/release-control.js";
 import * as closure from "../../../../src/backend/storage/maintenance/process-closure.js";
-import { withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
+import * as privatePath from "../../../../src/backend/storage/private-path.js";
+import { readonlyAuthorityCopyPrefix, withReadonlyAuthoritySnapshot } from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/authority-schema-versions.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
-import { mainInstallation, queueMissingWorkbookVersion } from "../../../support/fixtures/release/main-installation.js";
+import { mainInstallation, queueMissingWorkbookVersion, shutdownBackup } from "../../../support/fixtures/release/main-installation.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -23,19 +25,68 @@ function history(path: string, version: number) {
   });
 }
 
+function watchRehearsal() {
+  const create = vi.spyOn(privatePath, "createPrivateDirectory");
+  return () => {
+    const copies = create.mock.calls.map(([path]) => path).filter(path => path.includes(`${readonlyAuthorityCopyPrefix}${process.pid}-import-`));
+    assert.equal(copies.length, 1);
+    assert.equal(existsSync(copies[0]), false);
+  };
+}
+
+function refusal(reason: string) {
+  return (error: unknown) => error instanceof Error && error.name === "ProductionStoragePreflightError"
+    && error.cause instanceof Error && error.cause.message.includes(reason);
+}
+
+function advanceStore(path: string, generation: boolean) {
+  using db = new DatabaseSync(path);
+  db.prepare("UPDATE database_states SET updated_at=?,authority_generation=authority_generation+?").run("2026-10-03T12:00:00.000Z", generation ? 1 : 0);
+}
+
+it.each(["absent", "damaged", "foreign", "older", "different content"] as const)(
+  "requires a matching shutdown backup before promoting marker 9 with %s evidence", async fault => {
+    const { workspace, lifetime, profileRoot, database, snapshot } = await mainInstallation();
+    vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
+    if (fault !== "absent") {
+      const path = shutdownBackup(profileRoot, fault === "foreign");
+      if (fault === "damaged") writeFileSync(path, Buffer.alloc(readFileSync(path).length));
+      if (fault === "older" || fault === "different content") advanceStore(database, fault === "older");
+    }
+    const before = snapshot();
+    assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
+      refusal("release-matching-shutdown-backup-required")(error) && error instanceof Error && error.message.includes("Quit Relay"));
+    assert.deepEqual(snapshot(), before);
+  },
+);
+
+it("accepts the matching shutdown backup alongside earlier quits", async () => {
+  const { workspace, lifetime, profileRoot, database, snapshot } = await mainInstallation();
+  vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
+  shutdownBackup(profileRoot);
+  advanceStore(database, true);
+  shutdownBackup(profileRoot);
+  const before = snapshot();
+  assertStoppedReleaseControl(workspace, lifetime);
+  assert.deepEqual(snapshot(), before);
+});
+
 it("checks the stopped marker 9 installation without writing and opens its history and Duo after backed conversion", async () => {
   const { workspace, lifetime, machine, profileRoot, profileId, database, snapshot } = await mainInstallation();
   const census = vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
   vi.spyOn(profileBrowserClosure, "probeClosed").mockResolvedValue(undefined);
   const duo = join(machine, "duo-credentials", profileId + ".json"), originalDuo = readFileSync(duo);
+  shutdownBackup(profileRoot);
+  const assertRemoved = watchRehearsal();
   const runs = history(database, 30), before = snapshot();
   assert.equal(runs.length, 1);
   assertStoppedReleaseControl(workspace, lifetime);
+  assertRemoved();
   assert.ok(census.mock.calls.length > 0);
   assert.deepEqual(snapshot(), before);
   const stopped = await RuntimeAdmission.issue.convertStoppedMachineControl(workspace, lifetime, { convertPredecessor: true });
   try {
-    assert.ok(readdirSync(join(profileRoot, "backups", "authority")).some(name => name.endsWith(".sqlite.manifest.json")));
+    assert.ok(readdirSync(join(profileRoot, "backups", "authority")).some(name => name.endsWith(".sqlite.manifest.json") && !name.endsWith(".shutdown.sqlite.manifest.json")));
     assert.deepEqual(JSON.parse(readFileSync(join(machine, "profile-registry-version.json"), "utf8")), { schemaVersion: 11 });
     assert.deepEqual(history(database, 30), runs);
   } finally { stopped.release(); }
@@ -52,29 +103,39 @@ it("checks the stopped marker 9 installation without writing and opens its histo
   } finally { await runtime.logout.close(); admission.release(); }
 });
 
-it.each(["interrupted conversion", "partial enrollment", "damaged authority", "in use", "missing verifier"] as const)(
-  "refuses stopped marker 9 with %s and preserves the source", async fault => {
-    const { workspace, lifetime, machine, control, profileId, database, snapshot } = await mainInstallation();
+it.each([
+  ["interrupted conversion", "release-profile-control-interrupted"],
+  ["partial enrollment", "stopped-store-witness-missing"],
+  ["damaged authority", "existing database application_id 1 is not the HR authority store"],
+  ["in use", "profile-process-closure-unproved"],
+  ["missing verifier", "profile-control-upgrade-verifier-membership"],
+  ["open browser", "release-browser-custody-unproved"],
+  ["unfinished logout", "unfinished profile operation"],
+] as const)(
+  "refuses stopped marker 9 with %s and preserves the source", async (fault, reason) => {
+    const { workspace, lifetime, machine, control, profileId, profileRoot, database, snapshot } =
+      await mainInstallation(fault === "open browser" || fault === "unfinished logout" ? fault : undefined);
+    shutdownBackup(profileRoot);
     vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {
       if (fault === "in use") throw new Error("profile-process-closure-unproved");
     });
     if (fault === "interrupted conversion") writeFileSync(join(control, "security-key-only-upgrade.json"), "{}", { mode: 0o600 });
     if (fault === "partial enrollment") writeFileSync(join(control, `stopped-store-${profileId}.enrolled`), profileId, { mode: 0o600 });
-    if (fault === "damaged authority") writeFileSync(database, "invalid SQLite");
+    if (fault === "damaged authority") { using db = new DatabaseSync(database); db.exec("PRAGMA application_id=1"); }
     if (fault === "missing verifier") writeFileSync(join(machine, "profile-verifiers.json"), JSON.stringify({ schemaVersion: 1, profiles: [] }));
     const before = snapshot();
-    assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), { name: "ProductionStoragePreflightError" });
+    assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal(reason));
     assert.deepEqual(snapshot(), before);
   },
 );
 
 it("refuses marker 9 before publication when a run needs an unavailable workbook version", async () => {
-  const { workspace, lifetime, database, snapshot } = await mainInstallation();
+  const { workspace, lifetime, profileRoot, database, snapshot } = await mainInstallation();
   vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
   queueMissingWorkbookVersion(database);
-  const before = snapshot();
-  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
-    error instanceof Error && error.name === "ProductionStoragePreflightError"
-    && error.cause instanceof Error && error.cause.message.includes("workbook-no-versions-historical-reference-unresolvable"));
+  shutdownBackup(profileRoot);
+  const before = snapshot(), assertRemoved = watchRehearsal();
+  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal("workbook-no-versions-historical-reference-unresolvable"));
+  assertRemoved();
   assert.deepEqual(snapshot(), before);
 });
