@@ -79,6 +79,20 @@ function storedWrites(read: StoredRead) {
   };
 }
 
+function storedCommands(read: StoredRead) {
+  return {
+    runCommands: (runId: string, type: string) => read(`SELECT command_id, json_extract(payload_json,'$.result.state') AS state
+      FROM command_audits WHERE json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.type')=?
+      AND json_extract(payload_json,'$.request.family')='run'`, runId, type).map(row => ({ commandId: String(row.command_id), state: row.state })),
+    startReceipts: () => read("SELECT command_id, payload_json FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'")
+      .map(row => ({ commandId: String(row.command_id), payload: String(row.payload_json) })),
+    startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
+      json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
+      FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
+      .map(({ workflow, state, code }) => ({ workflow, state, code })),
+  };
+}
+
 function storedRows(path: string) {
   const read = journeyReader(path);
   return {
@@ -105,15 +119,7 @@ function storedRows(path: string) {
     reviews: () => read("SELECT DISTINCT run_id FROM ocr_review_revisions").map(row => String(row.run_id)),
     parkedReview: (parent: string) => read(`SELECT r.id FROM runs r WHERE r.parent_id = ? AND r.state = 'parked-gate'
       AND EXISTS (SELECT 1 FROM ocr_review_revisions v WHERE v.run_id = r.id)`, parent).map(row => String(row.id))[0],
-    runCommands: (runId: string, type: string) => read(`SELECT command_id, json_extract(payload_json,'$.result.state') AS state
-      FROM command_audits WHERE json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.type')=?
-      AND json_extract(payload_json,'$.request.family')='run'`, runId, type).map(row => ({ commandId: String(row.command_id), state: row.state })),
-    startReceipts: () => read("SELECT command_id, payload_json FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'")
-      .map(row => ({ commandId: String(row.command_id), payload: String(row.payload_json) })),
-    startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
-      json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
-      FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
-      .map(({ workflow, state, code }) => ({ workflow, state, code })),
+    ...storedCommands(read),
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
     failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
