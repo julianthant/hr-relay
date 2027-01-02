@@ -100,4 +100,12 @@ export function containFixture(pid: number | undefined, jobs: ReturnType<typeof 
   } finally {
     assert.ok(close(child));
   }
+  const query = kernel.func("int __stdcall QueryInformationJobObject(void *, int, void *, uint32, void *)");
+  return function memberIds() {
+    const basicProcessIdList = Buffer.alloc(1024);
+    assert.ok(query(job, 3, basicProcessIdList, basicProcessIdList.length, null));
+    const listed = basicProcessIdList.readUInt32LE(4);
+    assert.equal(listed, basicProcessIdList.readUInt32LE(0));
+    return Array.from({ length: listed }, (_, index) => Number(basicProcessIdList.readBigUInt64LE(8 + index * 8)));
+  };
 }

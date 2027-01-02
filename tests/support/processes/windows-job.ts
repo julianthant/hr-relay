@@ -178,7 +178,7 @@ async function workerTree() {
     writeFileSync(join(root, "receipt"), mode === "cooperate" ? "closed" : "attempting");
     if (mode === "cooperate") process.exit(0);
   });
-  process.send?.(mode === "browser" ? "ready" : { kind: "worker-ready", workerId: "person-lookup-worker-1", pid: process.pid, profileId,
+  process.send?.(mode === "browser" || mode === "loss" ? "ready" : { kind: "worker-ready", workerId: "person-lookup-worker-1", pid: process.pid, profileId,
     sessionGeneration: 3, browserSystems: [], activity: { state: "idle" } });
 }
 
@@ -210,7 +210,9 @@ else if (mode === "middle") {
 } else if (mode === "idle" || mode === "peer") {
   const id = randomUUID();
   process.on("message", (message: unknown) => {
-    if (message === "open") {
+    if (mode === "idle" && message === "ping") {
+      process.send?.("ready");
+    } else if (message === "open") {
       process.send?.({ kind: "workflow-browser-request", id, operation: {
         type: "open", system: "crm", browserMode: "headless", fingerprint: "a".repeat(64), profileDirectory: root,
       } });

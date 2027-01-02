@@ -214,6 +214,38 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
+  it("ends a crashed worker's child while a separate worker still replies", async () => {
+    const root = mkdtempSync(join(tmpdir(), "relay worker loss "));
+    const jobs = ownJobs();
+    try {
+      const sibling = jobs.start(root, "idle").child;
+      assert.equal(await workerReply(sibling), "ready");
+      const worker = jobs.start(root, "loss");
+      const { child } = worker;
+      const memberIds = containFixture(child.pid, jobs);
+      child.send("begin");
+      assert.equal(await workerReply(child), "ready");
+      const [owner, descendant] = readFileSync(join(root, "tree"), "utf8").split(",").map(Number);
+      assert.equal(owner, child.pid);
+      assert.notEqual(descendant, owner);
+      const members = memberIds();
+      assert.ok(members.includes(owner));
+      assert.ok(members.includes(descendant));
+      const exit = once(child, "exit");
+      assert.ok(child.kill("SIGKILL"));
+      await exit;
+      assert.ok(worker.closed());
+      assert.equal(worker.wasForced(), false);
+      await expect.poll(memberIds).toEqual([]);
+      const reply = workerReply(sibling);
+      sibling.send("ping");
+      assert.equal(await reply, "ready");
+    } finally {
+      await jobs.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a failed cleanup close retryable without losing exit", async () => {
     const jobs = ownJobs();
     const job = jobsApi.createWindowsJob();
