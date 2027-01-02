@@ -202,7 +202,10 @@ describe("an I-9 profile that may already have saved", () => {
     assert.deepEqual(stored.writeAttempts(), attempts);
     assert.equal(onboarding.saves(), 1);
     await relay.show(runId);
-    await relay.waitFor(() => document.body.textContent?.includes("Check and finish it in I-9.") || undefined, "the instruction to check I-9");
+    await relay.waitFor(() => document.body.textContent?.includes("This run may already have saved the I-9 profile.") || undefined, "this run's save");
+    assert.ok(document.body.textContent?.includes("Check I-9. Finish this onboarding by hand."));
+    assert.ok(!document.body.textContent?.includes("Open the earlier run"));
+    assert.ok(!buttonsIn(document).some(button => button.textContent === "Retry step"));
     const other = await startAnother(relay, "another@example.test", JOURNEY_OTHER_PERSON.name);
     await approveNewHire(relay);
     await relay.ends(other, "done");

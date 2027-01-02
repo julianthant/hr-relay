@@ -157,7 +157,7 @@ function countedReads({ database: { authority } }: Stored) {
         return authority.deletedRuns.listByItem(item);
       },
     },
-    writeIntents: { listForShutdown: () => authority.writeIntents.listForShutdown(), listUnresolved: () => {
+    writeIntents: { listRetryableByRun: id => authority.writeIntents.listRetryableByRun(id), listUnresolved: () => {
       reads.unresolved += 1;
       return authority.writeIntents.listUnresolved();
     } },
@@ -308,6 +308,19 @@ it("reads each found workflow once while one checker walks a stored batch of man
   const earlier = earlierSaveChecker(repositories);
   for (const member of [batch, ...members]) earlier(member);
   assert.equal(reads.startedFrom, 2);
+});
+
+it("ignores a damaged retry of another workflow but stops the item that owns it", async () => {
+  const h = await harness();
+  const { run } = claimRunning(h.database, h.clock, queuedRun());
+  const id = parkSave(h, run, "damaged-retry");
+  const raw = new DatabaseSync(h.authorityPath);
+  assert.equal(raw.prepare("UPDATE write_intents SET status='retryable', payload_json='{}' WHERE id=?").run(id).changes, 1);
+  raw.close();
+  const other = queuedRun(run.envelope.itemId);
+  const onboarding = RunRecordSchema.parse({ ...other, envelope: { ...other.envelope, workflow: "onboarding" } });
+  assert.equal(checkEarlierSaves(h.database.authority, onboarding, () => true).state, "clear");
+  assert.throws(() => checkEarlierSaves(h.database.authority, rerun(run), () => true), /Recorded save could not be read/u);
 });
 
 it("lets a save proceed when an unrelated run of the same workflow is damaged", async () => {

@@ -17,7 +17,6 @@ import { writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isol
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
 import { seedStorageReadFixture } from "../../../perf/storage-read-fixture.js";
 import { commitOf, STORAGE_READS } from "../../../perf/storage-read-benchmark.js";
-
 const REPOSITORY_ROOT = resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
 
 export const PLAN_TABLES = Object.freeze(["runs", "commands", "command_audits", "run_checkpoints", "run_evidence", "timeline_events", "write_intents",
@@ -142,6 +141,7 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     const { runId } = run.envelope;
     record("write intents by run", () => writeIntents.listByRun(runId));
     record("writeIntents.listOwned", () => writeIntents.listOwned(runId));
+    record("writeIntents.listRetryableByRun", () => writeIntents.listRetryableByRun(runId));
     record("writeIntents.listForShutdown", () => writeIntents.listForShutdown());
     record("writeAttempts.latestForIntent", () => writeAttempts.latestForIntent(randomUUID()));
     record("commands.listSaveDecisions", () => commands.listSaveDecisions(runId, randomUUID()));

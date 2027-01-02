@@ -72,6 +72,7 @@ describe("store query plans", () => {
     ["lifecycleJournal.findDelegationParentHold", /SEARCH commands USING INDEX commands_source_command_idx \(family=\? AND <expr>=\?\)/u],
     ["lifecycleJournal.hasCompetingWriteTransition", /SEARCH commands USING INDEX commands_request_run_idx \(family=\? AND <expr>=\?\)/u],
     ["writeIntents.listOwned", /SEARCH write_intents USING INDEX write_intents_owner_idx \(run_id=\?\)/u],
+    ["writeIntents.listRetryableByRun", /SEARCH write_intents USING INDEX write_intents_owner_idx \(run_id=\? AND status=\?\)/u],
     ["writeIntents.listForShutdown", /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u],
   ] as const)("traces the indexed lookup for %s", (source, expected) => {
     const reads = audit.planned.filter(statement => statement.sources.includes(`traced: ${source}`));

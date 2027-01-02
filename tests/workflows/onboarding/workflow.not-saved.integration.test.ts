@@ -54,20 +54,22 @@ function answerNotSaved(h: Harness, run: RunRecord) {
 }
 
 describe("Not saved on an Onboarding save behind earlier saves", () => {
-  it("saves the remote I-9 record once more and never repeats an earlier save", async () => {
+  it("checks I-9 and keeps the remote record parked without another Submit", async () => {
     const { h, root, run, writeIntentId } = await parkedSave({}, loseRemoteRecord);
     const { writeIntents } = h.database.authority;
     assert.equal(writeIntents.get(writeIntentId)?.taskId, "i9/create-remote-record");
+    const reads = () => h.i9.events.filter(event => event === "probe:remote").length;
+    const before = reads();
     answerNotSaved(h, run);
-    const done = await h.rawExecution.execute(root, signal());
-    assert.ok(done.run?.lifecycle.state === "terminal" && done.run.lifecycle.outcome === "done", JSON.stringify(done.run?.lifecycle));
-    assert.deepEqual(commits(h), ["commit:profile", "commit:remote", "commit:remote", "commit:hire"]);
-    const settled = writeIntents.get(writeIntentId);
-    assert.ok(settled?.status === "committed");
-    assert.equal(settled.generation, 2);
+    const held = (await h.rawExecution.execute(root, signal())).run;
+    assert.ok(held?.lifecycle.state === "parked-write" && held.lifecycle.writeIntentId === writeIntentId);
+    assert.ok(reads() > before);
+    assert.deepEqual(commits(h), ["commit:profile", "commit:remote"]);
+    const intent = writeIntents.get(writeIntentId);
+    assert.ok(intent?.status === "parked" && intent.generation === 1);
     assert.equal(h.i9.profiles.length, 1);
-    assert.equal(h.i9.records.length, 1);
-    assert.equal(h.hire.rows.length, 1);
+    assert.equal(h.i9.records.length, 0);
+    assert.equal(h.hire.rows.length, 0);
   });
 
   it("reads UCPath and keeps the new hire parked without a second Submit", async () => {
