@@ -562,7 +562,10 @@ unavailable rather than looking like a successful receipt.
 ## Run and Rerun
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
-and current workflow. When a route restores Start for a selected workflow, the initial draft uses that workflow’s defaults. Reopening an edited draft keeps its edits and reports Draft kept. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
+and current workflow. When a route restores Start for a selected workflow, the initial draft uses
+that workflow’s defaults. Reopening an edited Start draft for the same workflow keeps its edits and
+shows **Draft kept**. Rerun loads the earlier run’s inputs and clears the pending Start notice.
+Served launches use the canonical planner and typed client. Pending locks prevent duplicate
 activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
