@@ -132,7 +132,7 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
     assert.equal(manifests().length, 4);
     check();
   } finally { await first.close(); }
-  fs.renameSync(good, good + ".retiring");
+  windowsPaths.publishWindowsPrivateFile(good, good + ".retiring");
   const second = await RuntimeLifetimeLock.acquire(0);
   using _refusals = watchRefusals(trace);
   try {

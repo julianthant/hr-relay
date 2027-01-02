@@ -32,6 +32,7 @@ export function backupFailure(error: unknown) {
 }
 
 const stages = new Set(["inventory", "process-query", "protected-set-drift", "restart-manager",
+  ...["entry", "streams", "exclusive"].flatMap(step => [`inventory ${step} retirement`, `inventory ${step} other`]),
   ...queryOutcomes.map(outcome => `process-query ${outcome}`)]);
 
 export function maskedStage(value: unknown) {

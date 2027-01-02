@@ -10,7 +10,8 @@ import { type QueryOutcome, windowsCommandState } from "./process-closure.js";
 type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "protected-process" | "unproved";
 
-type Stage = `protected-process ${string}` | "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
+type InventoryStep = "entry" | "streams" | "exclusive";
+type Stage = `inventory ${InventoryStep} ${"retirement" | "other"}` | `protected-process ${string}` | "inventory" | "process-query" | `process-query ${QueryOutcome}` | "protected-set-drift" | "restart-manager";
 const stages = new WeakMap<Error, Stage>();
 
 export function custodyFailureStage(error: Error) {
@@ -36,7 +37,7 @@ function atStage<T>(stage: Stage | (() => Stage), observe: () => T): T {
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     const refusal = error instanceof CustodyError ? error : new CustodyError("unproved");
-    stages.set(refusal, typeof stage === "function" ? stage() : stage);
+    if (!stages.has(refusal)) stages.set(refusal, typeof stage === "function" ? stage() : stage);
     throw refusal;
   }
 }
@@ -126,14 +127,15 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
   const files: string[] = [];
   let busy = false;
   function visit(path: string, ancestor: boolean): void {
-    const shared = probeEntry(native, path, ancestor || path === root);
+    const member = path.endsWith(".manifest.json.retiring") ? "retirement" : "other";
+    const shared = atStage(`inventory entry ${member}`, () => probeEntry(native, path, ancestor || path === root));
     const identity = `${String(shared.device)}/${String(shared.inode)}`;
     requireProof(!identities.has(identity));
     identities.add(identity);
     entries.set(path, identity);
     if (ancestor) return;
-    checks.streams(path, shared.directory);
-    const probe = native.custodyProbe(path, true);
+    atStage(`inventory streams ${member}`, () => checks.streams(path, shared.directory));
+    const probe = atStage(`inventory exclusive ${member}`, () => native.custodyProbe(path, true));
     if (!probe) busy = true;
     else if (probe.device !== shared.device || probe.inode !== shared.inode || probe.directory !== shared.directory) throw new CustodyError("changed");
     if (!shared.directory) files.push(path);

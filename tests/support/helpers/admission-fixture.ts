@@ -207,7 +207,7 @@ async function profileController(context: ProfileContext) {
 export async function createBoundProfileFixture(options: ProfileOptions = {}) {
   if (options.pending !== undefined && options.sharedMachine === true) throw new Error("pending profile fixture requires exclusive machine");
   const workspace = options.workspace === undefined
-    ? realpathSync(mkdtempSync(join(tmpdir(), "relay-bound-profile-")))
+    ? realpathSync(mkdtempSync(join(tmpdir(), process.platform === "win32" ? "rp-" : "relay-bound-profile-")))
     : realpathSync(options.workspace);
   const ownsLifetime = options.lifetime === undefined;
   const lifetime = options.lifetime ?? await RuntimeLifetimeLock.acquire(0);
