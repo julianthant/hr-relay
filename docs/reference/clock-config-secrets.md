@@ -585,19 +585,26 @@ against new visitors or authorize a later write.
 | Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
 | Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch refuses. For a still-hidden command in the current session, Relay requires a different owner SID or proof that the process exited. File and folder checks apply across accounts and sessions. |
 | Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. Sharing checks alone cannot rule out handles limited to reading or changing attributes or changing permissions. |
-| Mapped files | A mapped name reported by `lsof` refuses. | Relay scans file-backed views only in processes owned by the current account, including Relay itself. If Windows denies the scan and Relay confirms a stable, recognized protection level, a read-only view can go undetected. A detected view under the root breaks the clear streak even after both handles close. |
+| Mapped files | A mapped name reported by `lsof` refuses. | Relay scans file-backed views only in processes owned by the current account, including Relay itself. If Windows denies a live process scan, Relay refuses even when the protection level is stable. A detected view under the root breaks the clear streak even after both handles close. |
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
 | Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict, mapped view, listed holder or process race resets the streak. An uncertain query or timeout stops the check immediately. A visit entirely between passes can go undetected. |
 
 When a process exits during a command query, Relay checks the process ID and creation time on the
 same handle and requires a [signalled process object](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject).
-A failed identity check, wait or handle close blocks the operation. An owner missing from the
+A final exit code before the signal breaks the clear streak. A failed identity check, wait or
+handle close blocks the operation. An owner missing from the
 command snapshot or two process opens that both report an invalid process ID break the clear
 streak. Access denial alone never qualifies for that retry.
 
-During a Windows backup, one PowerShell process compiles the reader in memory. Every request
-takes a fresh command and owner snapshot and checks mappings again. Relay closes the host when
-the backup scope ends. No compiled reader is loaded from a persistent cache.
+The first process query in a backup scope starts PowerShell and compiles the reader in memory.
+Reconciliation with no interrupted attempt starts no reader. A failed start defers cleanup and
+leaves the attempt in place. Backup still requires a successful census. Reader startup and
+each request have separate ten-second deadlines. Every request takes a fresh command and owner
+snapshot and checks mappings again. Relay closes the host when the backup scope ends. If the
+worker fails to exit within ten seconds, Relay terminates it. An aborted startup keeps its original
+failure. During startup reconciliation a failed reader close warns and allows profile inspection
+to continue. An explicit or shutdown backup fails on a reader close error, even after publication.
+No compiled reader is loaded from a persistent cache.
 
 The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
 to process IDs and creation times. It compiles the reader before listing processes and opens the
@@ -608,9 +615,9 @@ changes. A limited query can confirm that the same process exited. An uncertain 
 If Windows denies a live same-user mapping query, Relay requires a recognized
 [process protection level](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_protection_level_information)
 on the same process. Two readings must agree on the process ID, creation time and protection level.
-An unknown, absent or failed protection result refuses. The file probes still reject writers,
-delete conflicts and writable mappings. A protected process could retain a read-only view, which
-cannot change the bytes Relay copies. An executable name never grants an exception.
+An unknown, absent or failed protection result refuses. A stable protected process also blocks
+entry because Relay cannot rule out a read-only view. The backup message identifies the denied
+scan without exposing process details. An executable name never grants an exception.
 
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 
@@ -1739,8 +1746,10 @@ Startup checks recorded identities throughout the authority backup folder before
 If a member moved to an unexpected name, Relay warns and keeps the note, the displaced file and
 any replacement. This also applies when the original destination is empty.
 After a crash, startup moves a matching unfinished manifest back to its temporary name without
-replacing any file. The manifest must match the recorded identity and name the exact shutdown
-backup. Startup clears the note only after it finds the same manifest at its temporary name and
+replacing any file. The manifest must match the recorded identity and name the exact shutdown or pre-upgrade
+copy. A pending note hides both kinds. Pre-upgrade copies end in `.sqlite` without the
+`.shutdown` suffix, so shutdown retention skips them. Windows still refuses upgrades.
+Startup clears the note only after it finds the same manifest at its temporary name and
 each declared database at its exact path with its recorded identity, one link and no SQLite
 companions. If a file is missing or replaced, Relay warns and keeps the note and remaining files.
 The backup still does not count. Startup retries the recorded people.

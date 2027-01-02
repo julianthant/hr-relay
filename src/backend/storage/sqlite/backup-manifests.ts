@@ -22,13 +22,13 @@ export function assertWindowsBackupSelfContained(path: string): void {
   }
 }
 
-export function shutdownManifestToken(path: string) {
-  return /^authority-g\d+-\d+-([a-f0-9-]{36})\.shutdown\.sqlite\.manifest\.json(?:\.retiring)?$/iu.exec(basename(path))?.[1].toLowerCase();
+export function backupManifestToken(path: string) {
+  return /^authority-g\d+-\d+-([a-f0-9-]{36})(?:\.shutdown)?\.sqlite\.manifest\.json(?:\.retiring)?$/iu.exec(basename(path))?.[1].toLowerCase();
 }
 
 export function backupCounts(path: string): boolean {
   if (process.platform !== "win32") return true;
-  const token = shutdownManifestToken(path);
+  const token = backupManifestToken(path);
   return !token || fileStatus(join(dirname(path), ".authority-" + token + ".attempt"), true) === undefined;
 }
 
@@ -41,9 +41,11 @@ export function requireCompletedBackup(path: string) {
 }
 
 export function publishedBackup<T extends { backupFileName: string }>(path: string, manifest: T): T {
-  if (process.platform === "win32" && /\.shutdown\.sqlite$/iu.test(manifest.backupFileName)) {
-    const expected = manifest.backupFileName + ".manifest.json";
-    if (basename(path) !== expected || !shutdownManifestToken(expected)) throw new WindowsBackupPendingError("windows-backup-pending");
+  if (process.platform !== "win32") return manifest;
+  const expected = manifest.backupFileName + ".manifest.json";
+  const token = backupManifestToken(expected);
+  if (token ? basename(path) !== expected : /\.shutdown\.sqlite$/iu.test(manifest.backupFileName)) {
+    throw new WindowsBackupPendingError("windows-backup-pending");
   }
   requireCompletedBackup(path);
   return manifest;

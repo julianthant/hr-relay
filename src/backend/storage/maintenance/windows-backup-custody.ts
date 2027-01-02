@@ -1,4 +1,3 @@
-import { withWindowsQueryHost } from "./windows-query-host.js";
 import { channel } from "node:diagnostics_channel";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { basename, dirname, join } from "node:path";
@@ -12,12 +11,13 @@ import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { backupIdentity, linkedAttempt, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
+import { withWindowsQueryHost } from "./windows-query-host.js";
 import { custodyFailureStage, LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
+
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
   if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
   else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
 }
-
 function reportCustodyStage(error: unknown, pending = false) {
   if (!(error instanceof Error)) return;
   const stage = custodyFailureStage(error);
@@ -27,6 +27,7 @@ function reportCustodyStage(error: unknown, pending = false) {
 const diagnostics = new Map([
   ["windows-backup-pending", "Backup could not be confirmed. Relay will try again."],
   ["windows-backup-published", "Backup made. Clean-up is not finished."],
+  ["windows-root-protected-process", "Backup not made. Windows could not inspect a protected process for mapped files."],
   ["windows-root-unproved", "Backup not made. Windows could not confirm that the files were closed."],
 ]);
 const refusals = new Map([
@@ -44,7 +45,7 @@ export function isBackupRefusal(error: unknown) {
   if (!(error instanceof Error) || hasUnprovedSourceClosure(error)) return false;
   const seen = new Set<Error>();
   for (let cause: unknown = error; cause instanceof Error; cause = cause.cause) {
-    if (seen.has(cause) || cause instanceof AggregateError || cause.name === "AbortError" || cause.message === "windows-root-unproved") return false;
+    if (seen.has(cause) || cause instanceof AggregateError || cause.name === "AbortError" || cause.message === "windows-root-unproved" || cause.message === "windows-root-protected-process") return false;
     seen.add(cause);
   }
   if (!(error instanceof PublicationFailure)) return refusals.has(error.message);
@@ -97,21 +98,20 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   const held = () => {
     machine.machine.assertOfflineMaintenance(operation);
     machine.checks.assertStateRoot(root);
-    if (!checked) {
-      census();
-      checked = true;
-    }
+    if (!checked) { census(); checked = true; }
   };
   const scope: Scope = { root, active: true, held, census, checkFolder, sources: new Map() };
-  try {
-    return await withWindowsQueryHost(() => backup.run(scope, work));
-  } catch (error) {
-    if (scope.published) throw new PublicationFailure("windows-backup-published", { cause: error });
-    if (scope.moved) throw new PublicationFailure("windows-backup-pending", { cause: error });
-    throw error;
-  } finally {
-    scope.active = false;
-  }
+  return withWindowsQueryHost(async () => {
+    try {
+      return await backup.run(scope, work);
+    } catch (error) {
+      if (scope.published) throw new PublicationFailure("windows-backup-published", { cause: error });
+      if (scope.moved) throw new PublicationFailure("windows-backup-pending", { cause: error });
+      throw error;
+    } finally {
+      scope.active = false;
+    }
+  });
 }
 
 export function verifyWindowsBackup() {

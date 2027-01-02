@@ -67,6 +67,9 @@ it("attributes only fixed custody stages to the matching packaged refusal", () =
     expect(pending).toBe("[dashboard] Backup could not be confirmed. Relay will try again.");
     expect(backupWarning("custody:process-query 53\n" + pending)).toEqual({ reason: "windows-backup-pending process-query 53", message: pending });
     expect(backupWarning("custody:process-query 539\n" + pending)).toEqual({ reason: "windows-backup-pending", message: pending });
+    const protectedProcess = "[dashboard] " + backupRefusalMessage(new Error("windows-root-protected-process"));
+    expect(protectedProcess).toBe("[dashboard] Backup not made. Windows could not inspect a protected process for mapped files.");
+    expect(backupWarning(protectedProcess)).toEqual({ reason: "windows-root-protected-process", message: protectedProcess });
     const busy = "[dashboard] " + backupRefusalMessage(new Error("windows-root-busy", { cause: error }));
     expect(backupWarning("custody:process-query 53\n" + busy)).toEqual({ reason: "busy-or-command", message: busy });
     expect(events).toEqual(["inventory"]);
@@ -125,7 +128,7 @@ it("counts packaged warning receipts across the stop request without exposing ch
 });
 
 const custodyStages = ["inventory", "process-query", "protected-set-drift", "restart-manager", ...queryOutcomes.map(value => "process-query " + value)];
-const backupWarnings = ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
+const backupWarnings = ["windows-root-protected-process", "windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
   "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]
   .map(code => ({ code, message: "[dashboard] " + backupRefusalMessage(new Error(code)) }));
 

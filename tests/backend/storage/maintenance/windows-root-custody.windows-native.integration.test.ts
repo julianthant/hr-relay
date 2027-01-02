@@ -168,7 +168,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     await using resources = new AsyncDisposableStack();
     const { run, lifetime } = await setup(resources);
     const calls = watchQueries(resources);
-    const clear = { pid: 1, output: [], status: 0, signal: null, stdout: "clear|42:123:3", stderr: "" };
+    const clear = { pid: 1, output: [], status: 0, signal: null, stdout: "clear", stderr: "" };
     calls.mockReturnValue(clear);
     assumeClearAvailability(resources);
     const observations: number[] = [];
@@ -208,14 +208,14 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "failed") calls.mockReturnValueOnce(answer("", 50));
     if (mode === "timeout") calls.mockReturnValueOnce({ ...answer(""), status: null, error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) });
     const step = vi.fn(() => undefined);
-    if (mode === "stable") run(step);
+    if (mode === "stable") assert.throws(() => run(step), { message: "windows-root-protected-process" });
     else assert.throws(() => run(step), error => {
       assert.ok(error instanceof Error);
       assert.equal(error.message, mode === "busy" || mode === "alternating mappings" ? "windows-root-busy" : "windows-root-unproved");
       if (mode === "timeout") assert.equal(custodyFailureStage(error), "process-query timeout");
       return true;
     });
-    assert.equal(step.mock.calls.length, mode === "stable" ? 1 : 0);
+    assert.equal(step.mock.calls.length, 0);
     if (mode === "timeout") assert.equal(calls.mock.calls.length, 1);
     if (mode === "alternating mappings") assert.equal(calls.mock.calls.length, 5);
   });

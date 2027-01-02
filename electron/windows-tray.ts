@@ -103,20 +103,27 @@ function watchWindowsSession(window: BrowserWindow, drain: () => void) {
   const power = sleepBlocker();
   let ended = false;
   let active = false;
-  window.on("query-session-end", event => {
-    if (ended || !active) return;
-    event.preventDefault();
+  function stop() {
+    active = false;
+    power.stop();
+  }
+  function requestDrain(event?: { preventDefault(): void }) {
     try {
       drain();
-    } catch (error) {
-      active = false;
-      throw error;
+    } catch {
+      stop();
+      process.stderr.write("Relay could not start the shutdown drain.\n");
+      return;
     }
+    event?.preventDefault();
+  }
+  window.on("query-session-end", event => {
+    if (!ended && active) requestDrain(event);
   });
   window.on("session-end", () => {
     ended = true;
     power.stop();
-    drain();
+    requestDrain();
   });
   window.on("close", event => {
     if (ended) return;
@@ -128,10 +135,7 @@ function watchWindowsSession(window: BrowserWindow, drain: () => void) {
       active = child.pid !== undefined;
       power.watch(child, disconnected);
     },
-    stop() {
-      active = false;
-      power.stop();
-    },
+    stop,
   };
 }
 

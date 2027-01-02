@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { backupFailure, checkTraceCleanup, traceBackup, watchPayloadReads } from "./custody-availability.windows-diagnostics.js";
+import { backupFailure, checkReaderStartup, checkTraceCleanup, traceBackup, watchPayloadReads } from "./custody-availability.windows-diagnostics.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -32,6 +32,7 @@ import { healthyRuntimePreflightRunners } from "../../../support/fixtures/prefli
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { OfflineAuthorityRestoreService } from "../../../../src/backend/storage/sqlite/offline-restore.js";
+import { checkMigrationPublication } from "./custody-availability.windows-migration.js";
 import { checkEarlyAbort, checkManifestRollback, checkPublishedMember } from "./custody-availability.windows-publication.js";
 import { checkKeeperSidecar, checkSessionKeeper, writeInspectedTestBackup } from "./custody-availability.windows-keepers.js";
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
@@ -285,6 +286,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.equal(verified.manifest.verification.observedAt, createdAt);
       assert.equal(backups.verifiedBackupFiles(verified).length, 3);
     });
+    it.each(["sqlite.tmp", "timeline.db", "dashboard.db", "staged", "published", "completed"])("protects a Windows migration backup after %s", async stop => {
+      await using f = await openProfile();
+      await checkMigrationPublication(f, clock, recoveryBackup, stop);
+    });
     it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
       await using f = await openProfile();
       installBackup(f, recoveryBackup);
@@ -295,10 +300,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
   });
+  it.each(["empty", "launch", "cleanup close", "shutdown close"] as const)("checks Windows reader custody during %s", async scenario => {
+    await using f = await openProfile();
+    await checkReaderStartup(f, clock, scenario);
+  });
   it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const directory = join(f.stateRoot, "backups", "authority"), prefix = ".authority-" + randomUUID();
     const folder = join(directory, prefix + ".logs.tmp");
     createPrivateDirectory(folder, { recursive: true, mode: 0o700 });

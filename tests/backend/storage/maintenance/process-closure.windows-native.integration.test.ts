@@ -118,8 +118,12 @@ async function proveBrowserExit(resources: AsyncDisposableStack, file: string, r
 function injectReaderFault(script: string, fault: string) {
   if (fault === "compile") return script.replace("public static class CommandReader", "invalid source");
   if (fault === "missing") return script.replace("$prefix = $volume", "$starts.Clear()\n$prefix = $volume");
-  if (fault === "unsignalled") return script.replace("uint wait = WaitForSingleObject(handle, 0);",
-    "uint wait = WaitForSingleObject(handle, 0); if (Stage == 51) { code = 0; wait = 258; }");
+  if (fault === "command exiting") return script
+    .replace("$command = $p.CommandLine", "$command = if ($p.ProcessId -eq $PID) { $null } else { $p.CommandLine }")
+    .replace("long before, after;", "long before, after; Stage = 36;")
+    .replace("uint wait = WaitForSingleObject(handle, 0);", "uint wait = WaitForSingleObject(handle, 0); if (Stage == 36) { code = 0; wait = 258; }");
+  if (fault === "unsignalled" || fault === "wait failure") return script.replace("uint wait = WaitForSingleObject(handle, 0);",
+    `uint wait = WaitForSingleObject(handle, 0); if (Stage == 51) { code = 0; wait = ${fault === "unsignalled" ? "258" : "0xffffffff"}; }`);
   return script.replace("OpenProcess(0x100400, false, id)", "IntPtr.Zero")
     .replace("errors[i] = Marshal.GetLastWin32Error();", "errors[i] = " + (fault === "denied" ? "5;" : "87;"))
     .replace("handles[i] = OpenProcess(0x101000, false, id);", "handles[i] = IntPtr.Zero;")
@@ -129,7 +133,7 @@ function injectReaderFault(script: string, fault: string) {
 describe.skipIf(process.platform !== "win32")("stopped Windows profile closure", () => {
   profiles = useWindowsProfileTemplate(systemClock);
 
-  it.each(["compile", "unsignalled", "denied", "vanished", "missing"])("checks Windows reader evidence for %s", async fault => {
+  it.each(["compile", "command exiting", "unsignalled", "wait failure", "denied", "vanished", "missing"])("checks Windows reader evidence for %s", async fault => {
     await using resources = new AsyncDisposableStack();
     const { profileRoot } = await setup(resources);
     const query = profileProcessQuery.spawnSync;
@@ -143,7 +147,7 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
     const failures: string[] = [];
     const result = windowsCommandState(profileRoot, "synthetic", stage => failures.push(stage));
     assert.equal(calls.mock.calls.length, 1);
-    if (fault === "missing" || fault === "vanished") {
+    if (fault === "missing" || fault === "vanished" || fault === "unsignalled" || fault === "command exiting") {
       assert.equal(result, "retry");
       assert.deepEqual(failures, []);
     } else {

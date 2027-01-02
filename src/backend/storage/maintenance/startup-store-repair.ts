@@ -13,6 +13,7 @@ import { AuthorityFormatUnsupportedError } from "../sqlite/authority-errors.js";
 import { reconcileStartupAuthorityStages } from "../sqlite/backup-service.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../sqlite/migrations.js";
 import { withReusableReadonlyAuthoritySnapshots } from "../sqlite/readonly-authority-snapshot.js";
+import { WindowsQueryCloseError } from "./windows-query-host.js";
 import { withWindowsBackupCustody } from "./windows-backup-custody.js";
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
@@ -102,6 +103,9 @@ async function inspectProfiles(context: StartupRun) {
       const operation = machine.machine.maintenanceOperation();
       repaired += reclaimStartupArtifactStages(machine, profileId, operation);
       repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
+    }).catch((error: unknown) => {
+      if (!(error instanceof WindowsQueryCloseError)) throw error;
+      deferBackupCleanup(error);
     });
   for (const profileId of profiles) {
     try {
