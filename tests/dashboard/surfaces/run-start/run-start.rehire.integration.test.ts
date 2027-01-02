@@ -357,7 +357,7 @@ it("cancels the saved rows read when Start closes before the rows arrive and rea
     await act(async () => { await vi.advanceTimersByTimeAsync(READ_RETRY_WAITS_MS); });
     vi.useRealTimers();
     assert.equal(held.reads.length, 1);
-    assert.equal(dialog(), null);
+    assert.ok(dialog() === null, "Start stays closed after the late saved rows reply");
     assert.doesNotMatch(document.body.textContent ?? "", /Could not read/u);
     assert.deepEqual(held.rowDiagnostics(), []);
 
