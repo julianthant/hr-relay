@@ -1,5 +1,6 @@
 import { createModelConnection } from "./read-model/model-connection.js";
 import type { ModelFrame } from "./read-model/model-protocol.js";
+import { refusalCauseOf } from "./read-model/refusal-cause.js";
 
 type Listener = (frame: ModelFrame) => void;
 
@@ -18,7 +19,8 @@ export function dashboardModelEvents() {
     },
     detach(state: "rebuilding" | "degraded", failure: Error) {
       connection.detach(state, failure);
-      for (const listener of listeners) listener({ state });
+      const frame: ModelFrame = state === "degraded" ? { state, cause: refusalCauseOf(failure) } : { state };
+      for (const listener of listeners) listener(frame);
     },
   };
 }

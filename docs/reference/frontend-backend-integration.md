@@ -710,6 +710,7 @@ The stream holds delivery during model startup and rebuilds. Connections that op
 either hold receive the hello and wait for `generation-changed` when the model goes live.
 The outbox stays bounded during the hold and waits for that reset even after overflow.
 A degraded model refuses new connections and closes open ones with `DASHBOARD_READ_MODEL_UNAVAILABLE`.
+The closing error carries the same lane failure cause that the model host records.
 A frame applies a body or refusal only to pins whose current open request it acknowledges.
 The acknowledgement covers the latest processed request across views, including releases.
 A temporary opening read can release after the stream acquires its own panel pin.
