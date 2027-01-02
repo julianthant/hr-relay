@@ -5,18 +5,18 @@ import type { AnyCommitTaskContract } from "../../../../models/task/task-contrac
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { IsoInstantSchema, type ActorId, type IsoInstant } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../../rules/validation/canonical-json.js";
-import { isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
+import { manualUpload, isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { deriveWriteBindingProofDigest, type WriteAttemptRecord, type WriteAuthorityReason, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishByHand, MARK_READ_BACK_FAILED, notSavedHoldMessage, otherTransactionHoldMessage, savedRecordSystem } from "../../../runs/decisions/decision-catalog.js";
 import { refuseStoppedRun, rethrowIfOwnerLost, RunLifecycleRefusedError } from "../../../runs/lifecycle/run-record-service.js";
 import type { WriteIntentParkCode } from "../../../storage/sqlite/write-commit-contracts.js";
 import { currentBuildId } from "../../build-id.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { requestedParkedWriteRecheck, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { isFreshOccurrenceProof } from "../../gates/repeat-proof.js";
 import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { rebuildCommitInput, rebuildPrepareInput } from "../write-resolution-binding.js";
 import { SavedAnswerRefusedError } from "./saved-answer-recovery.js";
-import { proofFromPresentProbe, isUnreviewedTransaction, type createTransactionProbe } from "./transaction-probe.js";
+import { parseMatchingProof, proofFromPresentProbe, isUnreviewedTransaction, type createTransactionProbe } from "./transaction-probe.js";
 import { authorityReason, PostFenceWriteFailure } from "./write-failure.js";
 import type { ProvedAbsence, WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
@@ -90,10 +90,10 @@ function readPresentProof(input: InlineRecoveryInput, verdict: PresentVerdict) {
   return { proofValue, outputValue, proofSource: presentAuthority(input, proof) };
 }
 
-async function settlePresent(
+async function settleAnswer(
   settlement: Settlement,
   input: InlineRecoveryInput,
-  verdict: PresentVerdict,
+  evidence: PresentVerdict | ReturnType<typeof readPresentProof>,
   observedRunVersion: number,
 ) {
   const { context, commitContract, intent } = input;
@@ -103,7 +103,7 @@ async function settlePresent(
       generation: intent.generation, intentVersion: intent.version, parkCode, message, authorityReason: reason, cause }) });
   let present: ReturnType<typeof readPresentProof>;
   try {
-    present = readPresentProof(input, verdict);
+    present = "state" in evidence ? readPresentProof(input, evidence) : evidence;
   } catch (error) {
     return park("present-proof-invalid", `Relay found a record in ${system} but could not confirm that it is this save. Check ${system}, then answer again.`,
       authorityReason(context.run, "inline-recovery-present-proof-schema-failure", "exception", error), error);
@@ -266,6 +266,18 @@ async function readOriginalAttempt(
   const boundInput = intent.status === "attempting" ? bindAttemptingRead(repositories, input, run)
     : absenceOperator !== undefined || savedAnswer === true
       ? bindOriginalInput(repositories, input, run) : commitInput;
+  const policy = manualUpload(commitContract.writeSafety.completion);
+  if (policy !== undefined && savedAnswer === true && intent.status === "parked") {
+    const answer = requestedParkedWriteRecheck(repositories, run, context.node);
+    if (answer?.savedAnswer !== true || answer.command.source !== "dashboard" || answer.command.reason === undefined
+      || answer.intent.writeIntentId !== intent.writeIntentId || answer.intent.version !== intent.version
+      || commitContract.id !== "servicenow/submit-inquiry") throw new SavedAnswerRefusedError("The staff check changed.");
+    const raw = Reflect.apply(policy.attest, undefined, [boundInput, answer.command.reason, answer.audit.completedAt]);
+    const proof = parseMatchingProof(input, raw, intent);
+    const output = Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]);
+    return { attestation: { proofValue: JsonValueSchema.parse(proof), outputValue: JsonValueSchema.parse(commitContract.output.parse(output)) },
+      observedRunVersion: run.version };
+  }
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
     ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
   const observed = requireReadOwner(repositories, input);
@@ -303,8 +315,11 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
     });
     return settlement.parkAfterFence({ context, failure });
   }
+  if (read.attestation !== undefined) {
+    return settleAnswer(settlement, input, { ...read.attestation, proofSource: "operator-attestation" }, read.observedRunVersion);
+  }
   const { verdict, observedRunVersion } = read;
-  if (verdict.state === "present") return settlePresent(settlement, input, verdict, observedRunVersion);
+  if (verdict.state === "present") return settleAnswer(settlement, input, verdict, observedRunVersion);
   if (verdict.state === "absent" && commitContract.writeSafety.idempotency.recoveryAbsence.kind !== "unprovable"
     && context.node.onAbsence !== "stay-parked" && intent.status === "parked" && recheck !== undefined && absenceOperator !== undefined) {
     context.signal.throwIfAborted();

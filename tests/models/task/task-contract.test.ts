@@ -203,6 +203,8 @@ describe("sealed task contracts", () => {
             policy: "always-park",
             reason: "unreviewed escape hatch",
             operatorAttestationExample: { transactionId: "T123" },
+            attest: () => ({ transactionId: "T123" }),
+            identify: () => ["ucpath", "test", "record", "T123"] as const,
           },
         },
       },

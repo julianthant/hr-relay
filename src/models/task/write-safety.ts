@@ -51,6 +51,8 @@ export interface UploadVerifyCheck<Output extends z.ZodType, Proof extends z.Zod
     policy: "always-park";
     reason: string;
     operatorAttestationExample: z.input<Proof>;
+    attest: (input: unknown, reason: string, checkedAt: string) => z.input<Proof>;
+    identify: (proof: z.output<Proof>) => SavedRecordIdentity;
   }>;
 }
 
@@ -143,6 +145,8 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
       policy: z.literal("always-park"),
       reason: z.string().min(1),
       operatorAttestationExample: RuntimeExampleSchema,
+      attest: RuntimeFunctionSchema,
+      identify: RuntimeFunctionSchema,
     }).optional(),
     ...RuntimeProofCheckShape,
   }),
@@ -191,5 +195,5 @@ export function defineReviewedUnverifiableByPagePolicy(input: unknown) {
 }
 export const REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY = defineReviewedUnverifiableByPagePolicy({
   schemaVersion: 1,
-  contracts: [],
+  contracts: [{ taskId: "servicenow/submit-inquiry", reason: "Staff must check the filed ServiceNow ticket and its PDF." }],
 });

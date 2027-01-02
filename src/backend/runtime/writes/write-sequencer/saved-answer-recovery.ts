@@ -1,3 +1,4 @@
+import { manualUpload } from "../../../../rules/write-safety/parked-resolution.js";
 import { z } from "zod";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { SavedRecordIdentitySchema, savedObservationSource } from "../../../../models/task/write-safety.js";
@@ -18,10 +19,11 @@ export class SavedAnswerRefusedError extends Error {
 function recordReaders(saved: SavedAnswerProof) {
   const { commitContract, intent } = saved;
   const { completion, savedRecovery } = commitContract.writeSafety;
-  if (savedRecovery === undefined) throw new Error("saved-record-identity-undeclared");
+  const identify = savedRecovery?.identify ?? manualUpload(completion)?.identify;
+  if (identify === undefined) throw new Error("saved-record-identity-undeclared");
   const proofHash = deriveSchemaHash(completion.proofSchema, "output");
   const identity = (proof: unknown) => {
-    const result = SavedRecordIdentitySchema.parse(Reflect.apply(savedRecovery.identify, undefined, [completion.proofSchema.parse(proof)]));
+    const result = SavedRecordIdentitySchema.parse(Reflect.apply(identify, undefined, [completion.proofSchema.parse(proof)]));
     if (result[0] !== intent.system) throw new Error("saved-record-identity-system-mismatch");
     return result;
   };
@@ -29,7 +31,7 @@ function recordReaders(saved: SavedAnswerProof) {
   const matches = (candidate: readonly string[]) => canonicalJsonStringify(candidate) === target;
   const matchesProof = (proof: SchemaBoundCanonicalValue) => proof.schemaHash === proofHash && matches(identity(proof.value));
   const sources = [
-    ...savedRecovery.observations ?? [],
+    ...savedRecovery?.observations ?? [],
     savedObservationSource(commitContract.output, output => [identity(Reflect.apply(completion.proofFromOutput, undefined, [output]))]),
     savedObservationSource(probeVerdictSchema(completion.proofSchema), verdict => verdict.state === "present" ? [identity(verdict.proof)] : []),
   ];

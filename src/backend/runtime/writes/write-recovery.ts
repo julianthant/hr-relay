@@ -9,7 +9,7 @@ import { ParkedWriteCheckResultSchema, type ParkedWriteCheckTarget, type ParkedW
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
+import { manualUpload, confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -195,6 +195,10 @@ function requireResolutionTarget(
   const { node } = binding;
   if (command.type === "recheck-write") {
     const completion = node.commit.uses.writeSafety.completion;
+    if (manualUpload(completion) !== undefined && confirmsSavedWrite(command)
+      && (command.source !== "dashboard" || context.run.lifecycle.state !== "parked-write" || !command.reason?.startsWith("Checked by staff · "))) {
+      rejectCommandRequest(command, "invalid-value", "Confirm the ticket and PDF from the waiting run.");
+    }
     const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
     if (command.payload.transactionId !== undefined && !acceptsId) {
       rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
