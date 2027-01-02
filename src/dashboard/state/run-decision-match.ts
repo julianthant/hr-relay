@@ -94,7 +94,8 @@ function matchesParkedWrite(facts: RunDecisionFacts, envelope: DashboardCommandR
   const saved = answered ? true : undefined;
   const descriptor = parked?.actions.find(action => action.kind === "command" && action.command === command && action.confirmsSaved === saved);
   return descriptor?.kind === "command" && composesTo(facts, envelope, descriptor, { parkedWrite: parked,
-    ...(envelope.type === "recheck-write" || envelope.type === "answer-parked-write" ? { transactionId: envelope.payload.transactionId } : {}) });
+    ...(answered ? { transactionId: envelope.payload.ticketNumber ?? envelope.payload.transactionId }
+      : envelope.type === "recheck-write" ? { transactionId: envelope.payload.transactionId } : {}) });
 }
 
 function matchesRun(facts: RunDecisionFacts, envelope: FamilyRequest<"run">): boolean {

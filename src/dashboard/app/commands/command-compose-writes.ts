@@ -61,7 +61,8 @@ export function composeWriteDecision(input: ComposeInput): ComposedCommand {
     ...envelope, family: "run", type: saved ? "answer-parked-write" : action.command,
     target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
     payload: { occurrenceKeyDigest, ...(saved ? { choice: "saved" } : {}),
-      ...(context.transactionId === undefined ? {} : { transactionId: context.transactionId.trim() }) },
+      ...(context.transactionId === undefined ? {} : parked.taskId === "servicenow/submit-inquiry"
+        ? { ticketNumber: context.transactionId } : { transactionId: context.transactionId.trim() }) },
   };
   const reason = "The parked-write answer is invalid. Check the transaction number.";
   return saved ? parseSavedAnswer(request, reason) : parsedCommand(request, reason);

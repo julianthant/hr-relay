@@ -22,7 +22,7 @@ export const SavedWriteAnswerRequestSchema = z.strictObject({
   family: z.literal("run"),
   type: z.literal("answer-parked-write"),
   target: WriteRecheckTargetSchema,
-  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({ choice: z.literal("saved") }),
+  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({ choice: z.literal("saved"), ticketNumber: z.string().regex(/^HRC\d{6,}$/u).optional() }),
 });
 export type SavedWriteAnswerRequest = z.infer<typeof SavedWriteAnswerRequestSchema>;
 

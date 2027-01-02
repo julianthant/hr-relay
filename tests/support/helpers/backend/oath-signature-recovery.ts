@@ -16,7 +16,7 @@ import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js"
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 
 type OathResolutionTarget = { database: AuthorityDatabase; clock: Clock; parked: RunRecord; descriptor: AnyWorkflowDescriptor;
-  original?: Extract<WriteIntentRecord, { status: "parked" }> };
+  reason?: string; original?: Extract<WriteIntentRecord, { status: "parked" }> };
 type OathAnswer = "Saved" | "recheck-write" | "resolve-write-absent" | "fail-read-back";
 
 export function requestOathResolution(input: OathResolutionTarget, answer: OathAnswer) {
@@ -33,6 +33,7 @@ export function requestOathResolution(input: OathResolutionTarget, answer: OathA
     writeResolution: createWriteResolutionExecutor({ ids, descriptors, continuation: testRunContinuation(database, clock) }),
   });
   return kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
     source: "dashboard", family: "run", type: answer === "Saved" ? "recheck-write" : answer,
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
