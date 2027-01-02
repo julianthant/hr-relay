@@ -844,6 +844,10 @@ A pending Add is one "Starting" card first in the strip and a pending Remove rea
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
 
+When the Starting card appears, the strip scrolls to the beginning without moving focus.
+Worker updates preserve the operator's scroll position. Reopening Sessions recalculates
+the resize handle's upper limit and keeps the selected height.
+
 The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
 panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
 Pause, Resume, Stop and Restart announce on their card. A refusal appears as one alert with the full reason in its tooltip.

@@ -208,7 +208,6 @@
     "src/dashboard/surfaces/sessions/session-idle-model.ts": 2,
     "src/dashboard/surfaces/sessions/session-preview-command-model.ts": 2,
     "src/dashboard/surfaces/sessions/session-rail-controls.tsx": 1,
-    "src/dashboard/surfaces/sessions/sessions-view.tsx": 2,
     "src/dashboard/surfaces/settings/account/duo-key-change-model.ts": 1,
     "src/dashboard/surfaces/settings/editor/settings-autosave-model.ts": 1,
     "src/dashboard/surfaces/settings/editor/settings-editor-model.ts": 5,
