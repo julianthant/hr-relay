@@ -2,7 +2,6 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
-import { publishAssistantModelChoice } from "./assistant-approval-model.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLocalHubChatsPort, useHubChats, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
@@ -152,17 +151,8 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
   const [, conversationId] = focus;
-  const { preference } = history;
-  const served = useAssistantController(useDashboardClient(), shell.authority, {
+  return useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels: readModels && history.store !== undefined, panelOpen, conversationOpen, toast, onNavigation,
   });
-  const { models, chooseModel } = served;
-  const choose = useRef(chooseModel);
-  choose.current = chooseModel;
-  useEffect(() => {
-    publishAssistantModelChoice(preference === undefined || models === undefined ? undefined : { preference, models, choose: next => choose.current(next) });
-    return () => publishAssistantModelChoice(undefined);
-  }, [preference, models]);
-  return served;
 }
