@@ -4,11 +4,11 @@ import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.j
 import { ucpathDriver } from "../driver-declaration.js";
 import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-verdict.js";
 
-// Only the post-submit read can prove completion; every non-present verdict parks.
 export const verifyTerminationTask = defineTask(ucpathDriver, UcpathVerifyTermination, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
-    const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId, ...(input.transactionId === undefined ? {} : { transactionId: input.transactionId }) });
+    const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId, effectiveDate: input.effectiveDate,
+      ...(input.transactionId === undefined ? {} : { transactionId: input.transactionId }) });
     const disagreeing = firstDisagreeingName(scan, input.expectedName);
     if (disagreeing !== undefined) {
       return ctx.fail(

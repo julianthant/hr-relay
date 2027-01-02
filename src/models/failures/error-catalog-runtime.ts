@@ -5,6 +5,8 @@ export const RUNTIME_ERRORS = Object.freeze({
   WRITE_NOT_STARTED: catalogEntry("The new save could not start. Nothing was saved again.", EmptyParametersSchema),
   EARLIER_HIRE_UNREADABLE: catalogEntry("Relay could not read earlier hire history. Ask support to repair it before starting this hire again.", EmptyParametersSchema),
   EARLIER_SAVE_NOT_REVIEWED: catalogEntry("Check the earlier transaction in UCPath.", EmptyParametersSchema),
+  PENDING_TERMINATIONS: catalogEntry("Review the pending terminations in UCPath, then start again.", EmptyParametersSchema),
+  TERMINATION_POSITION_UNPROVEN: catalogEntry("Check the position for the selected UCPath job.", EmptyParametersSchema),
   TRANSACTION_NOT_REVIEWED: catalogEntry("UCPath shows another transaction for this person. Start the run again to review it.", EmptyParametersSchema),
   EARLIER_RUN_DELETED: catalogEntry("The earlier run was deleted. Start a new run.", EmptyParametersSchema),
   EARLIER_SAVE_UNREADABLE: catalogEntry("Relay could not read an earlier save. Ask support to check it.", EmptyParametersSchema),

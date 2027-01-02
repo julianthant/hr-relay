@@ -1,4 +1,5 @@
 import { PersonLookupNotFoundError, PersonLookupMultipleMatchesError, PersonLookupMatchMultipleMatchesError, PersonLookupEmploymentStatusError, PersonLookupIdentityError } from "../../models/workflows/person-lookup/errors.js";
+import { CrmRecordIdentityDriftError, PersonLookupCrmCheckError } from "../../models/systems/crm/search-onboarding-records.js";
 import type { z } from "zod";
 import type { EidSchema } from "../identity/ids.js";
 import type { SearchPersonOrgOutput, UcpathCandidate } from "../../models/systems/ucpath/search-person-org.js";
@@ -11,6 +12,22 @@ import { resolvePersonLookupIdentity } from "./person-lookup-identity.js";
 export { resolvePersonLookupIdentity };
 
 type StatusRead = z.output<typeof ReadActiveStatus.input>;
+
+export function recoveryFailure(identity: ResolvedIdentity, verified: StatusRead["verifiedCrm"]) {
+  const record = identity.crmRecord;
+  if (identity.recoveryEid === null || record === null) return;
+  if (verified?.state === "check-failed") return verified;
+  const current = verified?.records[0];
+  if (verified?.records.length !== 1 || current === undefined) {
+    const failure = new PersonLookupCrmCheckError(undefined);
+    return { code: failure.code, reason: failure.message };
+  }
+  if (current.recordId !== record.recordId || current.recordUrl !== record.recordUrl
+    || current.emplId !== identity.recoveryEid || current.emplId !== record.emplId || current.name !== record.name) {
+    const failure = new CrmRecordIdentityDriftError();
+    return { code: failure.code, reason: failure.message };
+  }
+}
 
 function verifiedIdentity({ identity: originalIdentity, verifiedCrm }: StatusRead): ResolvedIdentity {
   return verifiedCrm === undefined ? originalIdentity : {
@@ -40,7 +57,9 @@ function lookupState(input: StatusRead["input"], identity: ResolvedIdentity, sel
   let reason = ""; let code: string | null = null;
   if (identity.state === "multiple-matches") { state = "multiple-matches"; const failure = input.mode === "match" ? new PersonLookupMatchMultipleMatchesError() : new PersonLookupMultipleMatchesError(); code = failure.code; reason = failure.message; }
   else if (input.mode === "match") { state = !hasMatch ? "not-found-in-ucpath" : "found"; }
-  else if (selected === null) {
+  else if (selected === null && identity.crmErrorCode !== null) {
+    return { state: "undetermined" as const, code: identity.crmErrorCode, reason: new PersonLookupCrmCheckError(undefined).message };
+  } else if (selected === null) {
     state = crm === null ? "not-found" : "crm-only";
     if (state === "not-found") { const failure = new PersonLookupNotFoundError(); code = failure.code; reason = failure.message; }
   } else return employmentState(selected);
@@ -95,6 +114,14 @@ function outcomeSources(read: StatusRead) {
 
 export function derivePersonLookupOutcome(read: StatusRead): ActiveStatusOutcome {
   const { input } = read;
+  const failure = recoveryFailure(read.identity, read.verifiedCrm);
+  if (failure !== undefined) {
+    return {
+      state: "not-found", ucpathSelection: "not-found", code: failure.code, reason: failure.reason, hdh: null, candidateEids: [], datesEid: null,
+      details: { search: personLookupSearchText(input), name: null, eid: null, department: null, hrStatus: null, ucpath: "Not found", crm: "Check failed",
+        startDate: null, endDate: null, terminationReason: null, foundInUcpath: null, matchedEid: null, matchedName: null },
+    };
+  }
   const { identity, selected, crm, matched } = outcomeSources(read);
   const { state, reason, code } = lookupState(input, identity, selected, matched !== undefined);
   const ambiguous = state === "multiple-matches";
@@ -115,6 +142,7 @@ export function typedPersonLookupOutcome(read: z.output<typeof ReadActiveStatus.
   state: "active" | "inactive"; hrStatus: string | null; startDate: string | null; endDate: string | null; terminationReason: string | null; ucpath: "Found" | "Not found";
 }>): ActiveStatusOutcome {
   const base = derivePersonLookupOutcome(read);
+  if (base.details.eid === null && (base.code === "PERSON_LOOKUP_CRM_CHECK_FAILED" || base.code === "PERSON_LOOKUP_CRM_RECORD_IDENTITY_DRIFT")) return base;
   return { ...base, state: typed.state, reason: "", code: read.identity.crmErrorCode,
     details: { ...base.details, hrStatus: typed.hrStatus, startDate: typed.startDate, endDate: typed.endDate, terminationReason: typed.terminationReason,
       ucpath: typed.ucpath, foundInUcpath: typed.ucpath === "Found" } };

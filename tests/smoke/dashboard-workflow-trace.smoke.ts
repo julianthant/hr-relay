@@ -6,7 +6,8 @@ import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js"
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { SEEDED_PREFERENCE_WRITE, showLogs } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
-import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
+import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress } from "./document-traces.js";
+import { checkI9, failI9 } from "./i9-traces.js";
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
 
 test.use({ scenario: "live-lifecycle" });
@@ -289,7 +290,7 @@ test("Emergency Contact: a failed step shows Failed for the person and saves not
 test("Emergency Contact: a Save whose answer is lost parks the person's run and is asked for once", parkContactSave);
 test("Emergency Contact: record cards keep their place and height while an address repair pauses and resumes", repairContactAddress);
 test("I-9 Check Start: start, both PDF reviews approved, each person checked, done with its children, and one results workbook saved", checkI9);
-test("I-9 Check Start: a failed person check fails the run and saves no workbook", failI9);
+test("I-9 Check Start: a failed person blocks publication until Retry checks only that person and saves both rows once", failI9);
 test("Separations: start, each step held, done, and one write to UCPath and one to Kuali", completeSeparation);
 test("Onboarding: start, each step held, the hire review answered, done, and the hire submitted once", submitHire);
 for (const [step, writesBefore] of [["resolve-action", 0], ["document", 0], ["name-search", 0], ["job-summary", 0], ["timecard-search", 0], ["timecard", 0], ["file-termination", 0], ["finalize-kuali", 1]] as const) {
