@@ -11,7 +11,7 @@ import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../../admission/process-root.js";
-import { stoppedAbsenceProofs } from "../../maintenance/profile-custody.js";
+import { provedAbsentWriteAttempts } from "./activity-reads.js";
 import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { inspectionTableNames, readIntPragma, readMetaRow } from "../authority-connection.js";
 import { timelineEvidenceRepositories } from "../authority-run-evidence.js";
@@ -110,7 +110,8 @@ export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
   return readBoundProfileInventory(admission, (database, inspection, artifactRoot) => {
     const facts = maintenanceInventory(database, inspection, artifactRoot);
     if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) return facts;
-    const attempts = stoppedAbsenceProofs(timelineEvidenceRepositories(database).writeAttempts, facts.writeIntents);
+    const { writeAttempts } = timelineEvidenceRepositories(database);
+    const attempts = provedAbsentWriteAttempts({ readWriteAttempt: id => writeAttempts.get(id) }, facts.writeIntents);
     return attempts.length === 0 ? facts : Object.freeze({ ...facts, provedAbsentWriteAttempts: attempts });
   });
 }

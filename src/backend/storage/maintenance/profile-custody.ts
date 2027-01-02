@@ -1,5 +1,5 @@
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { provesSettledAbsence } from "../../../rules/write-safety/settled-absence.js";
+import { provedAbsentWriteAttempts } from "../sqlite/authority-database/activity-reads.js";
 import { authenticateStoredWriteResolution, readRunPages, timelineEvidenceRepositories } from "../sqlite/authority-run-evidence.js";
 import { runRecordFromRow } from "../sqlite/run-record-row.js";
 import { readUnresolvedRestoreWrites } from "../sqlite/restore-write-fences.js";
@@ -97,11 +97,6 @@ export function assertLogoutResourcesClosed(facts: CredentialMembershipCustody) 
     writeIntents: logoutBlockingWrites(facts) });
 }
 
-export function stoppedAbsenceProofs(writeAttempts: ReturnType<typeof timelineEvidenceRepositories>["writeAttempts"], intents: WriteCustody["writeIntents"]) {
-  return intents.flatMap(intent => intent.status === "retryable" && provesSettledAbsence(intent, writeAttempts.get(intent.currentAttemptId))
-    ? [intent.currentAttemptId] : []);
-}
-
 export function hasUnresolvedDeletionWrite(path: string): boolean {
   return withReadonlyAuthoritySnapshot(path, database => {
     const unresolved = readUnresolvedRestoreWrites(database);
@@ -115,8 +110,9 @@ export function hasUnresolvedDeletionWrite(path: string): boolean {
     });
     if (intents.length !== unresolved.length) return true;
     const runs = Array.from(readRunPages(database), runRecordFromRow);
+    const attempts = provedAbsentWriteAttempts({ readWriteAttempt: id => writeAttempts.get(id) }, intents);
     return runs.some(run => run.lifecycle.state === "parked-write")
-      || logoutBlockingWrites({ runs, writeIntents: intents, provedAbsentWriteAttempts: stoppedAbsenceProofs(writeAttempts, intents) }).length > 0;
+      || logoutBlockingWrites({ runs, writeIntents: intents, provedAbsentWriteAttempts: attempts }).length > 0;
   });
 }
 
