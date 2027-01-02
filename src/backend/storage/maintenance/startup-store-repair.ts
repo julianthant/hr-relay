@@ -97,11 +97,12 @@ async function inspectProfiles(context: StartupRun) {
     profiles: machine.machine.requiresFlatStoreMigration() ? [] : machine.readProfileRegistry().profiles.filter(row => row.lifecycle === "ready").map(row => row.profileId) }),
     repairBeforeStartupConversion(context));
   let repaired = takeCanonicalCredentialStartupStageRepairs(lifetime);
-  const reconcileStages = (machine: RuntimeAdmission, profileId: string) => {
-    const operation = machine.machine.maintenanceOperation();
-    repaired += reclaimStartupArtifactStages(machine, profileId, operation);
-    repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
-  };
+  const reconcileStages = (machine: RuntimeAdmission, profileId: string) =>
+    withWindowsBackupCustody(machine, profileId, async () => {
+      const operation = machine.machine.maintenanceOperation();
+      repaired += reclaimStartupArtifactStages(machine, profileId, operation);
+      repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
+    });
   for (const profileId of profiles) {
     try {
       await withStoppedMachineStorage(workspace, lifetime, async machine => {
@@ -109,15 +110,14 @@ async function inspectProfiles(context: StartupRun) {
         if (process.platform !== "win32" && !maintenanceCustodyAvailable() && hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
-        if (process.platform === "win32") await withWindowsBackupCustody(machine, profileId, async () => reconcileStages(machine, profileId));
-        else reconcileStages(machine, profileId);
+        await reconcileStages(machine, profileId);
         inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()));
       });
     } catch (error) {
       if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
       try {
         await repairRegisteredPerson(context, profileId, error);
-        await withStoppedMachineStorage(workspace, lifetime, async machine => { reconcileStages(machine, profileId); });
+        await withStoppedMachineStorage(workspace, lifetime, machine => reconcileStages(machine, profileId));
       }
       catch (repair) {
         holdRepairFailure(context, profileId, error, repair);

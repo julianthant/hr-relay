@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import nativeFs, { copyFileSync, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, renameSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
@@ -8,13 +8,12 @@ import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { backupFailure, checkTraceCleanup, traceBackup } from "./custody-availability.windows-diagnostics.js";
-import { backupRefusalMessage } from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { AuthorityBackupService, verifiedBackupFiles, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import * as backups from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectOpenDatabase, openAuthorityBackupSourceReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StorageMaintenanceCustodyUnavailableError, type StorageMaintenanceOperation } from "../../../../src/backend/storage/maintenance/custody-availability.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
@@ -38,15 +37,13 @@ import { checkKeeperSidecar, checkSessionKeeper, writeInspectedTestBackup } from
 import { resumeShutdownBackupRetirement } from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { createPrivateDirectory, writePrivateStage } from "../../../../src/backend/storage/private-path.js";
 import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/storage/historical-run-schema.js";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { initialSettingsFileRecord } from "../../../../src/models/config/settings.js";
-import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapshot.js";
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
-import { runClaim } from "../../../../src/models/run/record.js";
-import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
-import { ATOMIC_WRITE_COMMIT, CONFIG_SNAPSHOT, WRITE_ATTEMPT, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fixture.js";
-import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
+import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { parkedUnknown } from "./custody-availability.custody-files.js";
+import * as roots from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
+import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
+import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
+import * as restore from "../../../../src/backend/storage/maintenance/startup-store-restore.js";
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
 function assertRefusal(error: unknown, operation: StorageMaintenanceOperation): boolean {
   assert.ok(error instanceof StorageMaintenanceCustodyUnavailableError);
@@ -91,23 +88,6 @@ function watchPayloadReads(paths: readonly string[]) {
     },
   };
 }
-function parkUnknown(database: AuthorityDatabase, path: string, stateRoot: string) {
-  const resolved = resolveConfigWithProvenance(initialSettingsFileRecord().settings, { primaryDisplay: null }, clock,
-    { stateRoot, artifactRoot: join(stateRoot, "artifacts") });
-  const snapshot = ConfigSnapshotRecordSchema.parse({ ...CONFIG_SNAPSHOT, config: resolved.config, fingerprint: resolved.fingerprint, provenance: resolved.provenance });
-  seedAtomicWriteOwner(database, { ...ATOMIC_WRITE_COMMIT,
-    transaction: { ...ATOMIC_WRITE_COMMIT.transaction, configFingerprint: snapshot.fingerprint } }, path, { preferredPoolIndex: 2, snapshot });
-  fenceWriteFixture(database, { intent: WRITE_INTENT_ATTEMPTING, attempt: WRITE_ATTEMPT }, path);
-  const run = database.authority.runs.get(WRITE_INTENT_ATTEMPTING.runId); assert.ok(run);
-  const claim = runClaim(run); assert.ok(claim);
-  const now = clock.now().toISOString();
-  database.authority.writeIntents.parkAttempt({ writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId, generation: 1, expectedVersion: 1,
-    code: "unknown", message: "synthetic-unresolved-submit", authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic-unresolved-submit"), now });
-  assert.equal(database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
-    claim: { workerId: claim.workerId, claimGeneration: claim.claimGeneration }, lifecycle: { state: "parked-write", writeIntentId: WRITE_INTENT_ATTEMPTING.writeIntentId,
-      intentGeneration: 1, parkedAt: now, code: "unknown", message: "synthetic-unresolved-submit" }, now }).state, "applied");
-  return { intent: database.authority.writeIntents.get(WRITE_INTENT_ATTEMPTING.writeIntentId), run: database.authority.runs.get(run.envelope.runId) };
-}
 function databaseFiles(root: string) {
   return readdirSync(root).filter(name => /^(state|timeline|dashboard)\.db(?:-|$)/u.test(name)).sort().map(name => {
     const path = join(root, name);
@@ -133,8 +113,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const directory = join(f.stateRoot, "backups", "authority");
     const donor = join(f.workspace, "donor.db");
     const timestamp = "2026-11-04T02:00:01.000Z";
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     copyFileSync(f.path, donor);
     {
       using database = new DatabaseSync(donor);
@@ -207,8 +186,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["killed writer", "torn frame", "checkpoint", "log only"])("reads the last Windows commit after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const log = scenario === "log only";
     const source = log ? join(f.stateRoot, "timeline.db") : f.path;
     const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1" : "UPDATE database_states SET updated_at='2026-11-04T02:00:01.000Z' WHERE id=1";
@@ -238,7 +216,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const before = databaseFiles(f.stateRoot);
     using trace = traceBackup("wal-shutdown");
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock)
-      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
+      .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${custody.backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
     trace.phase("wal-readback");
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");
@@ -250,10 +228,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
-      assert.fail(`Windows backup setup failed. ${backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
+      assert.fail(`Windows backup setup failed. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority"), names = readdirSync(directory);
     const file = names.find(name => name.endsWith(".shutdown.sqlite"));
@@ -278,8 +255,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["commit", "new WAL", "WAL at manifest move", "WAL after manifest move", "WAL with manifest substitution"])(
     "checks Windows attempt ownership after a late %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
@@ -322,10 +298,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const directory = installBackup(f, recoveryBackup);
       const name = readdirSync(directory).find(entry => entry.endsWith(".manifest.json"));
       assert.ok(name);
-      const verified = await verifyBackupManifestAtPath(f.admission, join(directory, name));
+      const verified = await backups.verifyBackupManifestAtPath(f.admission, join(directory, name));
       assert.equal(verified.manifest.createdAt, createdAt);
       assert.equal(verified.manifest.verification.observedAt, createdAt);
-      assert.equal(verifiedBackupFiles(verified).length, 3);
+      assert.equal(backups.verifiedBackupFiles(verified).length, 3);
     });
     it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
       await using f = await openProfile();
@@ -336,6 +312,35 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["close", "retention", "retry", "identity"] as const)("reports a Windows backup failure during %s", async scenario => {
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
+  });
+  it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
+    await using f = await openProfile();
+    f.admission.release(); f.machine.release();
+    const directory = join(f.stateRoot, "backups", "authority"), prefix = ".authority-" + randomUUID();
+    const folder = join(directory, prefix + ".logs.tmp");
+    createPrivateDirectory(folder, { recursive: true, mode: 0o700 });
+    attempts.windowsAttempt(folder, new Map());
+    const retry = scenario !== "busy census", failure = new Error("synthetic " + scenario);
+    using repair = vi.spyOn(restore, "repairRegisteredPerson").mockResolvedValue(undefined);
+    using recovery = vi.spyOn(attempts, "recoverWindowsAttempts");
+    using inspection = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup");
+    using warnings = vi.spyOn(process.stderr, "write");
+    let initial: ReturnType<typeof custody.windowsBackupScope>;
+    using cleanup = vi.spyOn(backups, "reconcileStartupAuthorityStages");
+    using census = vi.spyOn(roots, "windowsClosureCensus");
+    if (scenario === "inspection") {
+      recovery.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); return 0; });
+      inspection.mockImplementationOnce(() => { throw failure; });
+    } else if (scenario === "cleanup") cleanup.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); throw failure; });
+    else census.mockImplementationOnce(() => () => { throw new Error("windows-root-busy"); });
+    await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+    assert.equal(repair.mock.calls.length, Number(retry));
+    assert.ok(retry ? repair.mock.calls[0]?.[2] === failure : inspection.mock.calls.length > 0);
+    assert.ok(!retry || initial?.active === false);
+    assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("Backup clean-up is not finished.")).length, Number(!retry));
+    assert.equal(recovery.mock.calls.length, scenario === "inspection" ? 2 : 1);
+    assert.deepEqual(readdirSync(directory).sort(), retry ? [] : [prefix + ".attempt", prefix + ".logs.tmp"]);
+    assert.equal(custody.windowsBackupScope(), undefined);
   });
   it.each([false, true])("reconciles a crashed Windows attempt with replacement %s", async replaced => {
     await using f = await openProfile();
@@ -379,7 +384,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const sources = databaseFiles(f.stateRoot);
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
-    const service = new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
+    const service = new backups.AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
     assert.throws(() => service.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }), StorageMaintenanceCustodyUnavailableError);
     assert.throws(() => openAuthorityBackupSourceReadOnly(f.admission, f.path), StorageMaintenanceCustodyUnavailableError);
     await assert.rejects(database.backup.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
@@ -445,7 +450,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     let operation: ReturnType<typeof f.admission.machine.acquireOfflineMaintenance> | undefined;
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
-      const unknown = parkUnknown(database, f.path, f.stateRoot);
+      const unknown = parkedUnknown(database, f.path, f.stateRoot);
       database.close();
       const candidate = await writeInspectedTestBackup(f, clock.now().toISOString());
       const restore = new OfflineAuthorityRestoreService(profileBrowserClosure, f.admission, {
@@ -512,7 +517,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       { clock, credentials: boundProfileCredentials(f.admission) });
     let reads: ReturnType<typeof watchPayloadReads> | undefined;
     try {
-      parkUnknown(database, f.path, f.stateRoot);
+      parkedUnknown(database, f.path, f.stateRoot);
       database.close();
       const backups = [];
       for (let index = 0; index < 4; index++) backups.push(await writeInspectedTestBackup(f, new Date(clock.nowMs() - (4 - index) * 1000).toISOString()));
@@ -527,8 +532,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.equal(existsSync(marker), true); assert.equal(existsSync(oldest.path), true);
       f.admission.assertLive();
       f.lifetime.assertHeld();
-      f.admission.release();
-      f.machine.release();
+      f.admission.release(); f.machine.release();
       const sources = databaseFiles(f.stateRoot);
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       assert.deepEqual(databaseFiles(f.stateRoot), sources);
