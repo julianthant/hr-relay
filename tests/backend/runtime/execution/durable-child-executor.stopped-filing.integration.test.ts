@@ -182,7 +182,6 @@ it("lets Relay close after a stopped batch ended on a proved absence, but not be
   assert.equal((await f.step()).outcome.state, "abandoned");
   f.assertNothingFiledAgain();
   f.settleRoot();
-
   const facts = custody.readProfileResourceCustody();
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.deepEqual(facts.provedAbsentWriteAttempts, [f.intent.currentAttemptId]);

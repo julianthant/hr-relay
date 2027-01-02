@@ -9,7 +9,6 @@ import { reconcileStartupCrash } from "../../../../../src/backend/runs/lifecycle
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as closure from "../../../../../src/backend/storage/maintenance/process-closure.js";
-import { DashboardApp } from "../../../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../../src/dashboard/state/client-context.js";
 import { ABSENCE_1, ABSENCE_2 } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -47,7 +46,10 @@ async function eraseFromSettings(origin: string, root: string) {
     return reply;
   } });
   await withScopedDom({ html: '<div id="root"></div>', url: `${origin}/?settings=account`, resizeObserver: true, locks: true },
-    () => createElement(DashboardClientProvider, { client, children: createElement(DashboardApp) }), async ({ dom }) => {
+    async () => {
+      const { DashboardApp } = await import("../../../../../src/dashboard/app/dashboard-app.js");
+      return createElement(DashboardClientProvider, { client, children: createElement(DashboardApp) });
+    }, async ({ dom }) => {
       const { document } = dom.window;
       const trigger = await vi.waitFor(() => {
         const button = document.querySelector<HTMLButtonElement>('button[aria-label="Erase"]:enabled');
@@ -72,22 +74,26 @@ async function eraseFromSettings(origin: string, root: string) {
     });
 }
 
+async function eraseFromWorkspace({ workspace, root, clock }: Awaited<ReturnType<typeof endedWithoutSaving>>) {
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  try {
+    const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
+    try {
+      const app = await composeDashboardApplication({ lifetimeLock: lifetime, admission, repoRoot: workspace, clock,
+        isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
+      try { await eraseFromSettings(`http://127.0.0.1:${app.port}`, root); }
+      finally { await app.stop(); }
+    } finally { admission.release(); }
+  } finally { await lifetime.close(); }
+}
+
 it("erases local data from Settings after the ended run's current attempt was proved absent", async () => {
   const world = createRunRecordServiceTestWorld();
   using _host = vi.spyOn(closure.profileProcessQuery, "supported").mockReturnValue(true);
   using _census = vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(roots => assert.ok(roots.length > 0));
   try {
-    const { workspace, root, clock } = await endedWithoutSaving(world);
-    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(workspace, name));
-    const lifetime = await RuntimeLifetimeLock.acquire(0);
-    try {
-      const admission = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
-      try {
-        const app = await composeDashboardApplication({ lifetimeLock: lifetime, admission, repoRoot: workspace, clock,
-          isolation: rebuildRuntimeIsolation, backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners });
-        try { await eraseFromSettings(`http://127.0.0.1:${app.port}`, root); }
-        finally { await app.stop(); }
-      } finally { admission.release(); }
-    } finally { await lifetime.close(); }
+    const fixture = await endedWithoutSaving(world);
+    for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(fixture.workspace, name));
+    await eraseFromWorkspace(fixture);
   } finally { await world.cleanup(); }
 });
