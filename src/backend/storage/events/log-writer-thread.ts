@@ -4,10 +4,10 @@ import { LogWriterRequestSchema, LogWriterStartSchema, type LogAppendResult, typ
 import { createLogWriterBatch } from "./log-writer-batch.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 
-function reconcile(port: NonNullable<typeof parentPort>, databases: ReturnType<typeof openLogDatabases>) {
+function reconcile(port: NonNullable<typeof parentPort>, databases: ReturnType<typeof openLogDatabases>, startup: boolean) {
   try {
     port.postMessage({ kind: "reconciling" });
-    databases.reconcile();
+    databases.reconcile(startup ? "startup" : true);
   }
   catch (error) { databases.close(); throw error; }
 }
@@ -19,10 +19,10 @@ function urgentMutation(mutation: Extract<LogWriterRequest, { kind: "append" }>[
 }
 
 function run(port: NonNullable<typeof parentPort>) {
-  const { statePath, root, maxWaitMs, through } = LogWriterStartSchema.parse(workerData);
+  const { statePath, root, maxWaitMs, through, startup } = LogWriterStartSchema.parse(workerData);
   const databases = openLogDatabases(statePath, root, "live");
   let last = through;
-  reconcile(port, databases);
+  reconcile(port, databases, startup);
   const rows: { sequence: number; eventId: string; result: LogAppendResult }[] = [];
   let notes: TimelineEventRecord[] = [];
   const acknowledge = (through: number) => {

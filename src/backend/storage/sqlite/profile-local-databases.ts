@@ -696,12 +696,12 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (replay = mode === "live") => {
+      reconcile: (replay: boolean | "startup" = mode === "live") => {
         reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
-        if (replay) replayRunEvidence(state, timelineLog,
-          timelineLog.db.prepare("SELECT cursor FROM timeline_events WHERE cursor BETWEEN ? AND ? ORDER BY cursor"),
-          timelineLog.db.prepare("DELETE FROM timeline_events WHERE cursor=? RETURNING *"));
+        if (replay) replayRunEvidence(state, timelineLog, replay === "startup" ? {
+          range: timelineLog.db.prepare("SELECT cursor FROM timeline_events WHERE cursor BETWEEN ? AND ? ORDER BY cursor"),
+          take: timelineLog.db.prepare("DELETE FROM timeline_events WHERE cursor=? RETURNING *") } : undefined);
       },
       assertBackupBoundary: () => {
         for (const sidecar of opened) {

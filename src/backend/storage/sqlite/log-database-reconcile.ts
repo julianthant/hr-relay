@@ -63,7 +63,7 @@ export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): G
 function evidenceMoves(cursors: number[], range: StatementSync) {
   const moves = new Map<number, number>();
   const before = new Map<number, number[]>();
-  let next = Infinity, first = Infinity, last = 0;
+  let next = Infinity, first = Infinity, last = 0, index = 0;
   for (const cursor of cursors.reverse()) {
     next = Math.min(next, cursor);
     if (cursor === next) continue;
@@ -76,7 +76,6 @@ function evidenceMoves(cursors: number[], range: StatementSync) {
   if (before.size === 0) return moves;
   const slots = range.all(first, last).map(row => LogPositionSchema.parse(row).cursor);
   const pending = new Set(slots);
-  let index = 0;
   for (const cursor of pending) {
     for (const source of [...(before.get(cursor)?.reverse() ?? []), cursor]) {
       const target = slots[index++];
@@ -100,10 +99,11 @@ function restoreEvidenceOrder(log: Sidecar, moves: Map<number, number>, take: St
   }
 }
 
-export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar, range: StatementSync, take: StatementSync) => inTransaction(state, "BEGIN", () =>
+export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar, order?: { range: StatementSync; take: StatementSync }) => inTransaction(state, "BEGIN", () =>
   inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
-    const cursors = Array.from(loggedRunEvidence(state, timelineLog), record => appendNext(timelineLog, record).record.cursor);
-    restoreEvidenceOrder(timelineLog, evidenceMoves(cursors, range), take);
+    const records = loggedRunEvidence(state, timelineLog);
+    if (!order) for (const record of records) appendNext(timelineLog, record);
+    else restoreEvidenceOrder(timelineLog, evidenceMoves(Array.from(records, record => appendNext(timelineLog, record).record.cursor), order.range), order.take);
   }));
 
 export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, archive: boolean, archiveIdentity: string) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {

@@ -93,7 +93,7 @@ it.each(["missing", "delayed"] as const)("restores Logs to run record order when
   try {
     const logs = openLogDatabases(path, stateRoot);
     try {
-      logs.reconcile(true);
+      logs.reconcile("startup");
       const captured = captureLogs(database);
       try {
         for (const run of [RunRecordSchema.parse(QUEUED_RUN), retry]) {
@@ -117,11 +117,11 @@ it.each(["missing", "delayed"] as const)("restores Logs to run record order when
         const delivered = [{ ...second, cursor: 1 }, { ...note, cursor: 2 }];
         if (delivery === "delayed") delivered.push({ ...first, cursor: 3 });
         expect(readTimelineRecords(reader).records).toEqual(delivered);
-        logs.reconcile(true);
+        logs.reconcile("startup");
         const expected = { cursor: 3, records: [...authority.records, { ...note, cursor: 3 }] };
         expect(readTimelineRecords(reader)).toEqual(expected);
         const revision = reader.revision();
-        logs.reconcile(true);
+        logs.reconcile("startup");
         expect(reader.revision()).toEqual(revision);
         expect(readTimelineRecords(reader)).toEqual(expected);
         expect(readTimelineRecords(database.authority.timelineEvents)).toEqual(authority);

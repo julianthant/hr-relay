@@ -8,7 +8,6 @@ export const PROFILE_LOG_FILES = Object.freeze(LOG_DATABASE_NAMES.flatMap(name =
   ["", "-wal", "-shm", "-journal"].map(suffix => `${name}.db${suffix}`)));
 
 const LogDateSchema = z.iso.date();
-/** One request to the log writer; it assigns each appended row its log cursor. */
 export const LogMutationSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("append"), record: TimelineAppendSchema.refine(
     record => record.payload.kind !== "operation-confirmed", { message: "operation-confirmed is state evidence" }) }),
@@ -71,4 +70,6 @@ export const LogWriterReplySchema = z.discriminatedUnion("kind", [
     rows: z.array(LogAppendReceiptSchema),
     notes: z.array(TimelineEventRecordSchema.refine(isLiveRunNote)).max(LOG_BATCH_SIZE) }),
 ]);
-export const LogWriterStartSchema = z.strictObject({ statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive(), through: z.number().int().nonnegative() });
+export const LogWriterStartSchema = z.strictObject({
+  statePath: z.string().min(1), root: z.string().min(1), maxWaitMs: z.number().int().positive(), through: z.number().int().nonnegative(), startup: z.boolean(),
+});
