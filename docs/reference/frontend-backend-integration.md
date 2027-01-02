@@ -25,8 +25,10 @@ production dispatch; its absence remains explicit in the lifecycle query.
 
 `src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
 `profile-client.ts`, `duo-setup-client.ts`, `resource-client.ts` and `subscriptions/subscription.ts`. `profile-session.ts`
-owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
-requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
+owns the profile authority and its stored credentials. `transport.ts` builds the transport.
+`transport-requests.ts` sends JSON and binary requests, selects read deadlines and reports failures.
+`read-deadline.ts` starts and clears timers for those deadlines and the wait between attempts.
+`transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
 `subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
 window's predicted day alongside the first bootstrap read. The first matching day subscription receives the
@@ -225,7 +227,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Bootstrap | `queries/shell-queries.ts`, `queries/bootstrap-parse.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
 | Calendar | `queries/shell-queries.ts` | `shell.ts`: `GET /api/v1/calendar` |
 | Cross-date search and exports | `queries/shell-queries.ts`, `commands/export-commands.ts` | `shell.ts`: `GET /api/v1/search`, `POST /api/v1/exports/search`, `POST /api/v1/exports/xlsx` |
-| Day snapshot | `queries/queue-queries.ts` | `queue.ts`: `GET /api/v1/dashboard?day=`. A notice click cancels the request and waits for visibility before a busy-day retry. |
+| Day snapshot | `queries/queue-queries.ts` | `queue.ts` serves `GET /api/v1/dashboard?day=`. Opening a notice waits for a visible window before retrying a busy day read. Closing the notification panel cancels that wait. |
 | Start and rerun planning | `commands/start-commands.ts` | `queue.ts`: `POST /api/v1/start-plans`, `POST /api/v1/rerun-warnings` |
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
@@ -710,7 +712,9 @@ with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, w
 `GET /api/v1/dashboard` makes three attempts in total on the same refusal: the first and up to two retries, 250 ms apart.
 `GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable?view=launch` and
 `GET /api/v1/bootstrap` make the same three attempts after a read deadline, a network failure (including a body cut off in delivery) or a retryable
-503; a reported failure names its cause (`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
+503. Cancelling one of these reads between attempts clears the wait immediately. The cancellation
+starts no further request and adds no failure report. A reported failure names its cause
+(`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
 In the read-only sample dashboard, a registered workflow or dashboard readiness request returns
 `unavailable` with `PREFLIGHT_SAMPLE_READ_ONLY`. This expected result blocks execution without
