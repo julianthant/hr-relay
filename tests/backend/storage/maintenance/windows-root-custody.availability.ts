@@ -71,7 +71,7 @@ export function checkQueryRaces(run: (step: () => undefined) => void, calls: Ret
   const answer = (stdout: string) => ({ pid: 1, output: [], status: 0, signal: null, stdout, stderr: "" });
   for (const outcome of ["retry:60", "retry:62"]) {
     calls.mockClear();
-    calls.mockReturnValueOnce(answer("clear|42:123:3")).mockReturnValueOnce(answer(outcome));
+    calls.mockReturnValueOnce(answer("clear")).mockReturnValueOnce(answer(outcome));
     run(() => {
       assert.equal(calls.mock.calls.length, 4);
       return undefined;
