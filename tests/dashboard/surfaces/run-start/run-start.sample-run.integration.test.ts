@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement, useLayoutEffect, type ReactNode } from "react";
+import { act, createElement, Profiler, useLayoutEffect, type ReactNode } from "react";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
 import { OcrSourceUploadSchema } from "../../../../src/models/ocr/review.js";
@@ -97,10 +97,17 @@ function unsentCommands() {
 it.each([false, true])("explains sample access only on the blocked final stage and clears it with access, rerun = %s", async rerun => {
   let access: DashboardAccess = "sample";
   const commands = unsentCommands();
+  const stages: (string | null)[] = [];
+  const recordStage = () => {
+    const rail = document.querySelector('[aria-label="Run configuration path"]');
+    if (rail) stages.push(rail.querySelector('[aria-current="step"] button')?.getAttribute("aria-label") ?? null);
+  };
   const dialog = await h.openDialog(h.stubClient({ ...commands.served, rerunValues: async () => ({ state: "available", snapshot }) }),
     { workflows: [typed], panelWorkflowId: typed.workflowId, ...(rerun ? { rerunSource: RUN_DIALOG_RERUN_SOURCE } : {}) },
-    undefined, child => createElement(DashboardAccessContext.Provider, { value: access }, child));
+    undefined, child => createElement(Profiler, { id: "Start", onRender: recordStage },
+      createElement(DashboardAccessContext.Provider, { value: access }, child)));
   await settleAll();
+  assert.equal(stages[0], rerun ? "1 Steps" : "1 Input");
   if (!rerun) await dialog.type(h.TYPED);
   assert.deepEqual(dialogNotices(), []);
   await dialog.press("Next");
@@ -126,6 +133,7 @@ it.each([false, true])("explains sample access only on the blocked final stage a
     assert.deepEqual(dialogNotices(), notices, next);
     assert.equal(dialog.disabled("Start live run"), next !== "installed", next);
   }
+  assert.equal(stages.includes(null), false);
   commands.assertNone();
 });
 
