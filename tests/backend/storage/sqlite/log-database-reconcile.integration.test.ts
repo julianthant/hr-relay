@@ -2,10 +2,62 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { loggedRunEvidence, pruneDebug, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
-import type { Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { openLogDatabases, openTimelineLogReader, type Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+
+it.each(["missing", "delayed"] as const)("restores Logs to run record order when attempt one is %s", async delivery => {
+  const { database, path, stateRoot, clock, profile, dispose } = await openAuthorityHarness();
+  const retry = RunRecordSchema.parse({
+    ...QUEUED_RUN,
+    envelope: { ...QUEUED_RUN.envelope, runId: "99999999-0009-4000-8000-999900000099", traceId: "pl-170002-9999", attempt: 2 },
+  });
+  try {
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.reconcile(true);
+      const captured = captureLogs(database);
+      try {
+        for (const run of [RunRecordSchema.parse(QUEUED_RUN), retry]) {
+          database.withAuthorityTransaction(({ runs, timelineEvents }) => {
+            expect(runs.enqueue(run).state).toBe("inserted");
+            createTimelineEmitter({ repository: timelineEvents, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
+          });
+        }
+        const { workflow, runId, attempt, traceId } = retry.envelope;
+        createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({
+          workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Retry started",
+        });
+      } finally { captured.unbind(); }
+      const [first, second, note] = captured.timeline();
+      const authority = readTimelineRecords(database.authority.timelineEvents);
+      expect(authority).toEqual({ cursor: 2, records: [{ ...first, cursor: 1 }, { ...second, cursor: 2 }] });
+      expect(logs.apply(captured.mutations.slice(1)).results).toEqual(["inserted", "inserted"]);
+      if (delivery === "delayed") expect(logs.apply(captured.mutations.slice(0, 1)).results).toEqual(["inserted"]);
+      const reader = openTimelineLogReader(stateRoot, profile.admission.profileBinding, 100);
+      try {
+        const delivered = [{ ...second, cursor: 1 }, { ...note, cursor: 2 }];
+        if (delivery === "delayed") delivered.push({ ...first, cursor: 3 });
+        expect(readTimelineRecords(reader).records).toEqual(delivered);
+        logs.reconcile(true);
+        const expected = { cursor: 3, records: [...authority.records, { ...note, cursor: 3 }] };
+        expect(readTimelineRecords(reader)).toEqual(expected);
+        const revision = reader.revision();
+        logs.reconcile(true);
+        expect(reader.revision()).toEqual(revision);
+        expect(readTimelineRecords(reader)).toEqual(expected);
+        expect(readTimelineRecords(database.authority.timelineEvents)).toEqual(authority);
+      } finally { reader.close(); }
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
 
 function log(db: DatabaseSync, table: Sidecar["table"]): Sidecar {
   db.exec(`CREATE TABLE ${table}(run_id, id, cursor, worker_id, workflow, payload_json, kind, retention_class, retention_date)`);
