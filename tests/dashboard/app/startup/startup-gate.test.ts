@@ -122,6 +122,8 @@ it.each([
   const runId = "00000000-0000-4000-8000-000000000001";
   const app = await start({ "/api/v1/profile/state": () => Response.json({ ...reply, unreadableWriteRunId: runId }) });
   try {
+    assert.equal(app.host.querySelector('[role="alert"] [data-start-summary]')?.textContent,
+      reply.state === "error" ? "Could not start Relay: Quit and reopen Relay" : "Could not start Relay: Ask support to check the workspace");
     assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
       `Could not start Relay: ${reply.state === "error" ? "Quit and reopen Relay" : "Ask support to check the workspace"} · `
       + `Could not open the workspace. The save record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
