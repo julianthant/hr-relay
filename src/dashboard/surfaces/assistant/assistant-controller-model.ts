@@ -50,7 +50,7 @@ function useControllerBinding(controller: Controller, controllers: Map<string, C
   }, [controller, controllers, binding, accountPort, panelOpen]);
 }
 
-function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>,
+function useControllerLifecycle(controller: Controller,
   { history, writable, panelOpen }: { history: AssistantHistory | undefined; writable: boolean; panelOpen: boolean }): void {
   useEffect(() => () => {
     if (writable && controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' });
@@ -62,7 +62,6 @@ function useControllerLifecycle(controller: Controller, controllers: Map<string,
     controller.restoreProgress(request.signal);
     return () => request.abort();
   }, [controller, history, panelOpen]);
-  useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
 }
 
 function useListReads(history: AssistantHistory | undefined, toast: Binding["toast"], open: boolean, rows: RowStore | undefined): void {
@@ -146,7 +145,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   const conversationOpen = options.conversationOpen ?? options.panelOpen ?? true;
   useControllerBinding(controller, controllers, binding, { accountPort, panelOpen: conversationOpen });
-  useControllerLifecycle(controller, controllers, { history: liveHistory, writable, panelOpen: conversationOpen });
+  useControllerLifecycle(controller, { history: liveHistory, writable, panelOpen: conversationOpen });
   const open = opensChat(options);
   useListReads(liveHistory, toast, open, servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
