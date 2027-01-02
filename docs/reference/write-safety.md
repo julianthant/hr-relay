@@ -501,8 +501,9 @@ resolution evidence for a write. The parked-write commands retain that authority
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
 Rerun leaves the original intent and attempt intact. The new run can read. Before the first
 external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
-`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
-stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
+`src/backend/storage/sqlite/earlier-save.ts` checks attempting and parked saves. For either I-9 step,
+it looks up open saves by linked run, including earlier retryable saves. Relay stops with
+`EARLIER_SAVE_UNRESOLVED` when a blocking save belongs to:
 
 - another run of the same workflow and item
 - a run in the new run's Rerun source chain, including batch parents and their sources
@@ -514,7 +515,8 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
   the new run and for the run with the save. A deleted run counts too, because its deletion record
   keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It reads each found workflow's started-from runs once
+The I-9 steps follow these links to find which runs to check. Other steps follow them only while
+a save is unresolved. Relay reads each found workflow's started-from runs once
 through the existing workflow index, and only the source, workflow and item of those runs. It never follows
 the batch of such another run, so people who only share a batch or document do not stop each other. Runs
 under the same batch parent stop each other only for
