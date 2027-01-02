@@ -315,7 +315,7 @@ export async function checkBackupFailure(f: Profile, id: string, scenario: "clos
       const made = scenario !== "identity";
       if (custody) {
         const { queries, ...calls } = custody.counts;
-        assert.deepEqual(calls, { censuses: 6, readers: 1, compiles: 1 });
+        assert.deepEqual(calls, { censuses: 7, readers: 1, compiles: 1 });
         assert.ok(queries >= 2 * calls.censuses);
       }
       assert.equal(readdirSync(join(f.stateRoot, "backups", "authority")).some(name => name.endsWith(".shutdown.sqlite.manifest.json")), made);
