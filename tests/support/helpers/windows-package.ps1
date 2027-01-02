@@ -32,12 +32,19 @@ $probe = {
     $install = Join-Path $local 'Programs\Relay'
     $data = Join-Path $local 'Relay'
     if ((Test-Path $install) -or (Test-Path $data)) { exit 12 }
-    $installer = Start-Process '.\Setup.exe' -ArgumentList '/S' -PassThru -Wait
+    $setupPath = Join-Path $PSScriptRoot 'Setup.exe'
+    foreach ($file in @($PSCommandPath, $setupPath)) {
+        [IO.File]::OpenRead($file).Dispose()
+        try { [IO.File]::Open($file, 'Open', 'Write', 'ReadWrite').Dispose() }
+        catch [UnauthorizedAccessException] { continue }
+        exit 19
+    }
+    $installer = Start-Process $setupPath -ArgumentList '/S' -WorkingDirectory $env:TEMP -PassThru -Wait
     if ($installer.ExitCode -ne 0) { exit 13 }
     $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object { $_.UninstallString -like "*$install\*" }
     if (@($entry).Count -ne 1) { exit 14 }
-    $app = Start-Process "$install\Relay.exe" -PassThru
+    $app = Start-Process "$install\Relay.exe" -WorkingDirectory $install -PassThru
     try {
         $log = "$data\electron\backend.log"
         $stage = 18
@@ -84,19 +91,35 @@ $password = ConvertTo-SecureString ('Aa1!' + [guid]::NewGuid().ToString('N')) -A
 $user = New-LocalUser -Name $name -Password $password
 try {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
-    $directory = New-Item -ItemType Directory -Path "$env:PUBLIC\$name"
+    $directory = New-Item -ItemType Directory -Path "$env:ProgramData\$name"
+    $acl = Get-Acl -LiteralPath $directory.FullName
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User, [Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    }
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'ReadAndExecute', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
+    [IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
     Copy-Item -LiteralPath $Setup -Destination "$directory\Setup.exe"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($probe.ToString()))
+    Set-Content -LiteralPath "$directory\probe.ps1" -Value $probe.ToString() -Encoding utf8
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
     $launch = @{
         FilePath = "$PSHOME\pwsh.exe"
         Credential = $credential
         LoadUserProfile = $true
+        UseNewEnvironment = $true
         WorkingDirectory = $directory.FullName
-        ArgumentList = @('-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded)
+        ArgumentList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', '.\probe.ps1')
     }
-    $result = Start-Process @launch -Wait -PassThru
-    if ($result.ExitCode -ne 0) { throw "Standard user Setup proof failed at stage $($result.ExitCode)" }
+    $command = '"{0}" {1}' -f $launch.FilePath, ($launch.ArgumentList -join ' ')
+    try {
+        if ($command.Length -ge 1024) { throw 'Setup probe exceeds the credentialed command line limit' }
+        $result = Start-Process @launch -Wait -PassThru
+        if ($result.ExitCode -ne 0) { throw "Standard user Setup proof failed at stage $($result.ExitCode)" }
+    } catch {
+        [Console]::Error.WriteLine("Setup probe command=$command length=$($command.Length) workingDirectory=$($launch.WorkingDirectory)")
+        [Console]::Error.WriteLine("user=$($credential.UserName) loadUserProfile=$($launch.LoadUserProfile) useNewEnvironment=$($launch.UseNewEnvironment)")
+        throw
+    }
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
         if (Test-Path "$root\Relay") { throw 'Unexpected machine installation' }
     }
