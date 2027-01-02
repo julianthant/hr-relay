@@ -6,9 +6,12 @@ import type { NotificationTarget } from "../../../../models/notifications/notifi
 import type { NotificationPublication } from "../../../runs/notifications/inbox.js";
 import type { DashboardStreamHubDeps } from "./dashboard-stream.js";
 import type { StreamRunPanels } from "./stream-run-panel.js";
-import type { InboxPosition } from "./stream-sync-rows.js";
+import type { InboxPosition, StreamSyncRows } from "./stream-sync-rows.js";
 import type { StreamSnapshots } from "./stream-snapshot.js";
-import { cursorNumber, type StreamOutbox, type StreamReplay, type PublicationEnvelope, type UnstampedChange, type UnstampedPublication } from "./stream-outbox.js";
+import {
+  cursorNumber, type OutboxEntry, type ProjectionCursor, type PublicationEnvelope, type RetainedEntry,
+  type StreamOutbox, type StreamReplay, type UnstampedChange, type UnstampedPublication,
+} from "./stream-outbox.js";
 
 type StreamArrival = NotificationArrival & { position?: InboxPosition };
 
@@ -20,7 +23,7 @@ interface ChangeSources {
   runPanels: StreamRunPanels;
 }
 
-export function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
+function publicationFor(publication: UnstampedPublication, day: string): PublicationEnvelope {
   const envelope = DashboardStreamEnvelopeSchema.parse({ ...publication, day });
   if (envelope.type !== "notification-publication") throw new Error("dashboard stream publication parsed as another envelope");
   return envelope;
@@ -31,6 +34,23 @@ export function unstampedChange(input: Omit<UnstampedChange, "type" | "topic">):
   if (envelope.type !== "change") throw new Error("dashboard stream change parsed as another envelope");
   const { after: _after, rows: _rows, ...change } = envelope;
   return Object.freeze(change);
+}
+
+export function replayHandoff(subscriber: StreamOutbox, resume: { presentedCursor: ProjectionCursor; replay: readonly RetainedEntry[] },
+  { projection, syncRows, runPanels }: Pick<ChangeSources, "projection" | "runPanels"> & { syncRows: StreamSyncRows }): void {
+  const { day } = subscriber;
+  const handoff: OutboxEntry[] = [{ kind: "ready", envelope: { type: "health", state: "live" } }];
+  for (const entry of resume.replay) {
+    if (entry.kind === "change" && (entry.day === day || entry.change.day?.operation === "advance-queue-revision")) {
+      handoff.push({ kind: "change", change: entry.change, rows: [], sync: [], reads: [] });
+    }
+    if (entry.kind === "publication") handoff.push({ kind: "ready", envelope: publicationFor(entry.publication, day) });
+  }
+  const change = () => unstampedChange({ cursor: projection.takeCursor(), position: projection.position() });
+  const { rows, sync } = syncRows.readFor([subscriber]);
+  handoff.push({ kind: "change", change: change(), rows, sync: [], reads: runPanels.readOne(subscriber) });
+  if (sync.length > 0) handoff.push({ kind: "change", change: change(), rows: [], sync, reads: [] });
+  subscriber.replay(resume.presentedCursor, handoff);
 }
 
 function subscribeModel(sources: ChangeSources, publications: Extract<DashboardStreamHubDeps["notificationPublications"], { resolve: unknown }>,

@@ -9,7 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
-| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
+| Linked saves before an external write, including I-9 saves reached through deleted Reruns | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Worker-claim admission for initial and retry fences | [`src/rules/write-safety/write-claim.ts`](../../src/rules/write-safety/write-claim.ts) |
@@ -99,7 +99,7 @@ The current SQL tables are `write_intents` and `write_attempts`. `migrations.ts`
 | `observed-present` | External work discovered without this automation crossing a fence; no attempt or confirmed submission history is created |
 | `attempting` | A durable fence exists for the current generation; an active owner blocks another fence, and a lost owner requires recovery |
 | `committed` | Validated proof and durable settlement exist; ordinary execution reuses them without another click |
-| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation |
+| `retryable` | Contract-valid negative recovery evidence or an authenticated confirmed-absent resolution permits a fresh generation unless the step declares `onAbsence: "stay-parked"` |
 | `parked` | An attempted write needs operator resolution; ordinary execution refuses another fence |
 
 The row's `version` supports compare-and-swap. Re-fencing `retryable` increments both generation and version and creates a distinct attempt. It does not delete history. A resolved intent can keep a `parked` attempt, because the operator's answer settles the intent and never rewrites the attempt. A workflow attempt ordinal and an intent generation are different identities.
@@ -338,7 +338,7 @@ when probe, note drain or activity-end persistence also fails. It cannot become 
 
 `captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write` and builds a cancelled-save proof. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
 
-`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
+`settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. When a new Start carries a completed step whose facts now derive another key, it checks linked earlier saves first, so an open one is named as the reason. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
 ## Dry runs
 
@@ -532,8 +532,9 @@ resolution evidence for a write. The parked-write commands retain that authority
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
 Rerun leaves the original intent and attempt intact. The new run can read. Before the first
 external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
-`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
-stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
+`src/backend/storage/sqlite/earlier-save.ts` checks attempting and parked saves. For either I-9 step,
+it looks up open saves by linked run, including earlier retryable saves. Relay stops with
+`EARLIER_SAVE_UNRESOLVED` when a blocking save belongs to:
 
 - another run of the same workflow and item
 - a run in the new run's Rerun source chain, including batch parents and their sources
@@ -545,8 +546,10 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
   the new run and for the run with the save. A deleted run counts too, because its deletion record
   keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It reads each found workflow's started-from runs once
-through the existing workflow index, and only the source, workflow and item of those runs. It never follows
+The I-9 steps follow these links to find which runs to check. Other steps follow them only while
+a save is unresolved. Relay reads the source, workflow and item of live successors once per workflow.
+For I-9 it also checks deletion records with a source run in that workflow, so deleting a Rerun
+cannot hide its save or a later save on the corrected item. Relay never follows
 the batch of such another run, so people who only share a batch or document do not stop each other. Runs
 under the same batch parent stop each other only for
 the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass
@@ -618,7 +621,7 @@ The check retains its actual registered task callback across task deadlines and 
 `createWriteResolutionExecutor` provides two arms:
 
 - `recheck-write` records an audited request on the parked intent and queues the same run at its transaction node. The lifecycle continuation requires that exact command and node. It stamps the run with the time of the answer, so the stored run matches the audited one. The worker performs a read-only check before prepare, staging, fencing, or clicking. It uses the idempotency probe by default and the saved-effect verifier for PayPath or an exact termination transaction. For a Saved answer, attributed present proof settles the intent with `proofSource: "recovery-probe"` and a confirmed match settles it with `proofSource: "operator-attestation"`. Settlement writes the checkpoint and confirmation history atomically, and continues the run. Absent, ambiguous, unknown, throwing, or invalid proof clears the request and returns the run to `parked-write` with a renewed code, message, and time. This path never authorizes retry, including contracts with stabilized negative recovery.
-- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. It rebuilds and compares the prepare input in the same way. A substituted, missing or changed prerequisite keeps the write parked without a read. Earlier saves, child runs and gate results of the run are read from their recorded evidence and never repeated. Only a read runs again: when it is `always-rerun`, when its record is too old, or when it uses a result that was read again. A later branch or condition must still give the recorded choice, and the original output must still produce the same commit input. A read that fails keeps the write parked and asks the operator to try again. Missing, damaged or changed evidence keeps it parked and names the system in which to finish the record. A direct branch or child-run prerequisite cannot be rebuilt, so that write also stays parked. Fresh absence for the exact key permits the build that queued the run to prepare, observe and fence a new generation. The absence settlement and the new fence commit in one transaction. If the new save cannot start before that fence, the write stays parked with its original attempt and accepts another answer. After a pause, the resumed run reads the target again. After a Relay update, absence keeps the write parked. An inconclusive read keeps the write parked.
+- When the contract allows absence recovery, `resolve-write-absent` records the operator's request and keeps the original intent parked while the worker reads the target. Proof attributed to the original attempt settles the original generation. An unattributed match keeps it parked. Before the read, the worker rebuilds the commit input from the checkpoints the original attempt had recorded at its fence and compares it with the current input. It rebuilds and compares the prepare input in the same way. A substituted, missing or changed prerequisite keeps the write parked without a read. Earlier saves, child runs and gate results of the run are read from their recorded evidence and never repeated. Only a read runs again: when it is `always-rerun`, when its record is too old, or when it uses a result that was read again. A later branch or condition must still give the recorded choice, and the original output must still produce the same commit input. A read that fails keeps the write parked and asks the operator to try again. Missing, damaged or changed evidence keeps it parked and names the system in which to finish the record. A direct branch or child-run prerequisite cannot be rebuilt, so that write also stays parked. Unless the step declares `onAbsence: "stay-parked"`, fresh absence for the exact key permits the build that queued the run to prepare, observe and fence a new generation. The absence settlement and the new fence commit in one transaction. If the new save cannot start before that fence, the write stays parked with its original attempt and accepts another answer. After a pause, the resumed run reads the target again. After a Relay update, absence keeps the write parked. An inconclusive read keeps the write parked.
 
 A commit with `writeSafety.idempotency.recoveryAbsence.kind` set to `unprovable` can use an empty form
 to start its first attempt. Once a write has been attempted, the same form cannot prove that it failed.
@@ -629,8 +632,12 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
 build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
-Not saved choice for it. Both UCPath hire steps declare it, because
-a transaction list without the hire does not prove that the first Submit failed.
+Not saved choice for it. Both UCPath hire steps, the I-9 profile save and the remote I-9 record
+submission declare it. An empty search cannot prove that the first save failed.
+
+Before either I-9 save, Relay also checks for an earlier I-9 save or hire that an operator
+marked absent in an older build. The same item and Rerun checks apply even if a corrected name
+changes the profile key. Relay repeats the check inside the fence transaction.
 
 `ucpath/create-hire` has a `oneOpenWrite` policy for hires of the same person. The same write key is never
 submitted again, also after an acknowledged repeat warning. Another hire save of the person refuses Submit:

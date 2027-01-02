@@ -13,8 +13,8 @@ import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
 import { definitions, laneGate, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, ReplySchema,
   type LaneReadDefinition, type LaneReadMessage, type LaneReply, type LaneRequest, type ReadPosition } from "./dashboard-read-protocol.js";
 import { DashboardCheckpointHost, type WAL_CHECKPOINT_DEFAULTS, type WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
-import { createModelConnection, type RunViewWarmer } from "./read-model/model-connection.js";
-import type { ReadModel } from "./read-model/read-model.js";
+import { dashboardModelEvents } from "./dashboard-model-events.js";
+import type { RunViewWarmer } from "./read-model/model-connection.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
 export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, RequestSchema } from "./dashboard-read-protocol.js";
@@ -24,7 +24,6 @@ const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;
 const LANE_RESTART_LIMIT = 3;
 export { WAL_CHECKPOINT_DEFAULTS } from "./dashboard-read-checkpoint-host.js";
 export type { WalCheckpointAttempt } from "./dashboard-read-checkpoint-host.js";
-
 export interface DashboardReadReply {
   readonly body: string;
   readonly position: ReadPosition;
@@ -41,7 +40,8 @@ export interface DashboardReadOptions {
 
 export interface DashboardReadLanes extends Partial<RunViewWarmer> {
   readonly ready: Promise<void>;
-  readonly model?: ReadModel;
+  readonly model?: ReturnType<typeof dashboardModelEvents>["readModel"];
+  readonly onModelFrame?: ReturnType<typeof dashboardModelEvents>["onModelFrame"];
   refreshModel?(): void;
   read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options?: DashboardReadOptions): Promise<DashboardReadReply>;
   status(): Readonly<{ walPeakBytes: number; checkpoints: readonly WalCheckpointAttempt[]; restarts: number; retryPending: boolean; bootMs: readonly number[] }>;
@@ -91,7 +91,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   const starts = new Map(names.map(name => [name, prepareReadLaneStart(owner, database, name)] as const));
   const navigationStart = starts.get("navigation");
   if (navigationStart === undefined) throw new Error("read-lane-navigation-required");
-  const model = names.includes("model") ? createModelConnection() : undefined;
+  const model = names.includes("model") ? dashboardModelEvents() : undefined;
   const gate = new Int32Array(new SharedArrayBuffer((GATE_LENGTH - Number(model === undefined)) * Int32Array.BYTES_PER_ELEMENT));
   const slots = new Map<string, LaneReadRequest>();
   const lanes = new Map<ReadLaneName, Lane>();
@@ -338,7 +338,7 @@ export function createDashboardReadHost(input: Readonly<{ admission: RuntimeAdmi
   ready.catch(() => {});
   return Object.freeze({
     ready,
-    ...(model === undefined ? {} : { model: model.readModel, refreshModel: () => model.tick(), warmRunViews: model.warmRunViews }),
+    ...(model === undefined ? {} : { model: model.readModel, onModelFrame: model.onModelFrame, refreshModel: () => model.tick(), warmRunViews: model.warmRunViews }),
     read<Args>(definition: LaneReadDefinition<Args, unknown>, args: Args, options: DashboardReadOptions = {}): Promise<DashboardReadReply> {
       if (closing) return Promise.reject(new ReadLaneClosedError());
       const registered = definitions.get(definition.id);

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { panelSelection } from "../../../runs/queries/run-detail/model-bodies.js";
 import { DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type StreamRow } from "../../../../models/dashboard/subscription.js";
 import type { RunId } from "../../../../rules/identity/ids.js";
 import { queueRowBasis, type QueuePatchBasis } from "../../../runs/projections/run-queue-projection.js";
@@ -34,6 +35,7 @@ export class StreamDelivery {
   cursor: ProjectionCursor;
   readonly held = new Set<OutboxEntry>();
   hasRunPanel = false;
+  #panelSelection = 0;
   readonly #syncRows = new Map<SyncRowModel, StreamRow>();
   #handedBasis: QueuePatchBasis | undefined;
 
@@ -59,6 +61,7 @@ export class StreamDelivery {
     this.clearRows();
     this.#handedBasis = undefined;
     this.hasRunPanel = false;
+    this.#panelSelection = 0;
   }
 
   handOut(entry: OutboxEntry, owner: StreamOutbox, noteSyncRow: (owner: StreamOutbox, row: Exclude<StreamRow, RunPanelRow>) => void): DashboardStreamEnvelope {
@@ -74,9 +77,14 @@ export class StreamDelivery {
     const rows = [...entry.rows, ...entry.sync.map(read => {
       if (read.row === undefined) throw new Error("dashboard stream handed out a sync row before its read answered");
       return read.row;
-    }), ...entry.reads.map(read => {
+    }), ...entry.reads.flatMap(read => {
       if (read.row === undefined) throw new Error(`dashboard stream handed out ${read.key} without its row`);
-      return read.row;
+      const selected = panelSelection(read.controller.signal);
+      if (selected !== undefined) {
+        if (selected < this.#panelSelection) return [];
+        if (read.row.value.state === "available") this.#panelSelection = selected;
+      }
+      return [read.row];
     })].filter(row => {
       if (row.model === "run-panel") {
         this.hasRunPanel = row.value.state === "available" && row.value.logsPosition !== undefined;

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { GateResultRecordSchema } from "../../../../src/models/workflow/gates.js";
 import { CHANGE_LOG_TABLE } from "../../../../src/models/config/authority.js";
 import { ProfileDatabaseBindingSchema } from "../../../../src/models/profiles/profile.js";
@@ -16,6 +17,7 @@ import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.j
 import { startOwnedChild } from "../owned-child.js";
 import { beforeDeadline } from "../owned-child-deadline.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
+import { onboardingControls } from "../onboarding-journey-sessions.js";
 import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
 import { editStoredProof } from "./stored-proof-edit.js";
 
@@ -142,6 +144,22 @@ function storedRows(path: string) {
   };
 }
 
+function restoreEarlierAbsence(path: string, writeIntentId: string) {
+  using store = new DatabaseSync(path, { timeout: 5000 });
+  const payload = store.prepare("SELECT payload_json FROM write_intents WHERE id=?").get(writeIntentId)?.payload_json;
+  assert.ok(typeof payload === "string");
+  const parked = WriteIntentRecordSchema.parse(JSON.parse(payload));
+  assert.ok(parked.status === "parked" && parked.recheck === undefined);
+  const { parkedCode: _code, message: _message, authorityReason: _reason, ...base } = parked;
+  const retryable = WriteIntentRecordSchema.parse({ ...base, status: "retryable", resolvedAt: parked.updatedAt,
+    settlement: { state: "operator-confirmed-absent", writeIntentId, generation: parked.generation, operator: "local-operator", confirmedAt: parked.updatedAt } });
+  editStoredProof(store, undefined, "UPDATE write_intents SET status='retryable', payload_json=? WHERE id=? AND status='parked'", [JSON.stringify(retryable), writeIntentId]);
+  return () => {
+    using db = new DatabaseSync(path, { timeout: 5000 });
+    editStoredProof(db, undefined, "UPDATE write_intents SET status='parked', payload_json=?, updated_at=? WHERE id=? AND status='retryable'", [payload, parked.updatedAt, writeIntentId]);
+  };
+}
+
 function journeyLoader(controls: string, workflowFixture?: "synthetic-onboarding"): string {
   const loader = testProcessImport();
   if (workflowFixture === undefined) return loader;
@@ -222,11 +240,16 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }));
   let running = await launch();
   const failure = join(controls, "fail-ucpath");
-  return { ...running.session, setAssistantCatalog, contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { ...running.session, setAssistantCatalog, onboarding: onboardingControls(controls), contact: contactControls(controls),
+    stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     restart: async (mode?: "crash") => {
       await running.close(mode);
       running = await launch();
       return running.session;
+    },
+    restoreEarlierAbsence(writeIntentId: string, when: "queued" | "now") {
+      if (when === "queued") writeFileSync(join(controls, "queued-absence"), writeIntentId);
+      else cleanups.push(restoreEarlierAbsence(profile.path, writeIntentId));
     },
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");

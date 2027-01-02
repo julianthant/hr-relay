@@ -106,10 +106,13 @@ async function withMeasureAuthority<Value>(workspace: string, mode: "shared" | "
 async function measureCounts(openAuthority: () => StorageDatabase, admission: RuntimeAdmission) {
   const { createDashboardReadHost } = await import("../../src/backend/storage/sqlite/dashboard-read-host.js");
   using database = openAuthority();
-  const lanes = createDashboardReadHost({ database, admission, clock: systemClock, lanes: ["navigation", "model"] });
+  const lanes = createDashboardReadHost({ database, admission, clock: systemClock, lanes: ["navigation", "model"],
+    entry: new URL("../../src/backend/app/composition/dashboard/read-lane-entry.js", import.meta.url) });
   try {
     if (lanes.model === undefined) throw new Error("read-lanes-model-missing");
-    return await measureKeylessInvalidations(database, lanes.model, admission);
+    const counts = await measureKeylessInvalidations(database, lanes.model, admission);
+    const { measureStreamUpdates } = await import("./read-lanes-stream.js");
+    return { ...counts, streamUpdates: await measureStreamUpdates(database, lanes, admission.stateRoot) };
   } finally { await lanes.close(); }
 }
 

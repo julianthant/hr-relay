@@ -86,7 +86,7 @@ try {
     };
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
-      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
+      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver(),
         ...(args[0] === "i9-check-start" ? { i9: () => ({ ...createDeterministicI9Driver({
           lookup: { i9Status: "not-found", signerName: "" }, now: systemClock.now().toISOString(),

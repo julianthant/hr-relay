@@ -392,7 +392,6 @@
     "src/backend/transports/http/routes/queue-types.ts": 1,
     "src/backend/transports/http/routes/verified-byte-response.ts": 1,
     "src/backend/transports/http/static-bundle.ts": 1,
-    "src/backend/transports/http/subscriptions/dashboard-stream.ts": 1,
     "src/dashboard/app/commands/bulk-dispatch.ts": 1,
     "src/dashboard/app/workflow-sources.ts": 1,
     "src/dashboard/client/commands.ts": 5,
