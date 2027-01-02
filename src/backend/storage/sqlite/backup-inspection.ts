@@ -11,7 +11,8 @@ import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { createPrivateDirectory, privatePathRejects } from "../private-path.js";
 import { fileStatus } from "../file-identity.js";
-import { LOG_DATABASE_NAMES } from "../events/log-mutations.js";
+import { systemClock } from "../../../rules/time/clock.js";
+import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { authoritySourceDatabaseIdentity } from "./database-identity.js";
 import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, readonlyAuthorityCopyPrefix, readonlyAuthorityImage, withAuthorityDatabaseReadOnly } from "./readonly-authority-snapshot.js";
@@ -107,9 +108,12 @@ export function withVerifiedBackupTimeline<T>(backupPath: string, logs: LogDiges
 export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePath: string): string {
   const context = requireRuntimeAdmission(admission).readInstallationContext();
   if (context === undefined) throw new Error("authority-backup-upgrade-destination-unbound");
+  return scratchRoot([applicationDataWorkspace(undefined, "production"), context.workspace, admission.stateRoot,
+    admission.artifactRoot, dirname(sourcePath)]);
+}
+
+function scratchRoot(protectedRoots: readonly string[]) {
   const root = realpathSync(tmpdir());
-  const protectedRoots = [applicationDataWorkspace(undefined, "production"), context.workspace, admission.stateRoot,
-    admission.artifactRoot, dirname(sourcePath)];
   if (protectedRoots.some(path => {
     const offset = relative(existsSync(path) ? realpathSync(path) : path, root);
     return !isAbsolute(offset) && offset.split(sep)[0] !== "..";
@@ -117,15 +121,30 @@ export function isolatedBackupScratchRoot(admission: RuntimeAdmission, sourcePat
   return root;
 }
 
-export function withUpgradedBackupCopy<T>(admission: RuntimeAdmission, source: DatabaseSync, version: number,
+export { withAdmittedBackupCopy as withUpgradedBackupCopy };
+
+function withAdmittedBackupCopy<T>(admission: RuntimeAdmission, source: DatabaseSync, version: number,
   binding: ProfileDatabaseBinding, now: string, read: (database: DatabaseSync, adoptedTimelineLog?: string) => T): T {
+  return withUpgradedBackupCopy(source, { version, binding, now }, path => isolatedBackupScratchRoot(admission, path), read);
+}
+
+export function assertReleaseUpgrade(source: DatabaseSync, workspace: string, binding: ProfileDatabaseBinding): void {
+  withUpgradedBackupCopy(source, { version: 30, binding, now: systemClock.now().toISOString() }, path => {
+    const root = dirname(path);
+    if (PROFILE_LOG_FILES.some(name => fileStatus(join(root, name), true) !== undefined)) throw new Error("release-unexpected-profile-logs");
+    return scratchRoot([workspace, root]);
+  }, () => undefined);
+}
+
+function withUpgradedBackupCopy<T>(source: DatabaseSync, { version, binding, now }: { version: number; binding: ProfileDatabaseBinding; now: string },
+  selectRoot: (path: string) => string, read: (database: DatabaseSync, adoptedTimelineLog?: string) => T): T {
   const image = readonlyAuthorityImage(source);
   const sourcePath = source.location();
   if (image === undefined || sourcePath === null || resolve(sourcePath) === image.path) throw new Error("authority-backup-snapshot-required");
   if (!isUpgradeableAuthoritySchemaVersion(version) || source.prepare("PRAGMA user_version").get()?.user_version !== version) {
     throw new Error("authority-backup-upgrade-source-schema-mismatch");
   }
-  const root = isolatedBackupScratchRoot(admission, image.path);
+  const root = selectRoot(image.path);
   const directory = { path: join(root, `${readonlyAuthorityCopyPrefix}${String(process.pid)}-import-${randomUUID()}`) };
   createPrivateDirectory(directory.path, { mode: 0o700 });
   let database: DatabaseSync | undefined;
