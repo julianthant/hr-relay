@@ -4,14 +4,14 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
-import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
+import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
-import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
+import { AssistantM1ConversationWireSchema, type AssistantStageResult, type AssistantTurnOperation } from '../../../../src/models/dashboard/assistant.js';
 import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
@@ -47,12 +47,13 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const queued = vi.fn<Enqueue>(enqueue);
   const chat = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter);
+  let authority = 'profile';
   chat.draft.retain({ text: 'Check these', files });
   const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
   function Harness({ away }: { away: boolean }) {
     const session = away ? other : chat;
     const { draft, conversationPort } = session;
-    const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
+    const served = useAssistantController(client, authority, { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
       ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
       stageAttachment: ({ name }) => {
@@ -74,7 +75,8 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, render };
+  const changeAuthority = () => { authority = 'changed'; return show(false); };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change, chat, render, changeAuthority };
 }
 
 function fileStatus(removeButton: HTMLButtonElement) {
@@ -466,9 +468,9 @@ it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted 
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 
-async function sendHeldSpreadsheet() {
+async function sendHeldSpreadsheet(enqueue?: Enqueue) {
   const gate = Promise.withResolvers<void>();
-  const panel = await mountPanel(stagedUpload, () => gate.promise, null,
+  const panel = await mountPanel(stagedUpload, enqueue ?? (() => gate.promise), null,
     [{ id: 'roster', name: 'Roster.csv', status: 'Updated', stage: { state: 'spreadsheet' } }]);
   await panel.press('Send message');
   expect(panel.queued).toHaveBeenCalledTimes(1);
@@ -510,6 +512,68 @@ it.each([
   expect(spreadsheets()).toEqual(kept);
   expect(title()).toBe('Roster check');
   expect(panel.toast).not.toHaveBeenCalled();
+});
+
+it.each(['open', 'changed authority', 'closed'])('retains only a matching late receipt in the original chat (%s)', async mode => {
+  const id = crypto.randomUUID();
+  let messageId: string | undefined;
+  const write = vi.fn(async (operation: AssistantTurnOperation) => {
+    assert.ok(operation.operation === 'enqueue');
+    messageId = operation.request.messageId;
+    throw new Error('Lost response');
+  });
+  let receipt: string | undefined;
+  const controller = createAssistantController({ ...client, assistantChangeTurn: write, async assistantConversation() {
+    if (!receipt) throw new Error('Read unavailable');
+    return AssistantM1ConversationWireSchema.parse({ id, title: 'Roster check', revision: 2, draft: '', composer: '',
+      importTotal: 0, importNotice: null, sessions: [], messages: [], turnQueue: { revision: 2, activeId: null,
+        items: [{ ...row, message: 'Check these', messageId: receipt }] } });
+  } }, { authority: 'profile' }, {
+    conversationId: id, revision: () => 1, read: () => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' },
+      turnQueue: { revision: 1, activeId: null, items: [] } }), observe: () => true,
+    retain: vi.fn(), receipt: vi.fn(), local: vi.fn(), refresh: vi.fn(), outcome: vi.fn(), unsaved: vi.fn(),
+  });
+  const { panel, spreadsheets, title } = await sendHeldSpreadsheet(controller.enqueue);
+  const refresh = () => act(async () => { await controller.refreshQueue(new AbortController().signal); });
+  assert.ok(messageId);
+  expect(controller.unresolved()?.operation.request.messageId).toBe(messageId);
+  expect(panel.host.textContent).toContain('It is unclear whether this finished');
+  receipt = row.messageId;
+  await refresh();
+  expect(panel.chat.draft.read().files).toHaveLength(1);
+  expect(spreadsheets()).toEqual([]);
+  if (mode === 'changed authority') await panel.changeAuthority();
+  if (mode === 'closed') await panel.show(true);
+  receipt = messageId;
+  await refresh();
+  await refresh();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(panel.chat.draft.read().files).toEqual([]);
+  expect(panel.host.textContent).not.toContain('It is unclear whether this finished');
+  const kept = mode === 'open' ? ['Roster.csv'] : [];
+  expect(spreadsheets()).toEqual(kept);
+  await panel.show(true);
+  expect(spreadsheets()).toEqual([]);
+  expect(title()).toBe('New chat');
+  await panel.show(false);
+  expect(spreadsheets()).toEqual(kept);
+  expect(title()).toBe('Roster check');
+});
+
+it('leaves the file in the draft when a change of authority stops dispatch', async () => {
+  const { release, upload } = heldUpload();
+  const panel = await mountPanel(upload, async () => undefined, null, [ready('report.pdf')]);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.uploaded).toEqual(['report.pdf']));
+  await panel.changeAuthority();
+  await release();
+  expect(panel.queued).not.toHaveBeenCalled();
+  expect(panel.chat.draft.read().files).toHaveLength(1);
+  expect(panel.chat.conversationPort.initial().files).toEqual([]);
+  await panel.show(true);
+  await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
+  expect(panel.button('Remove attachment report.pdf')).toBeDefined();
 });
 
 it('keeps a later file reading across confirmation and a chat switch', async () => {
