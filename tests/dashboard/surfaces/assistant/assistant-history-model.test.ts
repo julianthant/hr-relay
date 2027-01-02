@@ -366,6 +366,7 @@ it('keeps a newer title and choice that arrive while a reload waits for a conver
   const reloading = reload(store);
   await vi.waitFor(() => assert.equal(assistantConversation.mock.calls.length, 1));
   observe(store, await rename('Newest title'));
+  assert.ok(observe(store, await client.assistantConversation(other)));
   store.view = { ...store.view, selectedId: other };
   arrival.resolve(older);
   await reloading;

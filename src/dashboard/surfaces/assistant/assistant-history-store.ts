@@ -8,7 +8,7 @@ import { readWithDeadline } from '../../client/read-deadline.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { DraftEntry } from './assistant-history-drafts.js';
 import { rememberDetail, rememberSummaries, type ShownEdit } from './assistant-history-edit-evidence.js';
-import { latestSummaries, selectionAfter } from './assistant-history-summaries.js';
+import { latestSummaries, readListedChats, selectionAfter } from './assistant-history-summaries.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -136,18 +136,15 @@ async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal)
   signal.throwIfAborted();
   let list = await readServedList(store, signal);
   signal.throwIfAborted();
-  const { chats } = list, before = store.view.selectedId;
-  const open = selectionAfter(store, list, before) ?? chats[0]?.id;
-  const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
-  const started = store.detailVersion;
-  const loaded = await Promise.all(wanted.map(({ id }) => readServedChat(store, id, signal)));
+  const before = store.view.selectedId, started = store.detailVersion;
+  const request = { all, before, read: (id: string) => readServedChat(store, id, signal) };
+  let loaded = await readListedChats(store, list, request);
   signal.throwIfAborted();
-  if (loaded.some(({ id, revision }, index) => id !== wanted[index].id || revision < wanted[index].revision)) {
-    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  }
   let rows = latestSummaries(store, list, loaded);
   if (rows === undefined) {
     list = await readServedList(store, signal);
+    signal.throwIfAborted();
+    loaded = await readListedChats(store, list, request, loaded);
     signal.throwIfAborted();
     rows = latestSummaries(store, list, loaded);
     if (rows === undefined) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
