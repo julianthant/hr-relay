@@ -83,7 +83,18 @@ function claimQueued(h: Harness, lifecycle: RunRecordService, queued: RunRecord)
   return contextFor(run, claim);
 }
 
-async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheckpointRecord, reference?: "node" | "digest" | "none" | "repeat") {
+function rerunSource(h: Harness, source: RunRecord, repeat: boolean) {
+  const intent = h.database.authority.writeIntents.listByRun(source.envelope.runId)[0];
+  assert.ok(intent);
+  return SourceBoundRunSchema.parse({ source: { runId: source.envelope.runId, expectedVersion: source.version,
+    intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
+    warnings: repeat ? [{ nodeId: WRITE_FIXTURE_NODE_ID, taskId: WriteFixtureCommit.id, system: "ucpath",
+      businessKeyDigest: WRITE_FIXTURE_KEY_DIGEST, writeIntentId: intent.writeIntentId, evidenceDigest: repeatEvidenceDigest(intent) }] : [],
+    ...(repeat ? { acknowledgment: "a".repeat(64) } : {}),
+    warningDigest: "a".repeat(64), confirmationCommandId: randomUUID() });
+}
+
+async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheckpointRecord, reference?: "node" | "digest" | "none" | "repeat" | "start") {
   const h = await harness();
   const held = claimRunning(h.database, h.clock, writeFixtureQueuedRun({ itemId: deriveItemId(WRITE_FIXTURE_WORKFLOW_ID, matchKey) }));
   h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
@@ -95,13 +106,7 @@ async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheck
   const lifecycle = new RunRecordService({
     resolveDescriptor: id => id === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
     database: h.database, clock: h.clock, ids: sequentialIdFactory("f"), publishQueued: () => {} });
-  const intent = h.database.authority.writeIntents.listByRun(source.envelope.runId)[0]; assert.ok(intent);
-  const sourceBound = SourceBoundRunSchema.parse({ source: { runId: source.envelope.runId, expectedVersion: source.version,
-    intent: "rerun", selectedStepKeys: [WRITE_FIXTURE_NODE_ID] },
-    warnings: reference === "repeat" ? [{ nodeId: WRITE_FIXTURE_NODE_ID, taskId: WriteFixtureCommit.id, system: "ucpath",
-      businessKeyDigest: WRITE_FIXTURE_KEY_DIGEST, writeIntentId: intent.writeIntentId, evidenceDigest: repeatEvidenceDigest(intent) }] : [],
-    ...(reference === "repeat" ? { acknowledgment: "a".repeat(64) } : {}),
-    warningDigest: "a".repeat(64), confirmationCommandId: randomUUID() });
+  const sourceBound = rerunSource(h, source, reference === "repeat");
   function issue(from: RunRecord, retain = reference !== "none" && reference !== "repeat") {
     const captured = captureRunContinuation(h.database.authority, from);
     const continuation = { ...captured, checkpoints: captured.checkpoints.map(row => row.nodeId !== WRITE_FIXTURE_NODE_ID || row.runId !== source.envelope.runId ? row : {
@@ -114,8 +119,8 @@ async function fixture(changeCheckpoint?: (row: RunCheckpointRecord) => RunCheck
       configSnapshotId: from.envelope.configSnapshotId, resolvedInstance: from.envelope.resolvedInstance,
       priority: from.envelope.priority, shape: from.envelope.shape, dryRun: false,
       ...(from.envelope.browserMode === undefined ? {} : { browserMode: from.envelope.browserMode }),
-      input: from.input, retryOf: from.envelope.runId, sourceBound,
-      ...(retain ? { continuation } : {}), runtimeConfig: selectRunRuntime(h.database.authority) }));
+      input: from.input, ...(reference === "start" ? {} : { retryOf: from.envelope.runId, sourceBound }),
+      ...(retain && reference !== "start" ? { continuation } : {}), runtimeConfig: selectRunRuntime(h.database.authority) }));
   }
   const context = claimQueued(h, lifecycle, issue(source));
   const authority = h.database.authority;
@@ -290,6 +295,25 @@ describe("authenticated completed transaction continuation", () => {
     } };
     await assert.rejects(f.execute(repositories), source === "returned" ? /disagrees with its confirmation publication/
       : /confirmation publication must preserve the complete committed outcome/);
+    assert.deepEqual(effects(f.h), before);
+  });
+
+  it("reports a linked open save when a new Start derives a different key for a completed step", async () => {
+    const f = await fixture(undefined, "start");
+    const before = effects(f.h);
+    const committed = before.intents[0];
+    assert.ok(committed?.status === "committed");
+    const { completionProof: _proof, confirmedAt: _confirmedAt, ...identity } = committed;
+    const key = "10899998|fixture-termination";
+    const parked = WriteIntentRecordSchema.parse({ ...identity, writeIntentId: randomUUID(), currentAttemptId: randomUUID(),
+      idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
+      status: "parked", parkedCode: "unknown", message: "Synthetic later save",
+      authorityReason: deriveWriteAuthorityReason("recovery-probe-unknown", "probe", "synthetic") });
+    const node = { ...f.context.node, onAbsence: "stay-parked" as const, commit: { ...f.context.node.commit, bind: () => ({ eid: "10899999" }) } };
+    assert.equal(readRunCheckpoint(f.repositories, f.context.run.envelope, node.id)?.runId, f.source.envelope.runId);
+    const writeIntents = { ...f.repositories.writeIntents, listOpenByRun: (id: string) => id === f.source.envelope.runId ? [parked] : [] };
+    await assert.rejects(f.execute({ ...f.repositories, writeIntents }, { ...f.context, node }),
+      { code: "EARLIER_SAVE_UNRESOLVED", earlierWriteIntentId: parked.writeIntentId });
     assert.deepEqual(effects(f.h), before);
   });
 

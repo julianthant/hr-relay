@@ -10,10 +10,10 @@ import { canonicalJsonStringify, JsonValueSchema } from "../../../../rules/valid
 import { TransactionOutcomeSchema, type TransactionOutcome, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
 import { refuseStoppedRun } from "../../../runs/lifecycle/run-record-service.js";
-import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { checksRetryableSaves, readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
 import { TRANSACTION_OUTCOME_SCHEMA_HASH } from "./write-commit.js";
-import type { WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
 type ReuseDeps = { readonly authority: Pick<WriteSequencerDependencies["authority"], "authority" | "runLifecycle"> };
@@ -95,12 +95,14 @@ function ownsCheckpoint({ stored, envelope }: CheckpointReplayInput) {
     && reference.attempt === stored.attempt && reference.claimGeneration === stored.claimGeneration) === true;
 }
 
-function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput) {
+function checkpointIntent(deps: ReuseDeps, input: CheckpointReplayInput) {
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
   const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
+  const owned = ownsCheckpoint(input);
   if (durable === undefined) {
+    if (!owned && !context.dryRun && checksRetryableSaves(context.node)) requireEarlierSavesSettled(deps.authority.authority, context);
     throw new Error(
       `transaction node "${context.node.id}" holds a completed settlement, but the fresh facts derive ${reference}, `
       + "which names no permanent write intent; refusing to relabel a completed external write as the consequence "
@@ -114,7 +116,12 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "recovery-probe path under its own run and is never reused as this node's settlement",
     );
   }
-  const owned = ownsCheckpoint(input);
+  return { durable, owned, reference };
+}
+
+function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput) {
+  const { commitContract, stored, context } = input;
+  const { durable, owned, reference } = checkpointIntent(deps, input);
   const decode = () => TransactionOutcomeSchema.parse(stored.output.value);
   const outcome = owned ? decode() : readEarlierSave(commitContract.id, decode, durable.writeIntentId);
   const durableProof = durable.status === "committed" ? durable.completionProof : durable.observedProof;

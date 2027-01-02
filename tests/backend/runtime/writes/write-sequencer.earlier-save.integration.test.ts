@@ -17,6 +17,7 @@ import { UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { WRITE_FIXTURE_MOVED_EID, writeFixtureDescriptorWithMovedKeySameContract, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { withDamagedSave } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
@@ -27,7 +28,6 @@ afterEach(cleanup);
 const workers = createParkedWriteRoundTripTestWorld();
 afterEach(workers.cleanup);
 type World = Awaited<ReturnType<typeof harness>>;
-
 function hire(effectiveDate: string) {
   return ucpathHireKey(UcpathHireQuerySchema.parse({ mode: "new-hire", expectedName: "Fixture Hire", emplId: null,
     employee: { ...OnboardingReadHirePlan.example.employee, effectiveDate } }));
@@ -301,11 +301,11 @@ it.each(["attempting", "parked", "retryable", "owner"])("ignores a damaged %s sa
   const { run } = claimRunning(h.database, h.clock, queuedRun());
   const id = fenceSave(h, run, "damaged-save");
   using raw = new DatabaseSync(h.authorityPath);
-  if (status === "owner") assert.equal(raw.prepare("UPDATE write_intents SET run_id=NULL WHERE id=?").run(id).changes, 1);
-  else assert.equal(raw.prepare("UPDATE write_intents SET status=?, payload_json='{}' WHERE id=?").run(status, id).changes, 1);
-  const onboarding = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: randomUUID(), workflow: "onboarding" } });
-  assert.equal(checkEarlierSaves(h.database.authority, onboarding, () => true).state, "clear");
-  assert.throws(() => checkEarlierSaves(h.database.authority, rerun(run), () => true), /Recorded save could not be read/u);
+  withDamagedSave(raw, id, status, () => {
+    const onboarding = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: randomUUID(), workflow: "onboarding" } });
+    assert.equal(checkEarlierSaves(h.database.authority, onboarding, () => true).state, "clear");
+    assert.throws(() => checkEarlierSaves(h.database.authority, rerun(run), () => true), /Recorded save could not be read/u);
+  });
 });
 
 it("lets a save proceed when an unrelated run of the same workflow is damaged", async () => {

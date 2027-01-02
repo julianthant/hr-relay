@@ -15,7 +15,7 @@ import type { AuthorityRepositories } from "../../../storage/sqlite/authority-re
 import { checkEarlierSaves, type EarlierSaveRepositories } from "../../../storage/sqlite/earlier-save.js";
 import { RunContinuationRefusedError } from "../../../storage/sqlite/run-continuation.js";
 import type { AtomicWriteCommitReport, SequencedWriteCommitStep } from "../../../storage/sqlite/write-commit-contracts.js";
-import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { checksRetryableSaves, readEarlierSave, unresolvedEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
@@ -79,14 +79,11 @@ export interface WriteSequencerDependencies {
 
 export function requireEarlierSavesSettled(repositories: EarlierSaveRepositories, { run, node, descriptor }: WriteSequencerContext): void {
   const taskId = node.commit.uses.id;
-  const checkRetries = node.onAbsence === "stay-parked" && node.commit.uses.writeSafety.idempotency.oneOpenWrite === undefined;
   const blocksRetry = (save: Extract<WriteIntentRecord, { status: "retryable" }>) =>
     save.workflowId === descriptor.id && (save.taskId === taskId || save.settlement.state === "operator-confirmed-absent")
     && descriptorRuntimeNodes(descriptor).some(step => step.kind === "transaction" && step.onAbsence === "stay-parked" && step.commit.uses.id === save.taskId);
-  const check = readEarlierSave(taskId, () => checkEarlierSaves(repositories, run, checkRetries ? blocksRetry : undefined));
-  if (check.state === "unresolved") {
-    throw new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId: check.save.writeIntentId });
-  }
+  const check = readEarlierSave(taskId, () => checkEarlierSaves(repositories, run, checksRetryableSaves(node) ? blocksRetry : undefined));
+  if (check.state === "unresolved") throw unresolvedEarlierSave(taskId, check.save.writeIntentId);
   if (check.state === "chain-unavailable") throw new RunContinuationRefusedError("run-continuation-source-unavailable");
   if (check.state === "source-deleted") throw new TaskError(taskId, "EARLIER_RUN_DELETED", ERROR_CATALOG.EARLIER_RUN_DELETED.text);
 }
