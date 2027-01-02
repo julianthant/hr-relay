@@ -9,7 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
-| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
+| Linked saves before an external write, including I-9 saves reached through deleted Reruns | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Worker-claim admission for initial and retry fences | [`src/rules/write-safety/write-claim.ts`](../../src/rules/write-safety/write-claim.ts) |
@@ -516,8 +516,9 @@ it looks up open saves by linked run, including earlier retryable saves. Relay s
   keeps the run it was started from
 
 The I-9 steps follow these links to find which runs to check. Other steps follow them only while
-a save is unresolved. Relay reads each found workflow's started-from runs once
-through the existing workflow index, and only the source, workflow and item of those runs. It never follows
+a save is unresolved. Relay reads the source, workflow and item of live successors once per workflow.
+For I-9 it also checks deletion records with a source run in that workflow, so deleting a Rerun
+cannot hide its save or a later save on the corrected item. Relay never follows
 the batch of such another run, so people who only share a batch or document do not stop each other. Runs
 under the same batch parent stop each other only for
 the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass

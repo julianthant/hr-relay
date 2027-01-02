@@ -7,7 +7,7 @@ import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { DryRunScenarioResultSchema } from "../../../../models/trust/dry-run-scenario-result.js";
 import { FailureRecordSchema, type FailureRecord } from "../../../../models/trust/failure.js";
 import { GateResultRecordSchema } from "../../../../models/workflow/gates.js";
-import { FailureFingerprintSchema, PositiveIntSchema, RunIdSchema } from "../../../../rules/identity/ids.js";
+import { FailureFingerprintSchema, PositiveIntSchema, RunIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { CountRowSchema, sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
@@ -241,7 +241,6 @@ function createRunResultRepository(connection: OutcomeConnection): AuthorityRepo
     getSettlement: (runId: string, appliedVersion: number) => getSettlement(connection, runId, appliedVersion),
   });
 }
-
 function listDeletedRuns(connection: OutcomeConnection, selection: string, ...values: readonly string[]) {
   const rows = connection.prepare(`SELECT * FROM deleted_runs ${selection}`).all(...values);
   return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
@@ -274,6 +273,7 @@ function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<Aut
     deletedRuns: Object.freeze({
       get: (runId: string) => connection.readRecord("deleted_runs", RunIdSchema.parse(runId), DeletedRunRecordSchema),
       list: () => listDeletedRuns(connection, "ORDER BY deleted_at, run_id"),
+      listStartedFrom: (workflow: string) => listDeletedRuns(connection, "WHERE workflow = ? AND json_extract(receipt_json, '$.sourceRunId') IS NOT NULL", WorkflowIdSchema.parse(workflow)),
       listByItem: (input: unknown) => {
         const { workflow, itemId } = RunItemQuerySchema.parse(input);
         return listDeletedRuns(connection, "WHERE workflow = ? AND item_id = ? ORDER BY attempt", workflow, itemId);

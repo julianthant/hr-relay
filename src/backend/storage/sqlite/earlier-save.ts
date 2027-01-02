@@ -5,7 +5,7 @@ import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
   runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom" | "listChildren">;
-  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem">;
+  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem" | "listStartedFrom">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved" | "listOpenByRun">;
 }>;
 type UnresolvedSave = Extract<WriteIntentRecord, { status: "attempting" | "parked" | "retryable" }>;
@@ -28,7 +28,7 @@ function addSuccessor(successors: Map<string, Item[]>, sourceId: string | undefi
   successors.set(sourceId, found);
 }
 
-function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories) {
+function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, collectOwners: boolean) {
   const read = new Map<string, RunRecord | undefined>();
   const remember = (run: RunRecord) => read.set(run.envelope.runId, read.get(run.envelope.runId) ?? run);
   const deleted = new Map<string, DeletedRunRecord | undefined>();
@@ -61,6 +61,9 @@ function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories) {
     if (loadedWorkflows.has(workflow)) return;
     loadedWorkflows.add(workflow);
     for (const run of runs.listStartedFrom(workflow)) addSuccessor(successors, run.sourceRunId, run);
+    if (collectOwners) {
+      for (const run of deletedRuns.listStartedFrom(workflow)) addSuccessor(successors, run.sourceRunId, run);
+    }
   };
   const runsOfItem = (item: Item) => {
     sourcesOfItem(item);
@@ -169,7 +172,7 @@ function matchingSaves(stored: StoredRuns, own: Family, repositories: EarlierSav
 }
 
 export function earlierSaveChecker(repositories: EarlierSaveRepositories, include?: IncludeRetryable) {
-  const stored = storedRuns(repositories);
+  const stored = storedRuns(repositories, include !== undefined);
   return (run: RunRecord): EarlierSaveCheck => {
     stored.remember(run);
     const own = ownFamily(stored, run);

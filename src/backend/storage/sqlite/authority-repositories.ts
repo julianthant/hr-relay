@@ -233,9 +233,9 @@ type RunCheckpointRepository = Readonly<{
 type DeletedRunRepository = Readonly<{
   get(runId: string): DeletedRunRecord | undefined;
   listByItem(input: unknown): readonly DeletedRunRecord[];
+  listStartedFrom(workflow: string): readonly DeletedRunRecord[];
   list(): readonly DeletedRunRecord[];
 }>;
-
 export type CanonicalRunClaimOutcome = RunClaimOutcome | Readonly<{ state: "refused"; refusal: RunRecordRefusal }>;
 
 export type RunRepository = Readonly<{

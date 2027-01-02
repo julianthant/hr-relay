@@ -330,6 +330,7 @@ it("stops the new batch member before staging", async () => {
   const id = storeMemberSave(h, first, "original-member-save");
   const nextBatch = storedBatch(h, rerun(sourceBatch));
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  assert.equal(checkEarlierSaves(h.database.authority, memberOf(nextBatch, run), () => true).state, "unresolved");
   await assert.rejects(h.execute(contextFor(memberOf(nextBatch, run), claim)), refused(id));
   assert.deepEqual(h.world.events, []);
 });
@@ -370,9 +371,7 @@ const ordinaryStart = ({ envelope }: RunRecord) => queuedRun(envelope.itemId, en
 const endedRerun = (h: World, source: RunRecord) => endedRun(h, rerun(source));
 const endedRestart = (h: World, source: RunRecord) => endedRun(h, ordinaryStart(source));
 
-function parkedRestart(h: World, source: RunRecord) {
-  return parkSave(h, claimRunning(h.database, h.clock, ordinaryStart(source)).run, "corrected-date");
-}
+const parkedRestart = (h: World, source: RunRecord) => parkSave(h, claimRunning(h.database, h.clock, ordinaryStart(source)).run, "corrected-date");
 
 function retryOf({ envelope }: RunRecord) {
   const queued = queuedRun(envelope.itemId, envelope.attempt + 1);
@@ -472,6 +471,7 @@ it.each(["Start", "Rerun"])("checks a parked I-9 save on a %s beyond a deleted R
   using raw = new DatabaseSync(h.authorityPath);
   assert.equal(raw.prepare("UPDATE write_intents SET payload_json='{}' WHERE id=?").run(id).changes, 1);
   assert.throws(check, /Recorded save could not be read/u);
+  assert.equal(checkEarlierSaves(h.database.authority, queuedRun(), () => true).state, "clear");
 });
 
 it.each([
