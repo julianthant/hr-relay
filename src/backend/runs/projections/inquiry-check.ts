@@ -3,9 +3,10 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { RunResultRecord } from "../../../models/run/result.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { InquiryProofSchema } from "../../../models/systems/servicenow/inquiry.js";
+import { VerifiedWriteDispositionSchema } from "../../../models/write-safety/write-resolution.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 
-const checkedResult = z.strictObject({ disposition: z.enum(["committed", "already-present"]), proof: InquiryProofSchema });
+const checkedResult = z.strictObject({ disposition: VerifiedWriteDispositionSchema, proof: InquiryProofSchema });
 
 export function inquiryCheck(run: RunRecord, receipt: RunEvidenceReceipt | undefined, read: () => RunResultRecord | undefined) {
   const { envelope, completion } = run;

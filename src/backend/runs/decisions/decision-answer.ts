@@ -43,6 +43,14 @@ function savedDecisionText(taskId: string, exact: boolean) {
   };
 }
 
+function staffCheckText(taskId: string, reason: string | undefined, completedAt: string) {
+  if (taskId !== "servicenow/submit-inquiry" || !reason?.startsWith("Checked by staff · ")) return undefined;
+  return {
+    title: "ServiceNow ticket and PDF", option: { id: "saved", label: reason, hint: completedAt,
+      send: { via: "command", family: "run", type: "recheck-write" } } as const,
+  };
+}
+
 function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIntentRecord, { status: "committed" }>,
   operatorName: () => string | undefined) {
   const { resolution, writeIntentId, taskId } = intent;
@@ -58,11 +66,8 @@ function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIn
   if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");
   const event = timelineEvents.get(publication.timeline.eventId, intent.runId);
   if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
-  const staff = taskId === "servicenow/submit-inquiry" && command.reason?.startsWith("Checked by staff · ") ? command.reason : undefined;
-  const { title, option } = staff === undefined ? savedDecisionText(taskId, exact) : {
-    title: "ServiceNow ticket and PDF", option: { id: "saved", label: staff, hint: audit.completedAt,
-      send: { via: "command", family: "run", type: "recheck-write" } } as const,
-  };
+  const staff = staffCheckText(taskId, command.reason, audit.completedAt);
+  const { title, option } = staff ?? savedDecisionText(taskId, exact);
   const decision: RunDecisionWire = {
     type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
     title,

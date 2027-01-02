@@ -272,10 +272,10 @@ async function readOriginalAttempt(
     if (answer?.savedAnswer !== true || answer.command.source !== "dashboard" || answer.command.reason === undefined
       || answer.intent.writeIntentId !== intent.writeIntentId || answer.intent.version !== intent.version
       || commitContract.id !== "servicenow/submit-inquiry") throw new SavedAnswerRefusedError("The staff check changed.");
-    const raw = Reflect.apply(policy.attest, undefined, [boundInput, answer.command.reason, answer.audit.completedAt]);
-    const proof = parseMatchingProof(input, raw, intent);
-    const output = Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]);
-    return { attestation: { proofValue: JsonValueSchema.parse(proof), outputValue: JsonValueSchema.parse(commitContract.output.parse(output)) },
+    const proof = parseMatchingProof(input,
+      Reflect.apply(policy.attest, undefined, [boundInput, answer.command.reason, answer.audit.completedAt]), intent);
+    const output = commitContract.output.parse(Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]));
+    return { attestation: { proofValue: JsonValueSchema.parse(proof), outputValue: JsonValueSchema.parse(output) },
       observedRunVersion: run.version };
   }
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,

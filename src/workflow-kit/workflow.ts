@@ -29,7 +29,6 @@ import type {
   VerdictDefinition,
   WorkflowActionPolicy,
   WorkflowCategory,
-  WorkflowCapabilities,
 } from "../models/workflow/presentation.js";
 import { deriveGraphCoveragePoints, type GraphCoveragePoint } from "./validation/scenario-coverage.js";
 import type { AnyNodeEntry, OutputsOf, WorkflowResultSpec } from "./flow.js";

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import type { ServicenowDriver } from "../../../src/backend/systems/servicenow/driver-declaration.js";
 import { ocrSnapshotDigest } from "../../../src/models/ocr/review.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
