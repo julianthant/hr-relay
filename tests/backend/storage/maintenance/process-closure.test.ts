@@ -17,7 +17,7 @@ it("reports only fixed Windows query failures without changing command or mappin
     [{ ...failure, error: Object.assign(new Error("ETIMEDOUT"), { code: "private" }) }, "spawn"],
     [failure, "signal"], [result("", 50, "private"), "stderr"], [result("private"), "malformed"],
     [result("private", 27), "malformed"], [result("private", 45), "malformed"],
-    [result("", 39), "malformed"], [result("", 40), "malformed"], [result("", 54), "malformed"],
+    [result("", 39), "malformed"], [result("", 40), "malformed"], [result("", 54), "malformed"], [result("", 55), "55"],
     [{ ...result("clear"), status: null }, "malformed"], [result("", 1), "1"], [result("", 38), "38"],
     [result("", 41), "41"], [result("", 44), "44"], [result("", 50), "50"], [result("", 53), "53"],
     [result("", 60), "60"], [result("", 61), "61"], [result("", 62), "62"], [result("", 63), "63"],
@@ -33,7 +33,7 @@ it("reports only fixed Windows query failures without changing command or mappin
     assert.deepEqual(outcomes, [expected]);
     assert.equal(query.mock.calls.length, calls + 1);
   }
-  for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("clear"), { protected: "clear" }]] as const) {
+  for (const [answer, expected] of [[result("", 27), "command"], [result("", 45), "mapped"], [result("retry:60"), "retry"], [result("retry:62"), "retry"], [result("clear"), { protected: "clear" }]] as const) {
     query.mockReturnValueOnce(answer);
     assert.deepEqual(windowsCommandState("private", "private", () => assert.fail()), expected);
   }

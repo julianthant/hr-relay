@@ -1,11 +1,18 @@
 import { commandReader } from "./windows-command-reader.js";
 
-export const processScript = String.raw`
+const processScript = String.raw`
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $stage = 10
 trap { exit $stage }
-$root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$stage = 55
+Add-Type -TypeDefinition @'
+${commandReader}
+'@
+if ($hosted) { [Console]::WriteLine("compiled") }
+$stage = 10
+function Invoke-Census($root, $volume) {
+trap { exit $stage }
 if (!$root) { exit 11 }
 $stage = 12
 $drive = $root.Substring(0, 2)
@@ -19,10 +26,6 @@ if ($null -eq $session) { exit 19 }
 $stage = 30
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if (!$user) { exit 30 }
-$stage = 36
-Add-Type -TypeDefinition @'
-${commandReader}
-'@
 $seen = $false
 $starts = [System.Collections.Generic.Dictionary[uint32,long]]::new()
 $stage = 16
@@ -38,7 +41,7 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     $command = [CommandReader]::Read($p.ProcessId, $created)
     $failure = [CommandReader]::Failure
     if ($failure -like "CloseHandle:*") { exit 37 }
-    if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess):") { exit 38 }
+    if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess|WaitForSingleObject):") { exit 38 }
     if ([CommandReader]::Exited) { continue }
   }
   if ([string]::IsNullOrWhiteSpace($command) -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
@@ -76,8 +79,31 @@ try { $owners = [CommandReader]::Owners($user) } catch { exit ([CommandReader]::
 if ($owners -notcontains $PID -or $owners -notcontains $relayPid) { exit 42 }
 $stage = 43
 $prefix = $volume + $root.Substring(2) + '\'
-try { $mapped = [CommandReader]::Mapped($owners, $starts, $prefix) } catch { exit ([CommandReader]::Stage) }
-if ($mapped) { exit 45 }
+try { $mapped = [CommandReader]::Mapped($owners, $starts, $prefix) } catch {
+  if ([CommandReader]::Stage -eq 60) { return "retry:60" }
+  if ([CommandReader]::Stage -eq 62 -and [CommandReader]::Vanished) { return "retry:62" }
+  exit ([CommandReader]::Stage)
+}
+if ($mapped) { return "mapped" }
 $stage = 29
-[Console]::Write("clear" + [CommandReader]::Protected)
+return ("clear" + [CommandReader]::Protected)
+}
+`;
+
+export const singleQuery = processScript + String.raw`
+$root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$result = Invoke-Census $root $volume
+if ($result -eq "mapped") { exit 45 }
+[Console]::Write($result)
+`;
+
+export const queryLoop = "$hosted = $true\n" + processScript + String.raw`
+while ($null -ne ($request = [Console]::ReadLine())) {
+  $parts = $request.Split(":")
+  if ($parts.Count -ne 3) { exit 10 }
+  $root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
+  $volume = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2]))
+  $result = Invoke-Census $root $volume
+  [Console]::WriteLine($parts[0] + ":" + $result)
+}
 `;

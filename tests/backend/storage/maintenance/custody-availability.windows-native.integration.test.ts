@@ -196,6 +196,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     using trace = traceBackup("wal-shutdown");
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock)
       .catch((error: unknown) => assert.fail(`Windows WAL shutdown failed. ${custody.backupRefusalMessage(error)} stage=${backupFailure(error).stage ?? "unknown"}`));
+    trace.assertSingleCompile();
     trace.phase("wal-readback");
     assert.deepEqual(settled, new Set([profiles.profileId]));
     const directory = join(f.stateRoot, "backups", "authority");

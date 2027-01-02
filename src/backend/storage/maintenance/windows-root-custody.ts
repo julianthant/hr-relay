@@ -170,7 +170,7 @@ function census(root: string) {
       if (result === "command" || result === "unproved") throw new CustodyError(result);
       return result;
     });
-    if (state === "mapped") return false;
+    if (state === "mapped" || state === "retry") return false;
     protectedProcesses ??= state.protected;
     atStage("protected-set-drift", () => requireProof(protectedProcesses === state.protected));
     return true;

@@ -47,11 +47,18 @@ export function checkTraceCleanup() {
 
 export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-start") {
   const phases: { phase: string; calls: number; stage: string }[] = [{ phase: initial, calls: 0, stage: "unknown" }];
+  const activity = channel("relay.windows.process-query");
+  let compiles = 0;
+  const query = (event: unknown) => {
+    if (event === "compiled") compiles++;
+    phases[phases.length - 1].calls++;
+  };
   const refusal = channel("relay.windows.backup-refusal");
   const record = (stage: unknown) => { phases[phases.length - 1].stage = maskedStage(stage); };
   const original = profileProcessQuery.spawnSync;
   const proxy = new Proxy(original, {
     apply(target, receiver: unknown, args: Parameters<typeof original>) {
+      if (args[1]?.at(-1)?.includes("Add-Type -TypeDefinition")) compiles++;
       phases[phases.length - 1].calls++;
       return Reflect.apply<unknown, typeof args, ReturnType<typeof original>>(target, receiver, args);
     },
@@ -59,6 +66,10 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
   let disposed = false;
   const trace = {
     warning: false,
+    assertSingleCompile() {
+      assert.equal(compiles, 1);
+      assert.ok(phases[0].calls >= 4);
+    },
     failed(error: unknown): never {
       record(backupFailure(error).stage);
       throw error;
@@ -67,14 +78,16 @@ export function traceBackup(initial: "wal-shutdown" | "move-child" | "runtime-st
     [Symbol.dispose]() {
       if (disposed) return;
       disposed = true;
+      activity.unsubscribe(query);
       refusal.unsubscribe(record);
       if (profileProcessQuery.spawnSync === proxy) profileProcessQuery.spawnSync = original;
     },
   };
   onTestFailed(() => {
-    process.stderr.write(`Windows backup ${JSON.stringify({ phases, warning: trace.warning })}\n`);
+    process.stderr.write(`Windows backup ${JSON.stringify({ phases, compiles, warning: trace.warning })}\n`);
   });
   onTestFinished(trace[Symbol.dispose]);
+  activity.subscribe(query);
   refusal.subscribe(record);
   profileProcessQuery.spawnSync = proxy;
   return trace;
@@ -85,6 +98,7 @@ export const childDiagnostics = `
     const { profileProcessQuery } = await import("./src/backend/storage/maintenance/process-closure.ts");
     const { custodyFailureStage } = await import("./src/backend/storage/maintenance/windows-root-custody.ts");
     let calls = 0, stage, matched = false, injected = false;
+    channel("relay.windows.process-query").subscribe(() => { calls++; });
     const query = profileProcessQuery.spawnSync;
     profileProcessQuery.spawnSync = function (...args) {
       calls++;

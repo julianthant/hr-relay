@@ -7,7 +7,8 @@ import { describe, it, vi } from "vitest";
 import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
-import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
+import { profileProcessQuery, windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { proveWindowsProfileClosed } from "../../../../src/backend/storage/browser-root-closure.js";
 import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
 import { loadNative } from "../../../../src/backend/storage/windows-native-path.js";
@@ -114,8 +115,53 @@ async function proveBrowserExit(resources: AsyncDisposableStack, file: string, r
   assert.equal(context.contextClosed(), true);
 }
 
+function injectReaderFault(script: string, fault: string) {
+  if (fault === "compile") return script.replace("public static class CommandReader", "invalid source");
+  if (fault === "missing") return script.replace("$prefix = $volume", "$starts.Clear()\n$prefix = $volume");
+  if (fault === "unsignalled") return script.replace("uint wait = WaitForSingleObject(handle, 0);",
+    "uint wait = WaitForSingleObject(handle, 0); if (Stage == 51) { code = 0; wait = 258; }");
+  return script.replace("OpenProcess(0x100400, false, id)", "IntPtr.Zero")
+    .replace("errors[i] = Marshal.GetLastWin32Error();", "errors[i] = " + (fault === "denied" ? "5;" : "87;"))
+    .replace("handles[i] = OpenProcess(0x101000, false, id);", "handles[i] = IntPtr.Zero;")
+    .replace("Marshal.GetLastWin32Error() == 87", "true");
+}
+
 describe.skipIf(process.platform !== "win32")("stopped Windows profile closure", () => {
   profiles = useWindowsProfileTemplate(systemClock);
+
+  it.each(["compile", "unsignalled", "denied", "vanished", "missing"])("checks Windows reader evidence for %s", async fault => {
+    await using resources = new AsyncDisposableStack();
+    const { profileRoot } = await setup(resources);
+    const query = profileProcessQuery.spawnSync;
+    using calls = vi.spyOn(profileProcessQuery, "spawnSync").mockImplementationOnce((command, args, options) => {
+      const script = args?.at(-1);
+      assert.ok(args && script);
+      const changed = injectReaderFault(script, fault);
+      assert.notEqual(changed, script);
+      return query(command, [...args.slice(0, -1), changed], options);
+    });
+    const failures: string[] = [];
+    const result = windowsCommandState(profileRoot, "synthetic", stage => failures.push(stage));
+    assert.equal(calls.mock.calls.length, 1);
+    if (fault === "missing" || fault === "vanished") {
+      assert.equal(result, "retry");
+      assert.deepEqual(failures, []);
+    } else {
+      assert.equal(result, "unproved");
+      assert.deepEqual(failures, [fault === "compile" ? "55" : fault === "denied" ? "62" : "51"]);
+    }
+  });
+
+  it("finds a new command between two requests to the same Windows query host", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { run, file } = await setup(resources);
+    const probe = vi.fn(async () => {
+      const child = await visitor(file, true);
+      resources.defer(child.stop);
+    });
+    await assert.rejects(withWindowsQueryHost(() => run(probe)), { message: "windows-root-command" });
+    assert.equal(probe.mock.calls.length, 1);
+  });
 
   it("requires fresh native closure under the same maintenance lease for each proof", async () => {
     await using resources = new AsyncDisposableStack();

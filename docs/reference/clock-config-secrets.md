@@ -587,16 +587,21 @@ against new visitors or authorize a later write.
 | Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. Sharing checks alone cannot rule out handles limited to reading or changing attributes or changing permissions. |
 | Mapped files | A mapped name reported by `lsof` refuses. | Relay scans file-backed views only in processes owned by the current account, including Relay itself. If Windows denies the scan and Relay confirms a stable, recognized protection level, a read-only view can go undetected. A detected view under the root breaks the clear streak even after both handles close. |
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
-| Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict, mapped view or listed holder resets the streak. An uncertain query or timeout stops the check immediately. A visit entirely between passes can go undetected. |
+| Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict, mapped view, listed holder or process race resets the streak. An uncertain query or timeout stops the check immediately. A visit entirely between passes can go undetected. |
 
 When a process exits during a command query, Relay checks the process ID and creation time on the
-same handle before accepting its exit status. An identity check or handle close that fails blocks
-the operation.
+same handle and requires a [signalled process object](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject).
+A failed identity check, wait or handle close blocks the operation. An owner missing from the
+command snapshot or two process opens that both report an invalid process ID break the clear
+streak. Access denial alone never qualifies for that retry.
+
+During a Windows backup, one PowerShell process compiles the reader in memory. Every request
+takes a fresh command and owner snapshot and checks mappings again. Relay closes the host when
+the backup scope ends. No compiled reader is loaded from a persistent cache.
 
 The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
 to process IDs and creation times. It compiles the reader before listing processes and opens the
-owners’ handles before scanning any of their mappings. A missing creation time, an unavailable
-handle or a failed close blocks the check. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
+owners’ handles before scanning any of their mappings. A missing creation time or a failed close blocks the check. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
 to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
 to compare file names with the root’s device path. It reads no process memory and requests no file
 changes. A limited query can confirm that the same process exited. An uncertain region blocks the check.

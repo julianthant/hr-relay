@@ -1,7 +1,8 @@
+import { currentWindowsQueryHost } from "./windows-query-host.js";
 import { spawnSync } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { processScript } from "./windows-process-query.js";
+import { singleQuery } from "./windows-process-query.js";
 
 const censusSupported = () => process.platform === "darwin";
 export const profileProcessQuery = { spawnSync, supported: censusSupported };
@@ -12,14 +13,14 @@ export const queryOutcomes = Object.freeze([
   "10", "11", "12", "13", "14", "15", "16", "17", "18", "19",
   "20", "21", "22", "23", "24", "25", "26", "28", "29",
   "30", "31", "32", "33", "34", "35", "36", "37", "38",
-  "41", "42", "43", "44", "46", "47", "48", "49", "50", "51", "52", "53",
+  "41", "42", "43", "44", "46", "47", "48", "49", "50", "51", "52", "53", "55",
   "60", "61", "62", "63", "64", "65", "66", "67", "68", "69", "70", "71", "72", "73", "74", "75",
 ] as const);
 export type QueryOutcome = typeof queryOutcomes[number];
 
-export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "command" | { protected: string } | "unproved" {
-  const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${processScript}`;
-  const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "retry" | "command" | { protected: string } | "unproved" {
+  const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${singleQuery}`;
+  const result = currentWindowsQueryHost()?.query(root, volume) ?? profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script], {
       input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
@@ -33,6 +34,8 @@ export function windowsCommandState(root: string, volume: string, report?: (outc
   if (result.status === 27 && result.stdout === "") return "command";
   if (result.status === 45 && result.stdout === "") return "mapped";
   if (result.status !== 0) return unproved(queryOutcomes.find(stage => Number(stage) === result.status) ?? "malformed");
+  if (result.stdout === "mapped") return "mapped";
+  if (result.stdout === "retry:60" || result.stdout === "retry:62") return "retry";
   if (!/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(result.stdout)) return unproved("malformed");
   return { protected: result.stdout };
 }

@@ -11,6 +11,8 @@ public static class CommandReader {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
     [DllImport("kernel32.dll", SetLastError=true)]
+    static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool CloseHandle(IntPtr handle);
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr handle, int kind, IntPtr buffer, int size, out int returned);
@@ -31,7 +33,12 @@ public static class CommandReader {
         else if (observed != id || expected <= 0 || created / 10 != expected / 10) Fail("ProcessIdentity", -1);
         else if (!GetExitCodeProcess(handle, out code)) Fail("GetExitCodeProcess", Marshal.GetLastWin32Error());
         else {
-            Exited = code != 259;
+            uint wait = WaitForSingleObject(handle, 0);
+            if (wait != 0 && (wait != 258 || code != 259)) {
+                Fail("WaitForSingleObject", -1);
+                return false;
+            }
+            Exited = wait == 0;
             return !Exited;
         }
         return false;
@@ -39,7 +46,7 @@ public static class CommandReader {
     public static string Read(uint id, long expected) {
         Failure = null;
         Exited = false;
-        IntPtr handle = OpenProcess(0x1000, false, id);
+        IntPtr handle = OpenProcess(0x101000, false, id);
         if (handle == IntPtr.Zero) return Fail("OpenProcess", Marshal.GetLastWin32Error());
         try {
             long before, after;
@@ -69,6 +76,7 @@ public static class CommandReader {
     }
     public static int Stage = 41;
     public static string Protected;
+    public static bool Vanished;
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetProcessInformation(IntPtr process, int kind, out uint value, uint size);
     [DllImport("wtsapi32.dll", ExactSpelling=true)]
@@ -99,6 +107,7 @@ public static class CommandReader {
         public UIntPtr Size, Commit;
     }
     public static uint[] Owners(string user) {
+        Stage = 41;
         IntPtr entries;
         int count;
         if (IntPtr.Size != 8 || !WTSEnumerateProcessesW(IntPtr.Zero, 0, 1, out entries, out count)) throw new InvalidOperationException();
@@ -171,6 +180,7 @@ public static class CommandReader {
     public static bool Mapped(uint[] owners, System.Collections.Generic.Dictionary<uint, long> starts, string root) {
         Stage = 50;
         Protected = "";
+        Vanished = false;
         var handles = new IntPtr[owners.Length];
         var errors = new int[owners.Length];
         try {
@@ -178,11 +188,14 @@ public static class CommandReader {
                 uint id = owners[i];
                 if (!starts.ContainsKey(id)) throw Refusal(60);
                 if (starts[id] == 0) throw Refusal(61);
-                handles[i] = OpenProcess(0x400, false, id);
+                handles[i] = OpenProcess(0x100400, false, id);
                 if (handles[i] != IntPtr.Zero) continue;
                 errors[i] = Marshal.GetLastWin32Error();
-                handles[i] = OpenProcess(0x1000, false, id);
-                if (handles[i] == IntPtr.Zero) throw Refusal(62);
+                handles[i] = OpenProcess(0x101000, false, id);
+                if (handles[i] == IntPtr.Zero) {
+                    Vanished = errors[i] == 87 && Marshal.GetLastWin32Error() == 87;
+                    throw Refusal(62);
+                }
                 if (errors[i] == 0) throw Refusal(67);
             }
             for (int i = 0; i < owners.Length; i++) {

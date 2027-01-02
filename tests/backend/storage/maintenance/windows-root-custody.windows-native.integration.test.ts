@@ -11,7 +11,7 @@ import { profileProcessQuery } from "../../../../src/backend/storage/maintenance
 import { custodyFailureStage, withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
-import { assertQueryRefusal, assumeClearAvailability, watchQueries } from "./windows-root-custody.availability.js";
+import { assertQueryRefusal, assumeClearAvailability, checkQueryRaces, watchQueries } from "./windows-root-custody.availability.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { createWindowsPrivateFixture, holdMappedView } from "../../../support/helpers/windows-private-path-fixture.js";
 
@@ -175,6 +175,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     run(() => { observations.push(calls.mock.calls.length); });
     assert.deepEqual(observations, [2]);
     assert.equal(calls.mock.calls.length, 4);
+    checkQueryRaces(run, calls);
     const refused = (status: number | null) => ({ ...clear, status, stdout: "" });
     const timeout = { ...refused(null), error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) };
     for (const [answers, stage] of [
@@ -219,7 +220,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "alternating mappings") assert.equal(calls.mock.calls.length, 5);
   });
   it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same", "mapped queued same"])("checks an exited process with a %s creation time", async identity => {
-    const mapped = identity.startsWith("mapped");
+    const mapped = identity.startsWith("mapped"), queued = identity === "mapped queued same";
     const same = identity.endsWith("same");
     await using resources = new AsyncDisposableStack();
     const { run } = await setup(resources);
@@ -229,14 +230,14 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const script = args?.at(-1);
       assert.ok(args && script);
       const hooked = script.replace("public static class CommandReader {", "$&\n    public static System.Diagnostics.Process Child;")
-        .replace(mapped ? identity === "mapped final same" ? "Stage = 52;" : "Stage = 51;" : "long before, after;", `$&
-            if (Child != null && Child.Id ${identity === "mapped queued same" ? "!=" : "=="} id) {
+        .replace(queued ? "if (Inspect(handles[i]" : mapped ? identity === "mapped final same" ? "Stage = 52;" : "Stage = 51;" : "long before, after;", `${queued ? "" : "$&"}
+            if (Child != null && ${queued ? "i == 0 && handles[1] != IntPtr.Zero" : "Child.Id == id"}) {
                 Child.StandardInput.WriteLine("exit 0");
                 Child.StandardInput.Close();
                 if (!Child.WaitForExit(3000)) throw new TimeoutException();
                 Child.Dispose();
                 Child = null;
-            }`);
+            } ${queued ? "$&" : ""}`);
       const changed = hooked.replace("foreach ($p in (Get-CimInstance", String.raw`
 $start = New-Object Diagnostics.ProcessStartInfo
 $start.FileName = "${mapped ? "C:\\Windows\\System32\\cmd.exe" : "C:\\Windows\\SysWOW64\\cmd.exe"}"
@@ -255,7 +256,7 @@ if (!$line -or !$line.Contains("/d /q") -or [CommandReader]::Failure) { exit 40 
 [CommandReader]::Child = $child
 ${mapped ? `$starts[[uint32]$child.Id] = $listed.CreationDate.ToFileTimeUtc()
 $starts[[uint32]$PID] = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
-try { if ([CommandReader]::Mapped(@(${identity === "mapped queued same" ? "$PID, " : ""}$child.Id), $starts, $root)) { exit 45 } } catch { if ([CommandReader]::Failure -ne "ProcessIdentity:-1") { exit 40 }; exit ([CommandReader]::Stage) }
+try { if ([CommandReader]::Mapped(@(${queued ? "$PID, " : ""}$child.Id), $starts, $root)) { exit 45 } } catch { if ([CommandReader]::Failure -ne "ProcessIdentity:-1") { exit 40 }; exit ([CommandReader]::Stage) }
 if ([CommandReader]::Child -or ![CommandReader]::Exited) { exit 40 }
 foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance"}`);
       assert.notEqual(changed, hooked);
