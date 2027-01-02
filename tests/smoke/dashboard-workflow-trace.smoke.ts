@@ -6,9 +6,9 @@ import { appliedRunIds } from "../support/fixtures/operator-command-fixtures.js"
 import { RunDetailWireSchema } from "../../src/models/dashboard/run-detail.js";
 import { SEEDED_PREFERENCE_WRITE, showLogs } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/scripted-run-fixtures.js";
-import { lookupPerson, downloadDocuments, failDownload, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
+import { lookupPerson, saveContacts, failContact, parkContactSave, repairContactAddress, checkI9, failI9 } from "./document-traces.js";
+import { cancelDownload, downloadDocuments, failDownload } from "./crm-document-traces.js";
 import { completeSeparation, submitHire, failHireRead, parkHireSubmit, failSeparation } from "./employment-traces.js";
-
 test.use({ scenario: "live-lifecycle" });
 
 const TEARDOWN_READ = "/api/v1/smoke-teardown-read";
@@ -282,7 +282,8 @@ test("Work-Study: a slow step keeps the run Running and its duration is recorded
 });
 
 test("Person Lookup: start, each step held, done, and nothing written", lookupPerson);
-test("CRM Document Download: started through the API, each step held, done in the run panel, one archive published and nothing written", downloadDocuments);
+test("CRM Document Download: keyboard Start to Queue and Logs, one archive and no external writes", downloadDocuments);
+test("CRM Document Download: cancelling a held download publishes no archive", cancelDownload);
 test("CRM Document Download: a failed download shows Failed in the run panel and publishes nothing", failDownload);
 test("Emergency Contact: start, review released, each step held, one Save per person, done", saveContacts);
 test("Emergency Contact: a failed step shows Failed for the person and saves nothing", failContact);

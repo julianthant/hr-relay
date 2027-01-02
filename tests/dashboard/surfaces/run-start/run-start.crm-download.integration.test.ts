@@ -28,6 +28,7 @@ async function startBatch(relay: Relay) {
   await relay.waitFor(() => button("Add spreadsheet")?.disabled === false ? true : undefined, "the roster picker");
   assert.equal(button("Next")?.disabled, true);
   await relay.press(dialog, /^Add spreadsheet$/u);
+  await relay.type(() => document, "Find a spreadsheet", "Incomplete roster");
   const invalid = await relay.waitFor(() => [...document.querySelectorAll('[role="menuitem"]')]
     .find(item => item.textContent?.includes("Incomplete roster")), "the incompatible spreadsheet");
   assert.equal(invalid.getAttribute("aria-disabled"), "true");
@@ -59,7 +60,10 @@ async function archiveFromLogs(relay: Relay, runId: string, directory: string) {
   assert.ok(open);
   await act(async () => { open.click(); });
   const logs = () => document.querySelector('[aria-label="Run logs"]');
-  await relay.press(logs, /^Package worksheet archives/u);
+  const panel = () => document.querySelector('[aria-label="Selected run logs"]');
+  const toggle = await relay.waitFor(() => panel()?.querySelector<HTMLButtonElement>('button[aria-label="View logs"], button[aria-label="View data"]'), "the run panel");
+  if (toggle.getAttribute("aria-label") === "View logs") await relay.press(panel, /^View logs$/u);
+  await relay.press(panel, /^Package worksheet archives/u);
   const path = await relay.waitFor(() => [...logs()?.querySelectorAll("[data-log-field]") ?? []]
     .find(field => field.textContent?.includes("Archive path in Documents"))?.querySelector("dd")?.textContent, "the saved ZIP path");
   assert.equal(path, `${runId}/July 6/July 6.zip`);
