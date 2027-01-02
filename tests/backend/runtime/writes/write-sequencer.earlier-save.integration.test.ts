@@ -133,20 +133,20 @@ function parkSave(h: Stored, run: RunRecord, key: string) {
 
 function countedReads({ database: { authority } }: Stored) {
   const reads = { runs: 0, items: 0, startedFrom: 0, deletedRuns: 0, deletedItems: 0, unresolved: 0 };
+  const count = <T>(name: keyof typeof reads, value: T) => {
+    reads[name] += 1;
+    return value;
+  };
   const repositories: EarlierSaveRepositories = {
-    runs: {
-      get: id => { reads.runs += 1; return authority.runs.get(id); },
-      listByItem: item => { reads.items += 1; return authority.runs.listByItem(item); },
-      listChildren: id => authority.runs.listChildren(id),
-      listStartedFrom: workflow => { reads.startedFrom += 1; return authority.runs.listStartedFrom(workflow); },
-    },
-    deletedRuns: {
-      listStartedFrom: workflow => authority.deletedRuns.listStartedFrom(workflow),
-      get: id => { reads.deletedRuns += 1; return authority.deletedRuns.get(id); },
-      listByItem: item => { reads.deletedItems += 1; return authority.deletedRuns.listByItem(item); },
-    },
+    runs: { listChildren: id => authority.runs.listChildren(id),
+      get: id => count("runs", authority.runs.get(id)),
+      listByItem: item => count("items", authority.runs.listByItem(item)),
+      listStartedFrom: workflow => count("startedFrom", authority.runs.listStartedFrom(workflow)) },
+    deletedRuns: { listStartedFrom: workflow => authority.deletedRuns.listStartedFrom(workflow),
+      get: id => count("deletedRuns", authority.deletedRuns.get(id)),
+      listByItem: item => count("deletedItems", authority.deletedRuns.listByItem(item)) },
     writeIntents: { listOpenByRun: id => authority.writeIntents.listOpenByRun(id),
-      listUnresolved: () => { reads.unresolved += 1; return authority.writeIntents.listUnresolved(); } },
+      listUnresolved: () => count("unresolved", authority.writeIntents.listUnresolved()) },
   };
   return { reads, repositories };
 }

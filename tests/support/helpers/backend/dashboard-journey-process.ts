@@ -204,7 +204,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }));
   let running = await launch();
   const failure = join(controls, "fail-ucpath");
-  return { ...running.session, setAssistantCatalog, onboarding: onboardingControls(controls), contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { ...running.session, setAssistantCatalog, onboarding: onboardingControls(controls), contact: contactControls(controls),
+    stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     restart: async (mode?: "crash") => {
       await running.close(mode);
       running = await launch();

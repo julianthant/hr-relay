@@ -118,6 +118,18 @@ describe("store query plans", () => {
       assert.doesNotMatch(detail, /USE TEMP B-TREE/u);
     } finally { await fixture.dispose(); }
   });
+  it("reads a workflow's deleted Reruns through its unique key without a sort", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() => fixture.database.authority.deletedRuns.listStartedFrom("separations"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM deleted_runs"));
+      assert.deepEqual(reads.map(({ sql }) => normalizeSql(sql)), ["SELECT * FROM deleted_runs WHERE workflow = ? AND json_extract(receipt_json, '$.sourceRunId') IS NOT NULL"]);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const detail = raw.prepare(`EXPLAIN QUERY PLAN ${reads[0]?.sql ?? ""}`).all("separations").map(row => row.detail).join("\n");
+      assert.match(detail, /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\?\)/u);
+      assert.doesNotMatch(detail, /USE TEMP B-TREE/u);
+    } finally { await fixture.dispose(); }
+  });
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);
@@ -235,8 +247,6 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT \* FROM ocr_approved_snapshots WHERE run_id=\? ORDER BY created_at,id$/u, /SEARCH ocr_approved_snapshots USING INDEX ocr_approved_run_idx \(run_id=\?\)/u],
   [/^SELECT \* FROM write_intents WHERE status IN \('attempting', \?\) ORDER BY created_at, id$/u,
     /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u, "bounded: it orders only the unresolved saves, normally none or a few"],
-  [/^SELECT \* FROM deleted_runs WHERE workflow = \? AND json_extract\(receipt_json, '\$\.sourceRunId'\) IS NOT NULL$/u,
-    /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\?\)/u],
   [/^SELECT \* FROM deleted_runs WHERE workflow = \? AND item_id = \? ORDER BY attempt$/u,
     /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\? AND item_id=\?\)/u],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
@@ -250,7 +260,6 @@ async function shippedStatements(): Promise<readonly string[]> {
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),
       () => fixture.reader.authority.writeIntents.listUnresolved(),
-      () => fixture.reader.authority.deletedRuns.listStartedFrom(workflow),
       () => fixture.reader.authority.deletedRuns.listByItem({ workflow, itemId: randomUUID() }),
       () => fixture.reader.authority.failures.listByFingerprint("0".repeat(64))]) {
       for (const { sql } of traceSqliteStatements(work).statements) statements.add(normalizeSql(sql));
