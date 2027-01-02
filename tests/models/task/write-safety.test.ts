@@ -40,6 +40,6 @@ describe("sealed task contracts", () => {
     assert.equal(policy.contracts[0]?.reason, "the reviewed page cannot expose a durable receipt");
     assert.equal(Object.isFrozen(REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY), true);
     assert.equal(Object.isFrozen(REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY.contracts), true);
-    assert.deepEqual(REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY.contracts, []);
+    assert.deepEqual(REVIEWED_UNVERIFIABLE_BY_PAGE_POLICY.contracts.map(entry => entry.taskId), ["servicenow/submit-inquiry"]);
   });
 });
