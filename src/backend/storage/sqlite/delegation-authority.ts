@@ -11,7 +11,7 @@ import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../m
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { delegationChildCreateCommandId, delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
-import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
+import { admittedJoinMatches, delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 import type { QueueParent } from "../../../models/dashboard/queue-parent.js";
@@ -21,7 +21,7 @@ import {
   authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, memberSettlement,
   manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
 import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
-import { hasUnreadableEnding, hasWriteAnswerAfterStop } from "./write-answer-authority.js";
+import { hasUnreadableEnding, hasWriteAnswerAfterStop, holdsWriteAnswer } from "./write-answer-authority.js";
 
 type OriginalDelegationMember = { entry: DelegationManifest["children"][number]; original: RunRecord; dependency: DependencyRecord };
 type OriginalDelegationProof = { parent: RunRecord; invocation: z.infer<typeof DelegationInvocationRequestSchema>; children: OriginalDelegationMember[] };
@@ -290,7 +290,7 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     if (parent === undefined) throw new Error("delegation-parent-unavailable");
     child = parent;
   }
-  if (child.envelope.workflow !== homeWorkflow || hasUnreadableEnding(repositories, candidate)) return false;
+  if (child.envelope.workflow !== homeWorkflow || hasUnreadableEnding(repositories, candidate) || holdsWriteAnswer(repositories, candidate)) return false;
   if (candidate.envelope.parent === undefined) return true;
   const scoped = finishedEmergencyContactFilingClaim(repositories, candidate); if (scoped !== undefined) return scoped === "proved";
   authenticateRootRun(repositories, child);
@@ -390,8 +390,8 @@ function readReleasedDelegation(repositories: AuthorityRepositories, parent: Run
     const leaf = leaves?.find(node => node.id === invocation.nodeId);
     if (leaves !== undefined && leaf?.kind !== "child-run") throw new Error("delegation-owner-membership-mismatch");
     if (leaf?.kind === "child-run" && (invocation.edgeId !== leaf.edgeId || invocation.target.workflowId !== leaf.target.id
-      || manifest.cardinality !== leaf.cardinality || manifest.join !== leaf.join
-      || canonicalJsonStringify(manifest.policy) !== canonicalJsonStringify(leaf.policy)
+      || manifest.cardinality !== leaf.cardinality
+      || !admittedJoinMatches(leaf, manifest)
       || manifest.inputSchemaHash !== deriveSchemaHash(leaf.target.input, "input")
       || manifest.resultSchemaHash !== deriveSchemaHash(leaf.target.result, "output"))) throw new Error("delegation-manifest-binding-mismatch");
     groupForProjection(repositories, manifest);
@@ -403,8 +403,8 @@ function readReleasedDelegation(repositories: AuthorityRepositories, parent: Run
     if (admittedNodes.has(leaf.id)) continue;
     if (leaf.kind !== "child-run") throw new Error("delegation-owner-membership-mismatch");
     const evidence = repositories.dependencies.continuedEvidence(parent.envelope.runId, leaf.id, leaf.edgeId);
-    if (evidence === undefined || evidence.manifest.cardinality !== leaf.cardinality || evidence.manifest.join !== leaf.join
-      || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(leaf.policy)
+    if (evidence === undefined || evidence.manifest.cardinality !== leaf.cardinality
+      || !admittedJoinMatches(leaf, evidence.manifest)
       || evidence.manifest.inputSchemaHash !== deriveSchemaHash(leaf.target.input, "input")
       || evidence.manifest.resultSchemaHash !== deriveSchemaHash(leaf.target.result, "output")) throw new Error("delegation-owner-membership-mismatch");
   }

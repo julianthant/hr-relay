@@ -1,3 +1,4 @@
+import { validateRerunTransactionEvidence } from "../start/rerun-evidence.js";
 import { cancelledAnswerAudit } from "../commands/command-kernel.js";
 import { cancelledReceiptInputs } from "./cancelled-save-receipt.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
@@ -17,6 +18,7 @@ import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.
 import { authenticateOcrSnapshotApproval } from "../lifecycle/ocr-review-authority.js";
 import {
 ensureRunEvidenceReceipt,
+ReceiptWriteCompletionAuthorityUnavailableError,
 type EnsureReceiptOutcome,
 type EvidenceReceiptStore,
 type ReceiptWriteEvidence,
@@ -157,7 +159,15 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
       const failure = store.getFailure(run.lifecycle.failureId) as FailureRecord;
       assertTrustEvidenceIdentity(run, failure, "failure");
     }
+    const descriptor = descriptorFor(deps, byId, runId);
     const outcome = ensureRunEvidenceReceipt({ ...store, ...cancelledReceiptInputs(repositories, run, cancelledAnswerAudit),
+      readObservedWrite: evidence => {
+        const matches = validateRerunTransactionEvidence({ ...evidence, repositories, descriptor, run,
+          ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }) });
+        const [intent] = matches;
+        if (matches.length !== 1 || intent?.status !== "observed-present") throw new ReceiptWriteCompletionAuthorityUnavailableError();
+        return intent;
+      },
       readConfirmedWrite: intentId => repositories.writeIntents.getPublication(intentId),
       readReusedWrite: intentId => {
         const intent = repositories.writeIntents.get(intentId);
@@ -174,7 +184,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
         if (id !== runId) throw new Error("TRUST_RECEIPT_GATE_OWNER_MISMATCH");
         return continued;
       },
-    }, descriptorFor(deps, byId, runId), runId);
+    }, descriptor, runId);
     assertTrustEvidenceIdentity(run, outcome.receipt, "receipt");
     return outcome;
   });

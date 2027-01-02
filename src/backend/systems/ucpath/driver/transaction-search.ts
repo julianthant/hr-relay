@@ -11,7 +11,7 @@ import type { UcpathSsSmartHrSettlementDiagnostic } from "../../../../models/ui/
 import { UCPATH_SS_SMART_HR_RECEIPT_DISPLAY } from "../../../../models/ui/ucpath-ss-smart-hr.js";
 import { resolveUcpathElement, ucpathElementById, waitForUcpathState } from "./registry-locators.js";
 
-const SEARCH_URL = "https://ucphrprdpub.universityofcalifornia.edu/psc/ucphrprd/EMPLOYEE/HRMS/c/UC_EXTENSIONS.UC_SS_TBH.GBL";
+import { requireSearchCriteria, UCPATH_HIRE_UI } from "./hire-ui-registry.js";
 export const DRIVER_ANCHOR = Object.freeze({
   searchEmplIdOperator: '[id="UC_SS_TBH_DVW_EMPLID$op"]',
   searchCriteriaBanner: "#PTS_CRITTEXT_DISP",
@@ -190,11 +190,13 @@ export const failureReason = (error: unknown): string =>
 
 async function enterSearch(assertCurrent: () => void, page: Page, emplId: Eid) {
   assertCurrent();
-  await page.goto(SEARCH_URL, { waitUntil: "domcontentloaded", timeout: SCAN_BOUND_MS });
+  await page.goto(UCPATH_HIRE_UI.searchUrl, { waitUntil: "domcontentloaded", timeout: SCAN_BOUND_MS });
   assertCurrent();
   recordBrowserAction("opened", "ucpath.smart-hr.search");
   assertCurrent();
   await waitForUcpathState(assertCurrent, page, UCPATH_SS_SMART_HR_SEARCH_READY);
+  assertCurrent();
+  await UCPATH_HIRE_UI.clearSearch(page).click({ timeout: SCAN_BOUND_MS });
   assertCurrent();
   await resolveUcpathElement(page, UCPATH_SS_SMART_HR_SEARCH_EID_INPUT).fill(emplId);
   assertCurrent();
@@ -203,6 +205,14 @@ async function enterSearch(assertCurrent: () => void, page: Page, emplId: Eid) {
   await page.locator(DRIVER_ANCHOR.searchEmplIdOperator).selectOption(EQUALS_OPERATOR);
   assertCurrent();
   recordBrowserAction("selected", "ucpath.smart-hr.search-operator", EQUALS_OPERATOR);
+}
+
+export async function requireEmployeeQuery(page: Page, emplId: Eid) {
+  await requireSearchCriteria(page, emplId, "");
+  const operator = page.locator(DRIVER_ANCHOR.searchEmplIdOperator);
+  if (await operator.inputValue() !== EQUALS_OPERATOR || (await operator.locator("option:checked").innerText()).trim() !== "Equals") {
+    throw new FindingReadRefusal("Review the employee ID search in UCPath.");
+  }
 }
 
 function requireFreshSearch(beforeSearch: SsSmartHrSettlementObservation) {
@@ -309,6 +319,8 @@ export async function searchFindings(assertCurrent: () => void, page: Page, empl
   if (receiptRecipe.kind !== "css") {
     throw new Error("the SS Smart HR receipt settlement signal requires its proven CSS anchor");
   }
+  assertCurrent();
+  await requireEmployeeQuery(page, emplId);
   assertCurrent();
   await resolveUcpathElement(page, UCPATH_SS_SMART_HR_SEARCH_BUTTON).click();
   assertCurrent();

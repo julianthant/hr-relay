@@ -7,14 +7,14 @@ import type { Clock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "./separations-composition-data.js";
 import { createSeparationsSessionDrivers } from "./separations-session-drivers.js";
 
-const LostSubmitSchema = z.enum(["landed", "not-landed"]);
+const LostSubmitSchema = z.enum(["landed", "not-landed", "crash"]);
 export type LostSubmit = z.infer<typeof LostSubmitSchema>;
 const TransactionsSchema = z.strictObject({ rows: z.array(UcpathTransactionRowSchema), employmentRecords: z.array(UcpathTerminationEmploymentRecordObservationSchema) });
 type Transactions = z.infer<typeof TransactionsSchema>;
 
 const PENDING_TERMINATION: Transactions = {
   rows: [{ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME }],
-  employmentRecords: [{ transactionId: "T009000777", emplRecord: "0" }],
+  employmentRecords: [{ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" }],
 };
 const transactionsFile = (controls: string) => join(controls, "ucpath-transactions.json");
 const clicksFile = (controls: string) => join(controls, "ucpath-clicks");
@@ -33,7 +33,9 @@ function takeLostSubmit(controls: string): LostSubmit | undefined {
 
 export function journeyUcpathControls(controls: string) {
   return {
+    startWithNoTransactions() { writeFileSync(transactionsFile(controls), JSON.stringify({ rows: [], employmentRecords: [] })); },
     loseNextSubmit(lost: LostSubmit) { writeFileSync(lostSubmitFile(controls), lost); },
+    awaitingReceipt: () => existsSync(join(controls, "awaiting-receipt")),
     clicks: () => existsSync(clicksFile(controls)) ? readFileSync(clicksFile(controls), "utf8").trimEnd().split("\n") : [],
     transactions: () => readTransactions(controls).rows.map(row => row.transactionId),
   };
@@ -59,7 +61,11 @@ export function journeySeparationsUcpath(controls: string, clock: Clock) {
       appendFileSync(clicksFile(controls), `${String(id)}\n`);
       const lost = id === UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON ? takeLostSubmit(controls) : undefined;
       if (lost === undefined) return submit(id, capability);
-      if (lost === "landed") await submit(id, capability);
+      if (lost !== "not-landed") await submit(id, capability);
+      if (lost === "crash") {
+        writeFileSync(join(controls, "awaiting-receipt"), "");
+        return new Promise<never>(() => {});
+      }
       throw new Error("Synthetic lost UCPath submission");
     } };
 }

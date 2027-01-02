@@ -8,7 +8,7 @@ import type { ViewKey } from "../../../storage/sqlite/read-model/model-protocol.
 interface Target { readonly runId: string; readonly captures: RunCaptureAvailabilityWire }
 type Request = (Target & { kind: "detail" | "panel" }) | { kind: "panels"; targets: readonly Target[] };
 
-function verifiedDetail(detail: RunDetailWire, target: Target) {
+export function verifiedDetail(detail: RunDetailWire, target: Target) {
   if (detail.runId !== target.runId) throw new Error("dashboard-model-detail-identity-mismatch");
   if (target.captures.state !== "available") {
     const { omittedSteps, decision, settledSaveDecisions, availableSections, ...prefix } = detail;
@@ -46,13 +46,27 @@ export function modelDeadlineError(signal: AbortSignal, error?: unknown) {
   return pendingModels.get(signal)?.position().state === "rebuilding" ? new DashboardReadModelError() : undefined;
 }
 
-async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: AbortSignal) {
+const panelSelections = new WeakMap<AbortSignal, number>();
+let panelSelectionOrder = 0;
+
+export function markPanelSelection(signal: AbortSignal): void {
+  if (!panelSelections.has(signal)) panelSelections.set(signal, ++panelSelectionOrder);
+}
+
+export function panelSelection(signal: AbortSignal): number | undefined {
+  return panelSelections.get(signal);
+}
+
+async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: AbortSignal, panelSignal?: AbortSignal) {
   const openView = model.open.bind(model);
   await Promise.all(keys.map(key => openView(key, signal)));
   for (;;) {
     if (signal.aborted) throw new DashboardReadModelError(signal.reason);
     const bodies = keys.flatMap(key => model.body(key)?.body ?? []);
-    if (bodies.length === keys.length) return bodies;
+    if (bodies.length === keys.length) {
+      if (panelSignal !== undefined) markPanelSelection(panelSignal);
+      return bodies;
+    }
     await nextTurn();
     const retry = new AbortController();
     const held = AbortSignal.any([signal, retry.signal]);
@@ -63,6 +77,7 @@ async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: 
 
 export async function openRunBodies(model: ReadModel | undefined, request: Request, facts: string, options: {
   signal: AbortSignal | undefined;
+  panelSignal?: AbortSignal | undefined;
   unwrap: (body: string) => string | undefined;
   panel: (input: unknown) => { detail: RunDetailWire };
 }) {
@@ -74,9 +89,10 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   const targets = request.kind === "panels" ? request.targets : [request];
   const keys = targets.map((target): ViewKey => request.kind === "detail" ? `run-detail:${target.runId}` : `run-panel:${target.runId}`);
   setRunViewFacts(model, facts);
-  if (options.signal !== undefined) pendingModels.set(options.signal, model);
+  const owner = options.panelSignal ?? options.signal;
+  if (owner !== undefined) pendingModels.set(owner, model);
   try {
-    const opened = await openTogether(model, keys, signal);
+    const opened = await openTogether(model, keys, signal, options.panelSignal);
     const bodies = targets.map((target, index) => {
       const current = opened[index];
       if (current === undefined) throw new Error("dashboard-model-open-body-missing");
@@ -89,7 +105,7 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
     });
     return JSON.stringify(request.kind === "panels" ? bodies : bodies[0]);
   } finally {
-    if (options.signal !== undefined) pendingModels.delete(options.signal);
+    if (owner !== undefined) pendingModels.delete(owner);
     controller.abort();
   }
 }

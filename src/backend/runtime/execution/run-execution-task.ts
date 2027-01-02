@@ -276,7 +276,7 @@ async function runArmed(env: TaskEnvironment, details: Invocation, prepared: Ret
   };
   if (need === undefined) {
     return await withBrowserActionNotes(clock, () => raceAbortable(
-      Promise.resolve().then(() => run({ input: parsedInput, ctx: { ...ctxCommon, ...ctxExtras } })),
+      Promise.resolve().then(() => run({ input: parsedInput, ctx: { ...ctxCommon, ...ctxExtras, parentEdgeId: env.context.envelope.parent?.edgeId } })),
       controller.signal, contract.id, retain,
     ), (actions) => drainBrowserActions(spanPath, actions));
   } else {

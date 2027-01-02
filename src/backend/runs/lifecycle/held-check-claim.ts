@@ -4,7 +4,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { expectedResumeCommandId } from "./delegation-invocation.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { descendantPauseCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { descendantPauseCommandId, startupResumeCommandId, stopPauseCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -305,6 +305,11 @@ function treeResume(repositories: AuthorityRepositories, audit: ResumeAudit, pau
   const expected = runId === tree.root.envelope.runId ? tree.pauseId : descendantPauseCommandId(tree.pauseId, runId);
   return pause.request.commandId === expected
     && audit.versionChanges.slice(1).every(change => descendantResume(repositories, tree, change, audit.request.commandId));
+}
+
+export function provedStartupResume(pause: Interrupt, resume: Interrupt) {
+  const { runId, expectedVersion, commandId, origin } = resume.request;
+  return pause.request.origin === "shutdown" && origin === undefined && commandId === startupResumeCommandId(runId, expectedVersion);
 }
 
 export function provedResume(repositories: AuthorityRepositories, run: RunRecord, pause: Interrupt, edit: Interrupt) {

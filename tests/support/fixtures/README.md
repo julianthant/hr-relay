@@ -103,6 +103,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
+| `fixtures/kuali-finalization-queries.ts` | Kuali Action List and Save queries for finalization tests |
 | `fixtures/kuali-receipt-fixture.ts` | committed Kuali receipt evidence and retained contract variants |
 | `fixtures/kuali-receipt-write.ts` | paired Kuali write intent and committed attempt |
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |
@@ -154,6 +155,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/credential-retention-proof.ts` | validates child proof messages and selects logout scenarios |
 | `helpers/credential-keychain-process-preload.mjs` | resolves keyring imports to the fake before child fixture evaluation |
 | `helpers/caching-compiler-host.ts` | content-checked shared parsed compiler sources and fresh Programs |
+| `helpers/backend/copied-profile-settings.ts` | saves settings, queues runs, holds admission and reads them back in a synthetic person store and its disposable copy |
 | `helpers/backend/cross-date-search-harness.ts` | cross date search harness |
 | `helpers/backend/dashboard-harness.ts` | dashboard harness |
 | `helpers/backend/dashboard-authority.ts` | in-memory dashboard authority and worker state |
@@ -168,6 +170,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/chatgpt-credential-worker.ts` | inherited-lifetime ChatGPT transaction exclusion; requires the fake keychain |
 | `processes/failure-resolution-peer.ts` | failure resolution peer |
 | `helpers/backend/http-route-harness.ts` | http route harness |
+| `fixtures/release/main-installation.ts` | Stopped format 9 installation, quit records and shutdown backup for release preflight. |
+| `fixtures/storage/retained-historical-data.ts` | Historical runs, settings and evidence, including the schema 30 store for release preflight. |
 | `fixtures/storage/retired-integrity-notice.ts` | Stored notification whose publications carry the retired `integrity-check` concern. |
 | `fixtures/storage/retained-workbook-merge.ts` | Authenticated completed merge record retained for historical replay and retired-action route proofs. |
 | `helpers/backend/served-database-surfaces-fixtures.ts` | served database surfaces fixtures |
@@ -319,6 +323,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/command-custody-worker.ts` | Isolated command browser launch/close and stale Duo-release custody proofs, launched only by `backend/runtime/browser/command-browser.integration.test.ts` |
 | `processes/owner-image-close-retention.ts` | Owner-image reader close failures (pinned reader and full owner doctor pass) keep the image and refuse admission release, launched only by `architecture/storage/readonly-authority-snapshot.test.ts` |
 | `processes/owner-image-heartbeat-peer.ts` | Separate-process worker heartbeat peer that commits during a claim's doctor pass, launched only by `backend/storage/sqlite/storage-doctor.heartbeat-claim.integration.test.ts` |
+| `fixtures/historical-pending-sweep.ts` | Seeds a committed UCPath sweep for Separations recovery and receipt tests without selecting or deleting pending rows. |
 | `fixtures/historical-run.ts` | Seeds retained run records for historical command and recovery proofs. |
 | `fixtures/onboarding-module.ts` | Synthetic Onboarding module with the remote I-9 task bound to its live fixture contract. |
 | `fixtures/onbase-filing-parent.ts` | Synthetic parent that files through the unchanged Emergency Contact delegate for OnBase executor tests. |

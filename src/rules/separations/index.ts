@@ -1,3 +1,4 @@
+export { filingDate, filingJob } from "./employment-staging.js";
 export {
   DEPARTMENT_OPTION_REFUSAL_CODES,
   kualiDepartmentOptionCode,
@@ -29,7 +30,7 @@ export {
   employeeIdFromLookupComparison,
   protectIdentityEvidencePacket,
 } from "./identity-evidence.js";
-export { JobSummaryClassificationSchema } from "./job-summary-classification.js";
+export { classifyJobStatus, JobSummaryClassificationSchema } from "./job-summary-classification.js";
 export {
   SEPARATION_SUBJECT_REFUSAL_CODES,
   SeparationSubjectSchema,

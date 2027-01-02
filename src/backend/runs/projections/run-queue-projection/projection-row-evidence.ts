@@ -1,3 +1,5 @@
+import { I9CheckCanonicalInput } from "../../../../models/workflows/i9-check/input.js";
+import { approvedI9Employee } from "../../../../rules/i9-check/retention.js";
 import { TERMINAL_QUEUE_STATUSES, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { OperatorReceiptProjection } from "../../../../models/trust/evidence.js";
@@ -6,10 +8,15 @@ import { EidSchema, LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { workStudyUsDate } from "../../../../rules/work-study/plan.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
+import { SAVE_ANSWER_HOLD } from "../../../storage/sqlite/write-answer-authority.js";
 import type { StoredQueueFact } from "../../../storage/sqlite/run-state-facts.js";
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
+
+export function damageCardLine(message: string | undefined): string | undefined {
+  return message === SAVE_ANSWER_HOLD ? "Save unverified. Do not save again" : message;
+}
 
 export type WarningVerdict =
   | { kind: "not-terminal"; status: QueueSurfaceWire["status"] }
@@ -99,6 +106,12 @@ export function projectQueueFacts({ run, descriptor, stored, lookup }: Readonly<
 }>): QueueSurfaceWire["facts"] {
   if (descriptor === undefined) return { state: "absent", reason: "this workflow is no longer registered, so it declares no key facts" };
   if (stored.length === 0) return { state: "absent", reason: "no finished step of this run has recorded a key fact" };
+  if (run.envelope.parent?.edgeId === "i9-people") {
+    const eid = stored.find(fact => fact.key === "employee-id")?.value;
+    if (eid !== undefined && !approvedI9Employee(I9CheckCanonicalInput.parse(run.input.parsed.value).recordId, eid)) {
+      return { state: "absent", reason: "The employee ID differs from the approved record" };
+    }
+  }
   const privateValue = runCanaryValueTest(run, lookup);
   const facts = descriptor.details
     .flatMap(detail => detail.queue === undefined ? [] : [{ detail, queue: detail.queue }])

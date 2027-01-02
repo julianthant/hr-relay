@@ -4,7 +4,7 @@ import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, asser
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { ExclusiveSessionLeaseSchema } from "../../../../src/models/sessions/exclusive-session-lease.js";
-import { WriteAttemptIdSchema } from "../../../../src/rules/identity/ids.js";
+import { RunIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../../../src/rules/identity/ids.js";
 import { deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-authority-reason.js";
 import { WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
 import { ABSENCE_1, ABSENCE_2, LATEST, NOW, UUID_1, UUID_6, WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -151,14 +151,17 @@ it("accepts shutdown custody for a recorded ending only on its exact paused run"
   const { recheck: _recheck, ...unanswered } = intent;
   const envelope = { ...queued.envelope, workflow: intent.workflowId, itemId: intent.itemId, runId: intent.runId, attempt: intent.runAttempt };
   const owner = (fields: object) => RunRecordSchema.parse({ ...paused, envelope: { ...envelope, ...fields } });
-  const facts = { ...empty, runs: [owner({})], writeIntents: [intent], recordedEndingWriteAttempts: [intent.currentAttemptId] };
+  const proof = { runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId };
+  const facts = { ...empty, runs: [owner({})], writeIntents: [intent], recordedEndingWriteAttempts: [proof] };
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
   assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
 
   for (const [condition, overrides] of Object.entries({
     "missing proof": { recordedEndingWriteAttempts: [] },
-    "proof of a different attempt": { recordedEndingWriteAttempts: [WriteAttemptIdSchema.parse(UUID_6)] },
+    "proof of a different attempt": { recordedEndingWriteAttempts: [{ ...proof, currentAttemptId: WriteAttemptIdSchema.parse(UUID_6) }] },
+    "proof of a different run": { recordedEndingWriteAttempts: [{ ...proof, runId: RunIdSchema.parse(UUID_6) }] },
+    "proof of a different intent": { recordedEndingWriteAttempts: [{ ...proof, writeIntentId: WriteIntentIdSchema.parse(UUID_6) }] },
     "proof of the other kind": { recordedEndingWriteAttempts: [], failedReadBackWriteAttempts: [intent.currentAttemptId] },
     "queued run": { runs: [RunRecordSchema.parse({ ...queued, envelope })] },
     "missing run": { runs: [] },

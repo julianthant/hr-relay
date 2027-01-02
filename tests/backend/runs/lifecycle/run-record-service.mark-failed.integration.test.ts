@@ -407,7 +407,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     const { harness, unchanged } = await damagedEnding(true);
     const result = runCommand(harness, "resume");
     assert.ok(result.state === "rejected");
-    assert.equal(result.message, `Could not resume the run: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+    assert.equal(result.message, `Could not resume the run. The save record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
     assert.throws(() => harness.database.authority.runs.listPage({ offset: 0, limit: 1 }), /run-search-index-rebuild-required/u);
     unchanged();
   });
@@ -462,15 +462,16 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     pauseForClose(harness);
     const custody = harness.database.custody.readProfileResourceCustody();
     assert.doesNotThrow(() => assertShutdownResourcesClosed(custody));
-    assert.deepEqual(custody.recordedEndingWriteAttempts, [intent.currentAttemptId]);
+    assert.deepEqual(custody.recordedEndingWriteAttempts, [{ runId: intent.runId, writeIntentId: intent.writeIntentId, currentAttemptId: intent.currentAttemptId }]);
     assert.throws(() => assertShutdownResourcesClosed({ ...custody, recordedEndingWriteAttempts: [] }), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertShutdownResourcesClosed({ ...custody, runs: [] }), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertCredentialCopyResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
     assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
   });
 
-  it.each(BROKEN_PROOFS)("refuses the ending with %s", async (_name, change) => {
-    const { harness } = await recordedEnding();
+  async function assertBroken(type: Parameters<typeof resolutionCommand>[0], change: typeof BROKEN_PROOFS[number][1]) {
+    const { harness, target } = await lostSave();
+    assert.equal(harness.kernel.execute(resolutionCommand(type, target, {})).state, "applied");
     pauseForClose(harness);
     assert.doesNotThrow(() => closeForShutdown(harness));
     const answer = parkedIntent(harness.database);
@@ -480,8 +481,14 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assert.deepEqual(custody.writeIntents.map(({ writeIntentId, status }) => [writeIntentId, status]), [[answer.writeIntentId, "parked"]]);
     assert.equal(custody.recordedEndingWriteAttempts, undefined);
     assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
-  });
+    resumeSystemPausedRuns(harness.database, testRunService(harness.database, harness.clock));
+    assert.equal(queuedRun(harness.database).pause?.state, "paused");
+  }
 
+  it.each(BROKEN_PROOFS)("refuses shutdown after Mark as failed with %s", async (_name, change) => assertBroken("fail-read-back", change));
+  const answers = ["recheck-write", "resolve-write-absent"] as const;
+  it.each(answers.flatMap(type => BROKEN_PROOFS.map(([name, change]) => [type, name, change] as const)))(
+    "refuses shutdown after %s with %s", async (type, _name, change) => assertBroken(type, change));
   it("closes and ends the run once after a backup from that moment is restored", async () => {
     const { harness, intent, events } = await recordedEnding();
     pauseForClose(harness);
@@ -492,14 +499,6 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assertEndedUnresolved({ ...harness, database }, intent, events);
     assert.equal(database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID).length, 1);
     assert.doesNotThrow(() => closeForShutdown({ database }));
-  });
-
-  it.each(["recheck-write", "resolve-write-absent"] as const)("still refuses while %s waits", async answer => {
-    const { harness, target } = await lostSave();
-    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
-    pauseForClose(harness);
-    assert.equal(harness.database.custody.readProfileResourceCustody().recordedEndingWriteAttempts, undefined);
-    assert.throws(() => closeForShutdown(harness), /profile-shutdown-custody-unproved/u);
   });
 });
 
@@ -571,10 +570,12 @@ describe("an interruption between Mark as failed and the end of the run", () => 
 });
 
 describe("a run without a recorded ending", () => {
-  it.each(["recheck-write", "resolve-write-absent"] as const)("stays paused after a reopen while %s waits", async answer => {
+  it("refuses shutdown and stays paused after a reopen while Check again waits", async () => {
     const { harness, target, events } = await lostSave();
-    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
+    const command = resolutionCommand("recheck-write", target, {});
+    assert.equal(harness.kernel.execute({ ...command, payload: { occurrenceKeyDigest: command.payload.occurrenceKeyDigest } }).state, "applied");
     pauseForClose(harness);
+    assert.throws(() => closeForShutdown(harness), /profile-shutdown-custody-unproved/u);
     const { database } = harness.restart();
     const paused = queuedRun(database);
     assert.equal(paused.pause?.state, "paused");

@@ -138,7 +138,7 @@ it("shows the real clicks and filling pages only for the work the chosen transac
   const live = walk(spec).values;
   assert.deepEqual(clicks("identity-check", live), ["Search"]);
   assert.deepEqual(clicks("kronos-timecard", live), ["Search"]);
-  assert.deepEqual(clicks("pending-termination", live), ["Search", "Delete Selected Transactions"]);
+  assert.deepEqual(clicks("pending-termination", live), ["Search"]);
   assert.deepEqual(clicks("ucpath-transaction", live), ["Create Transaction", "Continue", "Save and Submit"]);
   assert.deepEqual(clicks("kuali-finalization", live), ["Save"]);
   const dry = walk(spec, { "dry-run": "true" }).values;

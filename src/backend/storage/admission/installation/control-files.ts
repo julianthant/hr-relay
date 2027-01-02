@@ -73,12 +73,13 @@ export function readProfileEvidence<T>(path: string, schema: z.ZodType<T>): T {
 export function assertBrowserFormats(
   { control, machine, resolvedLocator }: Readonly<{ control: string; machine: string; resolvedLocator: { installationId: string } }>,
   stoppedForward: boolean, restoreOperationId: string | undefined,
-): void {
+) {
   if (!stoppedForward && lstatMaybe(join(control, "browser-root-upgrade.json"))) fail("browser-root-upgrade-pending");
   const path = join(machine, "browser-roots.json");
   const browsers = stoppedForward || restoreOperationId !== undefined
     ? parseStoppedBrowserRootUpgradeSource(readProfileEvidence(path, z.unknown())) : readProfileEvidence(path, BrowserRootsSchema);
   if (browsers.installationId !== resolvedLocator.installationId) fail("browser-registry-installation-mismatch");
+  return browsers;
 }
 
 export function controlUpgradeFile(path: string, maxBytes = 1_048_576) {

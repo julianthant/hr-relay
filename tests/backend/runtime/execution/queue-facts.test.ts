@@ -85,7 +85,9 @@ describe("Queue facts on a finished step", () => {
     const crm = { state: "checked" as const, records: [record] };
     const person = { results: [], selection: { status: "not-found" as const, selected: null, candidateEids: [], searchName: "10000003" } };
     const identity = resolvePersonLookupIdentity({ input, person, crm });
-    const outcome = derivePersonLookupOutcome({ input, identity });
+    expect(derivePersonLookupOutcome({ input, identity }).details.eid).toBeNull();
+    const outcome = derivePersonLookupOutcome({ input, identity, verifiedCrm: crm });
+    expect(outcome.state).toBe("crm-only");
     expect(outcome.details.eid).toBe("10000003");
     expect(recorded([checkpoint("crm-identity", identity), checkpoint("active-status", outcome)])?.some(({ key }) => key === "detail-eid")).toBe(false);
   });

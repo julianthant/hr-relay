@@ -62,7 +62,7 @@ it("serves an older proposal without values and leaves its own request in place"
 
 it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
   const effect = (id: string) => startEffect(DESCRIPTORS.find(candidate => candidate.id === id) ?? assert.fail(id), true);
-  assert.deepEqual(effect("separations"), { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." });
+  assert.deepEqual(effect("separations"), { label: "Saves", value: "Nothing", line: "Stops before the commit: Check Pending Terminations." });
   assert.deepEqual(effect("person-lookup"), { label: "Saves", value: "Nothing", line: "Stops before the commit." });
 });
 

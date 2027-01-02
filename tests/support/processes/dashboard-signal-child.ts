@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock } from "node:test";
 import { Worker } from "node:worker_threads";
+import { authenticateStoredWriteResolution } from "../../../src/backend/storage/sqlite/authority-run-evidence.js";
+import { I9_SEARCH_READ, I9_SEARCH_RESULTS } from "../../../src/models/ui/i9-creation.js";
+import { sha256Hex } from "../../../src/rules/validation/sha256.js";
+import { WriteIntentRecordSchema } from "../../../src/rules/write-safety/write-safety.js";
 import { DashboardStreamHub } from "../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { dashboardStopCauses, installProcessCrashHandlers } from "../../../src/backend/app/bootstrap/process-crash.js";
 import { composeDashboardApplication } from "../../../src/backend/app/composition/dashboard/compose.js";
@@ -65,11 +69,38 @@ if (fault === "queue-day-get-overtaken") {
     queueDayGet.exit(replayWorkerActivity);
   });
 }
+
+function restoreQueuedAbsence(store: DatabaseSync, writeIntentId: string) {
+  const row = store.prepare(`SELECT payload_json FROM write_intents WHERE id=? AND status='parked'
+    AND json_extract(payload_json,'$.recheck.commandId') IN
+      (SELECT command_id FROM command_audits WHERE json_extract(payload_json,'$.request.type')='resolve-write-absent')`).get(writeIntentId);
+  if (row === undefined) return false;
+  const intent = WriteIntentRecordSchema.parse(JSON.parse(String(row.payload_json)));
+  if (intent.status !== "parked" || !intent.recheck || intent.taskId !== "i9/create-profile") throw new Error("Expected a queued I-9 profile answer");
+  const { recheck, parkedCode: _code, message: _message, authorityReason: _reason, ...base } = intent;
+  const { commandId, auditId, expectedRunVersion, requestedAt: resolvedAt } = recheck;
+  const { generation, idempotencyKeyDigest, bindingProofDigest, runId, runAttempt } = intent;
+  const evidence = { idempotencyKeyDigest, source: I9_SEARCH_RESULTS, sourceState: I9_SEARCH_READ, observedAt: resolvedAt,
+    queryDigest: sha256Hex(intent.idempotencyKey), evidenceRef: `observation:${commandId}` };
+  const retryable = WriteIntentRecordSchema.parse({ ...base, status: "retryable", version: intent.version + 1, resolvedAt, updatedAt: resolvedAt,
+    settlement: { state: "operator-confirmed-absent", writeIntentId, generation, operator: "local-operator", confirmedAt: resolvedAt, evidence },
+    resolution: { commandId, auditId, expectedRunVersion, writeIntentId, writeAttemptId: intent.currentAttemptId,
+      generation, bindingProofDigest, idempotencyKeyDigest, runId, runAttempt, decision: "absent", resolvedAt } });
+  authenticateStoredWriteResolution(store, retryable);
+  const result = store.prepare("UPDATE write_intents SET status='retryable', payload_json=? WHERE id=? AND status='parked'").run(JSON.stringify(retryable), writeIntentId);
+  if (result.changes !== 1) throw new Error("Queued I-9 profile answer changed");
+  return true;
+}
+
 if (fault === "journey") {
   const damage = join(barrier, "damage-ending");
+  const queuedAbsence = join(barrier, "queued-absence");
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");
   DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
+    if (args[0].startsWith("UPDATE database_states SET authority_generation=") && existsSync(queuedAbsence)) {
+      if (restoreQueuedAbsence(this, readFileSync(queuedAbsence, "utf8"))) DatabaseSync.prototype.prepare = prepare;
+    }
     if (args[0].startsWith("UPDATE database_states SET authority_generation=") && existsSync(damage)) {
       const result = prepare.call(this, `UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck')
         WHERE id=? AND status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN

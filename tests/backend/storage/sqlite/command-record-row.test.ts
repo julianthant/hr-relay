@@ -145,6 +145,12 @@ describe("command row state", () => {
     expect(commandFromRow(pair(ordinary, erroredAudit, "uncertain").command)).toEqual(ordinary);
     expect(() => commandFromRow(pair(ordinary, erroredAudit, "refused").command)).toThrow(/command-row-outcome-mismatch/u);
   });
+  it("refuses a matching stored audit and refusal outcome for a different request", () => {
+    expect(commandFromRow(pair(ordinary, replanAudit, "refused").command)).toEqual(ordinary);
+    const mismatched = pair(ordinary, { ...replanAudit, request: { ...ordinary, source: "dashboard" } }, "refused");
+    expect(mismatched.audit?.payload_json).toBe(mismatched.command.outcome_json);
+    expect(() => commandFromRow(mismatched.command)).toThrow(/command-row-outcome-mismatch/u);
+  });
   it.each([[erroredAudit, "uncertain"], [replanAudit, "refused"], [ordinaryAudit, "succeeded"]])("settles to the state of its audit result", (audit, state) => {
     const db = memoryDatabase();
     expect(insertNativeCommand(db, ordinary)).toBe(1);

@@ -1,3 +1,4 @@
+import { I9_ID_MISMATCH } from "../../../rules/i9-check/retention.js";
 import { containsDryRunSample } from "../../../models/workflow/dry-run.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
@@ -30,7 +31,16 @@ export function observedFieldsForLogs({ event, producer }: ObservationScan, hist
   if (producer.presentationUnavailable) {
     return event.points.slice(0, 1).map(point => historicalDisplayField(point.direction, "Historical observation", point.field));
   }
-  return projectObservedOperatorFields(event, producer.operatorFields, historical);
+  const fields = projectObservedOperatorFields(event, producer.operatorFields, historical);
+  if (historical || producer.taskId !== "workflow:i9-check/read-retention-row") return fields;
+  const values = event.points.flatMap(point => point.values);
+  const has = (key: string, text: string) => values.some(value => value.key === key && value.state === "allowed" && value.value === text);
+  const { foundInUcpath, notes, label } = I9_ID_MISMATCH;
+  if (!has("row.foundInUcpath", foundInUcpath) || !has("row.notes", notes)) return fields;
+  return projectObservedOperatorFields(event, [
+    { kind: "output", fieldPath: "row.foundInUcpath", label: "UCPath result", display: { cases: [{ value: foundInUcpath, text: label }] } },
+    { kind: "output", fieldPath: "row.notes", label: "Notes" },
+  ]);
 }
 
 const atPath = (value: unknown, path: readonly string[], order: readonly number[] = [],

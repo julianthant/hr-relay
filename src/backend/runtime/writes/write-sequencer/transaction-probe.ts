@@ -71,6 +71,9 @@ export function isUnreviewedTransaction(verdict: RuntimeProbeVerdict): boolean {
 }
 
 export function indeterminateProbeError(verdict: RuntimeProbeVerdict, refusal: WriteSafetyAuthorityError): Error {
+  if (verdict.state === "unknown" && (verdict.reason === "PENDING_TERMINATIONS" || verdict.reason === "TERMINATION_POSITION_UNPROVEN")) {
+    return new CatalogedError(verdict.reason, { disposition: "refused", retryable: false, wireText: "catalog" }, ERROR_CATALOG[verdict.reason].text, { cause: refusal });
+  }
   return isUnreviewedTransaction(verdict)
     ? new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" }, refusal.message, { cause: refusal })
     : refusal;

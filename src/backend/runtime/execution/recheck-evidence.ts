@@ -1,3 +1,4 @@
+import { UcpathPendingSweepSettlementProofSchema } from "../../../models/ui/ucpath-smart-hr-termination.js";
 import { behindSettledWork } from "../../../rules/workflow/read-replay.js";
 import { matchesApproval, matchesGateBinding } from "../../runs/lifecycle/held-check-gates.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
@@ -12,17 +13,42 @@ import { requestedParkedWriteRecheck } from "./run-execution-write.js";
 import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { IdempotencyKeySchema } from "../../../rules/write-safety/write-safety.js";
+import { TransactionOutcomeSchema, type TransactionOutcome } from "../../../rules/write-safety/write-safety-primitives.js";
 import { priorWriteIntent } from "../../runs/lifecycle/held-check-replays.js";
+import { matchesFencedKey } from "../../../rules/write-safety/fenced-key.js";
 import { matchesGateSettlement, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
-  deps: Pick<RunExecutionContext["deps"], "authority">;
-}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+type PriorContext = Pick<RunExecutionContext, "runId" | "envelope"> & { deps: Pick<RunExecutionContext["deps"], "authority"> };
+type PriorTransaction = Extract<RuntimeFlowNode, { kind: "transaction" }>;
+
+function authenticateEmptySweep({ deps, envelope }: PriorContext, node: PriorTransaction, key: string,
+  outcome: Extract<TransactionOutcome, { disposition: "already-present" }>) {
+  const observed = deps.authority.withAuthorityTransaction?.(repositories => repositories.writeIntents.findByPermanentKey("ucpath", key));
+  const proof = UcpathPendingSweepSettlementProofSchema.parse(outcome.proof.value);
+  if (proof.selectedTransactionIds !== "none" || observed?.status !== "observed-present" || observed.taskId !== node.commit.uses.id
+    || observed.workflowId !== envelope.workflow || observed.itemId !== envelope.itemId || !matchesFencedKey(key, node, observed)
+    || Date.parse(observed.observedAt) > Date.parse(outcome.observedAt)
+    || canonicalJsonStringify(observed.observedProof) !== canonicalJsonStringify(outcome.proof)) {
+    throw new RunContinuationRefusedError("recheck-prior-write-unproved");
+  }
+}
+
+export function authenticatePriorWrite(context: PriorContext, node: PriorTransaction,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
+  const commit = node.commit.uses;
+  const input = commit.input.parse(node.commit.bind(scope));
+  const key = IdempotencyKeySchema.parse(Reflect.apply(commit.writeSafety.idempotency.key, undefined, [input]));
+  const outcome = TransactionOutcomeSchema.parse(record.output.value);
+  if (runId !== envelope.runId || record.runId !== runId || record.attempt !== envelope.attempt) throw new RunContinuationRefusedError("recheck-prior-write-unproved");
+  if (outcome.disposition === "already-present" && outcome.proofSource === "live-probe" && attemptId === undefined
+    && commit.id === "ucpath/delete-pending-terminations" && outcome.observedAt === record.writtenAt) {
+    return authenticateEmptySweep(context, node, key, outcome);
+  }
   const matched = deps.authority.withAuthorityTransaction?.(repositories => priorWriteIntent(repositories, envelope, node, { scope, record }));
-  if (runId !== envelope.runId || record.runId !== runId || record.attempt !== envelope.attempt || !matched
+  if (!matched
     || attemptId !== undefined && matched.currentAttemptId !== attemptId) {
     throw new RunContinuationRefusedError("recheck-prior-write-unproved");
   }

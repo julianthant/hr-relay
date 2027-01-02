@@ -74,6 +74,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const answerSaved = (run: RunRecord, transactionId?: string) => command(run, parkedWriteAnswer(database, current(run), true, transactionId));
   const answerNotSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), false));
+  const markFailed = (run: RunRecord) => command(run, { ...parkedWriteAnswer(database, current(run), false), type: "fail-read-back" });
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);
     return logs.reader.page({ runId: run.envelope.runId });
@@ -86,15 +87,16 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, answerIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, answerIdentity, cancel, retry, answerSaved, answerNotSaved, markFailed, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
-  sessions: SessionFactoryHarness, { resolve, artifacts }: {
+  sessions: SessionFactoryHarness, { resolve, artifacts, stores }: {
+    stores: RunExecutorDependencies["stores"] | undefined;
     resolve: (id: string) => AnyWorkflowDescriptor | undefined;
     artifacts?: RunExecutorDependencies["artifacts"];
   }) {
-  const h = await world.executorHarness({ descriptor, sessions });
+  const h = await world.executorHarness({ descriptor, sessions, ...(stores && { stores }) });
   const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
   const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
@@ -105,7 +107,9 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const library = createWorkbookLibraryService({ repository: database.authority.workbooks, clock, sync: unexpectedWorkbookSync });
   const runWorkbooks = createRunWorkbookService({ database, clock });
-  const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores, authority: database,
+  const writeReads = { ...database.authority };
+  const writeSequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: h.deps.stores,
+    authority: { authority: writeReads, withAuthorityTransaction: work => database.withAuthorityTransaction(work), writes: database.writes, runLifecycle: database.runLifecycle },
     sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: h.deps.log });
   const deps: RunExecutorDependencies = { ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }), writeSequencer,
@@ -119,14 +123,14 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
           return { workflowId: source.id, workflowLabel: source.label, partitionDay: searchPartitionDay(new Date(run.envelope.enqueuedAt)) }; },
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); },
           readFields: command => runWorkbooks.readReferenceFields(run, command) } }) } } }) } });
-  return { database, clock, execution, h, descriptor, resolve, stateRoot, library };
+  return { database, clock, execution, h, descriptor, resolve, stateRoot, library, writeReads };
 }
 
-export function createReferenceCheckWriteWorld() {
+export function createReferenceCheckWriteWorld(createStores?: () => RunExecutorDependencies["stores"]) {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
     artifacts?: RunExecutorDependencies["artifacts"]) {
-    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts });
+    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts, stores: createStores?.() });
     const { database, clock, stateRoot, library, execution } = prepared;
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,
@@ -143,6 +147,12 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, library, kernel: execution.kernel, start, execute, step: execution.step, spreadsheet, ...reviewActions(prepared) };
+    const restart = async (run: RunRecord) => {
+      const { run: settled } = await execution.freshExecutor().execute(run, world.SIGNAL);
+      assert.ok(settled);
+      return settled;
+    };
+    return { database, clock, stateRoot, library, kernel: execution.kernel, start, execute, step: execution.step, restart,
+      spreadsheet, writeReads: prepared.writeReads, lifecycle: execution.lifecycle, ...reviewActions(prepared) };
   } };
 }

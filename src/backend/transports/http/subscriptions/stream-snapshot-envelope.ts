@@ -8,6 +8,8 @@ export type SnapshotEnvelope = Extract<DashboardStreamEnvelope, { type: "snapsho
 export interface FramedDay {
   readonly cursor: ProjectionCursor;
   readonly position: number;
+  readonly processRevision?: number | undefined;
+  readonly validUntil?: number | undefined;
   readonly payloadJson: string;
   readonly payload: DashboardDayWire | undefined;
   readonly patchBasis: QueuePatchBasis | undefined;

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { UcpathJobRow } from "../../models/ui/ucpath-job-summary.js";
+import { LocalDateSchema } from "../identity/ids.js";
+import type { UcpathJobRow, UcpathJobSummary } from "../../models/ui/ucpath-job-summary.js";
 import { UcpathJobCellSchema } from "../../models/ui/ucpath-job-summary.js";
 import {
   KualiPayrollTitleCodeSchema,
@@ -23,6 +24,7 @@ export type EmploymentSelectionRefusalCode = z.infer<typeof EmploymentSelectionR
 export const SelectedEmploymentSchema = z.strictObject({
   rowIndex: z.number().int().nonnegative(),
   emplRecord: z.string().min(1),
+  positionNumber: z.string().min(1).optional(),
   hrStatus: z.string().min(1),
   businessUnit: z.string().min(1),
   deptId: UcpathJobCellSchema,
@@ -75,6 +77,7 @@ export function stageEmployment(active: UcpathJobRow, rowCount: number): Employm
     employment: {
       rowIndex: active.rowIndex,
       emplRecord: active.emplRecord,
+      ...(active.positionNumber.state === "present" ? { positionNumber: active.positionNumber.value } : {}),
       hrStatus: active.hrStatus.state === "present" ? active.hrStatus.value : `Not shown (${active.hrStatus.reason})`,
       businessUnit: active.businessUnit,
       deptId: active.deptId,
@@ -85,4 +88,23 @@ export function stageEmployment(active: UcpathJobRow, rowCount: number): Employm
       rowCount,
     },
   });
+}
+
+export function filingDate(effectiveDate: string) {
+  const [month, day, year] = effectiveDate.split("/");
+  return LocalDateSchema.parse(`${year}-${month}-${day}`);
+}
+
+export function filingJob(summary: UcpathJobSummary | undefined, emplId: string, employment: z.infer<typeof SelectedEmploymentSchema>) {
+  if (summary?.emplId !== emplId) return undefined;
+  const rows = summary.jobRows.filter(row => row.emplRecord === employment.emplRecord);
+  const [row] = rows;
+  if (rows.length !== 1 || row === undefined || row.positionNumber.state !== "present" || !/^\d{7,8}$/u.test(row.positionNumber.value)) return undefined;
+  if (row.jobCode.state !== "present" || row.jobCode.value !== employment.payrollTitleCode) return undefined;
+  if (employment.deptId.state !== "present" || row.deptId.state !== "present" || row.deptId.value !== employment.deptId.value) return undefined;
+  const hrStatus = row.hrStatus.state === "present" ? row.hrStatus.value : "Not shown";
+  return {
+    positionNumber: row.positionNumber.value,
+    typedJob: { payrollTitleCode: row.jobCode.value, departmentCode: row.deptId.value, hrStatus },
+  };
 }

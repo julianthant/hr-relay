@@ -1,5 +1,5 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
-import { checkpointRecordKey } from "../../../models/workflow/checkpoint.js";
+import { checkpointRecordKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { delegationEvidenceOutput } from "../../../models/run/result.js";
 import { readRunCheckpoint, readContinuationGate } from "../../storage/sqlite/run-continuation.js";
@@ -20,9 +20,16 @@ type Nodes = ReturnType<typeof descriptorRuntimeNodes>;
 type Context = { repositories: AuthorityRepositories; descriptor: AnyWorkflowDescriptor; nodes: Nodes; schemaReader?: EvidenceSchemaReader };
 type Source = { source: RunRecord; value: JsonValue; historical: boolean; reader?: string };
 type Scope = {
-  input: JsonValue; outputs: Record<string, JsonValue>; references: readonly string[];
+  asserted: string[]; input: JsonValue; outputs: Record<string, JsonValue>; references: readonly string[];
   protectedInputBindings: ReturnType<typeof retainedRunProtectedBindings>;
 };
+
+export function assertedDependency(descriptor: AnyWorkflowDescriptor, source: RunRecord, checkpoint: RunCheckpointRecord) {
+  const producer = descriptor.stepOmissions.find(spec => Object.hasOwn(spec.produces, checkpoint.nodeId)
+    && source.envelope.stepOmissions?.some(entry => entry.workflow === undefined && entry.step === spec.step));
+  if (checkpoint.assertion?.step !== producer?.step) throw new RerunRefusedError("invalid-value", "Transaction assertion does not match the original step selection.");
+  return producer !== undefined;
+}
 
 function checkpointOutput(checkpoint: NonNullable<ReturnType<typeof readRunCheckpoint>>, node: Nodes[number] | undefined, schemaReader?: EvidenceSchemaReader) {
   const schema = node?.kind === "task" ? node.uses.output : node?.kind === "transaction" ? TransactionOutcomeSchema : undefined;
@@ -57,12 +64,14 @@ export function scopeFor(context: Context, origin: Source, dependsOn: readonly s
   const { repositories, descriptor, nodes, schemaReader } = context;
   const { source, value, historical, reader } = origin;
   const outputs: Record<string, JsonValue> = {};
+  const asserted: string[] = [];
   for (const dependency of dependsOn) {
     const own = repositories.runCheckpoints.listByAttempt(source.envelope.workflow, source.envelope.itemId, dependency, source.envelope.attempt)
       .filter(row => row.runId === source.envelope.runId).at(-1);
     const checkpoint = own ?? (source.envelope.continuation === undefined ? undefined : readRunCheckpoint(repositories, source.envelope, dependency, true));
     const node = nodes.find(candidate => candidate.id === dependency);
     if (checkpoint !== undefined) {
+      if (assertedDependency(descriptor, source, checkpoint)) asserted.push(dependency);
       outputs[dependency] = checkpointOutput(checkpoint, node, schemaReader);
       continue;
     }
@@ -76,5 +85,5 @@ export function scopeFor(context: Context, origin: Source, dependsOn: readonly s
     const output = gateOutput(context, origin, dependency, node);
     if (output !== undefined) outputs[dependency] = output;
   }
-  return { input: value, outputs, references: runWorkbookReferenceTypeIds(source.input.workbookReferences), protectedInputBindings: retainedRunProtectedBindings(source) };
+  return { input: value, outputs, asserted, references: runWorkbookReferenceTypeIds(source.input.workbookReferences), protectedInputBindings: retainedRunProtectedBindings(source) };
 }

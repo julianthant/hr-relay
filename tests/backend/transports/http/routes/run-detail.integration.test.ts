@@ -75,15 +75,20 @@ it("serves run routes and the stream panel through the composed read model and n
     return deps;
   });
   const inPanel = new AsyncLocalStorage<boolean>();
+  const inBackgroundFold = new AsyncLocalStorage<boolean>();
   let probePanel: (() => void) | undefined;
+  let createColdHub: (() => streams.DashboardStreamHub) | undefined;
   const createHub = streams.createDashboardStreamHub;
   vi.spyOn(streams, "createDashboardStreamHub").mockImplementation(deps => {
     const panels = deps.runPanels;
     assert.ok(panels);
-    return createHub({ ...deps, runPanels: { describeRefusal: failureStatus, read: (id, signal) => inPanel.run(true, () => {
-      probePanel?.();
-      return panels.read(id, signal);
-    }) } });
+    const runPanels: streams.DashboardStreamRunPanels = { describeRefusal: panels.describeRefusal,
+      read: (id, signal) => inPanel.run(true, () => {
+        if (inBackgroundFold.getStore() === true) probePanel?.();
+        return panels.read(id, signal);
+      }) };
+    createColdHub = () => createHub({ projection: deps.projection, backfillGaps: deps.backfillGaps, runPanels });
+    return createHub({ ...deps, runPanels: { ...panels, ...runPanels } });
   });
   const clock = manualClock(new Date(NOW));
   const profile = await dashboard.createProfileFixture(clock);
@@ -350,7 +355,6 @@ it("serves run routes and the stream panel through the composed read model and n
     const forward = () => EventEmitter.prototype.emit.call(this, event, ...args);
     return event === "request" ? inRequest.run(true, forward) : forward();
   });
-  const inBackgroundFold = new AsyncLocalStorage<boolean>();
   const main = detailDeps.projection;
   for (const fold of ["ingestAuthority", "rebuildFromAuthority", "reconcileWorkerAuthority"] as const) {
     const original = main[fold].bind(main);
@@ -405,7 +409,6 @@ it("serves run routes and the stream panel through the composed read model and n
   };
   await assertActivityAndPanel();
 
-  const panelRefusedBefore = refused;
   const stream = new AbortController();
   const events = await fetch(`${origin}/events/v1?topics=${encodeURIComponent(`dashboard-day:${day},run:${runId}`)}`, { signal: stream.signal });
   assert.ok(events.ok && events.body !== null);
@@ -417,19 +420,34 @@ it("serves run routes and the stream panel through the composed read model and n
     assert.equal(chunk.done, false, "the stream closed before the first run panel");
     seen += decoder.decode(chunk.value, { stream: true });
   }
-  probePanel = () => { database.withAuthorityReadSnapshot(() => undefined); };
-  const admittedId = randomUUID();
-  transactionGuard.mockImplementation(transact);
-  transact(({ runs, runStateFacts }) => {
-    runs.enqueue(RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: admittedId, itemId: admittedId, traceId: "pl-170000-2224" } }));
-    runStateFacts.admit(admittedId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Later run", subtitle: null });
-  });
-  transactionGuard.mockImplementation(refuse);
-  main.ingestAuthority();
-  await vi.waitFor(() => { assert.ok(refused > panelRefusedBefore, "a panel read started by a background fold must still be refused"); }, { timeout: 15_000 });
-  probePanel = undefined;
-  stream.abort();
-  await reader.cancel().catch(() => undefined);
+  assert.ok(createColdHub);
+  const coldHub = createColdHub();
+  try {
+    const cold = await coldHub.connect({ day, run: runId });
+    const opening = cold.initial.find(item => item.type === "snapshot") ?? await cold.next();
+    assert.ok(opening?.type === "snapshot");
+    assert.ok(opening.rows.some(row => row.model === "run-panel" && row.key === runId && row.value.state === "available"));
+    let panelRefusals = 0;
+    probePanel = () => {
+      const before = refused;
+      try { database.withAuthorityReadSnapshot(() => undefined); }
+      finally { panelRefusals += refused - before; }
+    };
+    const admittedId = randomUUID();
+    transactionGuard.mockImplementation(transact);
+    transact(({ runs, runStateFacts }) => {
+      runs.enqueue(RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, runId: admittedId, itemId: admittedId, traceId: "pl-170000-2224" } }));
+      runStateFacts.admit(admittedId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Later run", subtitle: null });
+    });
+    transactionGuard.mockImplementation(refuse);
+    main.ingestAuthority();
+    await vi.waitFor(() => { assert.ok(panelRefusals > 0, "a panel read started by a background fold must still be refused"); }, { timeout: 15_000 });
+  } finally {
+    probePanel = undefined;
+    coldHub.close();
+    stream.abort();
+    await reader.cancel().catch(() => undefined);
+  }
   assert.notEqual(main.health().state, "degraded");
   guardHttp = true;
   let foldRefusals: number | undefined;
