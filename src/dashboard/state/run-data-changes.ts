@@ -22,19 +22,50 @@ type ChangeListener = (touched: ReadonlySet<string>, version: number) => void;
 
 type DayCounts = ReadonlyMap<string, number>;
 
+type ReportDays = Readonly<{ from: string; to: string }>;
+
 export const HELD_MONTHS_LIMIT = 12;
 
 interface Changes {
   seq: number;
-  readonly months: Map<string, DayCounts>;
+  watchedMonth?: string | undefined;
+  readonly months: Map<string, DayCounts | undefined>;
+  readonly reading: Set<ReportDays>;
   readonly listeners: Set<ChangeListener>;
 }
 const changes = new WeakMap<object, Changes>();
 const stateFor = (client: object): Changes => {
   let held = changes.get(client);
-  if (held === undefined) { held = { seq: 0, months: new Map(), listeners: new Set() }; changes.set(client, held); }
+  if (held === undefined) {
+    held = { seq: 0, months: new Map(), reading: new Set(), listeners: new Set() };
+    changes.set(client, held);
+  }
   return held;
 };
+const monthOf = (day: string): string => day.slice(0, 7);
+
+function forgetUnwatchedCounts({ watchedMonth, months }: Changes, { from, to }: ReportDays): void {
+  for (const month of months.keys()) {
+    if (month !== watchedMonth && month >= monthOf(from) && month <= monthOf(to)) months.set(month, undefined);
+  }
+}
+
+export function followRunMonth(client: object, day: string): void {
+  const state = stateFor(client);
+  if (state.watchedMonth === undefined || state.watchedMonth === monthOf(day)) return;
+  state.watchedMonth = undefined;
+  for (const range of state.reading) forgetUnwatchedCounts(state, range);
+}
+
+export function trackRunDataRead<Value>(client: object, { from, to }: ReportDays, read: Promise<Value>): Promise<Value> {
+  const state = stateFor(client);
+  const range = { from, to };
+  const settled = (): void => { state.reading.delete(range); };
+  state.reading.add(range);
+  forgetUnwatchedCounts(state, range);
+  void read.then(settled, settled);
+  return read;
+}
 
 type QueueRows = DashboardDayWire["queueSurfaces"];
 function queueRunsChanged(before: QueueRows, next: QueueRows): boolean {
@@ -64,26 +95,47 @@ function everyDayOf(month: string): string[] {
   return Array.from({ length: end.getUTCDate() }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
 }
 
-function holdMonthCounts(months: Map<string, DayCounts>, { day, monthCounts }: DashboardDayWire): string[] {
-  const month = day.slice(0, 7);
+function firstVisitDays(client: object, state: Changes, month: string, counts: DayCounts): string[] {
+  for (const { from, to } of state.reading) {
+    if (month >= monthOf(from) && month <= monthOf(to)) return everyDayOf(month);
+  }
+  const days = new Set(counts.keys());
+  keptActivityRanges.forEach(client, ({ value }) => {
+    for (const row of value.selection.report.days) {
+      if (row.runs > 0 && monthOf(row.day) === month) days.add(row.day);
+    }
+  });
+  return [...days];
+}
+
+function holdMonthCounts(client: object, state: Changes, { day, monthCounts }: DashboardDayWire): string[] {
+  const { months } = state;
+  const month = monthOf(day);
   const counts = new Map<string, number>(monthCounts.map(row => [row.day, row.count]));
   const held = months.get(month);
+  const visited = months.has(month);
   const first = months.size === 0;
+  state.watchedMonth = month;
   months.delete(month);
   months.set(month, counts);
-  for (const oldest of months.keys()) {
-    if (months.size <= HELD_MONTHS_LIMIT) break;
-    months.delete(oldest);
-  }
   if (held !== undefined) return changedCountDays(held, counts);
-  return first ? [] : everyDayOf(month);
+  if (months.size > HELD_MONTHS_LIMIT) {
+    for (const oldest of months.keys()) {
+      months.delete(oldest);
+      break;
+    }
+    return everyDayOf(month);
+  }
+  if (visited) return everyDayOf(month);
+  return first ? [] : firstVisitDays(client, state, month, counts);
 }
 
 export function noteRunData(client: object, frame: DashboardDayWire, previous: DashboardDayWire | undefined, monthCounts: MonthCountsState): void {
   const state = stateFor(client);
   const touched = new Set<string>();
+  followRunMonth(client, frame.day);
   if (previous === undefined || queueRunsChanged(previous.queueSurfaces, frame.queueSurfaces)) touched.add(frame.day);
-  if (monthCounts === "ready") for (const day of holdMonthCounts(state.months, frame)) touched.add(day);
+  if (monthCounts === "ready") for (const day of holdMonthCounts(client, state, frame)) touched.add(day);
   if (touched.size === 0) return;
   const version = ++state.seq;
   keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });

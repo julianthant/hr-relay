@@ -3,7 +3,7 @@ import { systemClock } from "../../rules/time/clock.js";
 import type { DashboardClient } from "../client/index.js";
 import type { ActivityDateRange } from "../surfaces/activity/activity-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
-import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
+import { keptActivityRanges, subscribeRunData, trackRunDataRead } from "./run-data-changes.js";
 import { useSettingsRead, type RetainedRead, type SettingsReadInvalidation } from "./settings-read-model.js";
 import type { ActivityRange } from "./activity-wiring-adapter.js";
 import type { ActivityPopulationSelection } from "../../models/dashboard/activity.js";
@@ -104,7 +104,7 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
     if (ready && resource.snapshot().state !== "loaded") queueMicrotask(() => {
       if (!current() || !active.activityReport) return;
       const report = active.activityReport;
-      void resource.read(async signal => projectAssistantUsage(await report(revision.from, revision.to, signal)),
+      void resource.read(async signal => projectAssistantUsage(await trackRunDataRead(active, revision, report(revision.from, revision.to, signal))),
         "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(() => undefined, () => resource.snapshot());
     });
     return () => {

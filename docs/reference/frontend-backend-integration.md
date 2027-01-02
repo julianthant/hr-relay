@@ -752,9 +752,13 @@ The dashboard client always requests `deferMonthCounts=true` and renders the day
 after a refused proof. Run-data freshness reads counts only while the state is `ready`. Counts cover only the
 month of the subscribed day, so `run-data-changes.ts` compares them with the last ready counts of that same
 month. Moving the Queue to another month leaves reports on the first month fresh. An empty ready month still
-reports its removed runs. The client holds the 12 most recently served months. After the first ready month,
-a month it does not hold counts as changed on every day. No surface renders month counts, so the pending
-state has no visible placeholder.
+reports its removed runs. The client keeps the last 12 months it served. After the first ready month,
+a first visit to another month checks days with runs in the frame or a retained report. A pending report
+for that month or an evicted baseline makes every day in it count as changed.
+If a report that includes a visited month is read while the Queue is on another month,
+or its read is still open when the Queue leaves, the client drops that month's counts. The next ready frame
+for the month then marks every day in it as changed. No surface renders month counts, so the pending state
+has no visible placeholder.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
 topics, never patched. A Settings or notification list read still pending when the first day
