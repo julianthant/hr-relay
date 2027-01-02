@@ -327,6 +327,7 @@ Paths in this table are relative to `src/backend/`.
 
 `dashboard/lib/visible-read.ts` waits for a visible document for notification reads and observes pending reads for the mounted Spreadsheets library and the Search workbook catalog.
 The notification target and run destination use the same click signal. The shared workbook catalog follows demand from either mounted view.
+`src/dashboard/client/read-deadline.ts` owns read deadlines and the wait between attempts for day and transport reads.
 
 | Path | Ownership |
 | --- | --- |

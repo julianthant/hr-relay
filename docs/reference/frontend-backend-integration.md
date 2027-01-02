@@ -710,7 +710,9 @@ with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, w
 `GET /api/v1/dashboard` makes three attempts in total on the same refusal: the first and up to two retries, 250 ms apart.
 `GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable?view=launch` and
 `GET /api/v1/bootstrap` make the same three attempts after a read deadline, a network failure (including a body cut off in delivery) or a retryable
-503; a reported failure names its cause (`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
+503. Cancelling one of these reads between attempts clears the wait immediately. The cancellation
+starts no further request and adds no failure report. A reported failure names its cause
+(`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
 In the read-only sample dashboard, a registered workflow or dashboard readiness request returns
 `unavailable` with `PREFLIGHT_SAMPLE_READ_ONLY`. This expected result blocks execution without

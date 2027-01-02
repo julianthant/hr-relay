@@ -2,7 +2,7 @@ import type { ErrorCatalogCode } from "../../models/failures/error-catalog.js";
 import { PROFILE_UNREPORTED_REFUSALS, PublicProfileStateSchema } from "../../models/profiles/public-profile.js";
 import { debugFailureOutcomes, diagnosticRequestRoute } from "../../models/events/debug-report.js";
 import { DashboardClientError, WIRE_ERROR_BODY, httpError, networkError, dashboardRequestCancelled, markDashboardErrorReported, markDashboardRequestCancelled } from "./errors.js";
-import { BOUNDED_READ_ATTEMPTS, BOUNDED_READ_RETRY_MS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline } from "./read-deadline.js";
+import { BOUNDED_READ_ATTEMPTS, CHATGPT_ACCOUNT_READ_DEADLINE_MS, CHATGPT_COMPLETION_READ_DEADLINE_MS, SETTINGS_READ_DEADLINE_MS, readDeadlineExpired, readWithDeadline, waitBeforeReadRetry } from "./read-deadline.js";
 import type { BinaryResponse, DashboardTransportInput, FetchLike, JsonResponse } from "./transport.js";
 
 export interface TransportContext {
@@ -107,22 +107,23 @@ function finalFailure(error: unknown, last: boolean): boolean {
 }
 
 async function readBounded(context: TransportContext, path: string, init: RequestInit | undefined, read: BoundedRead): Promise<JsonResponse> {
+  const callerSignal = init?.signal;
   for (let attempt = 1; ; attempt += 1) {
     let attemptSignal: AbortSignal | undefined;
     try {
       const response = await readWithDeadline(signal => {
         attemptSignal = signal;
         return sendUnbounded(context, path, { ...init, signal });
-      }, read.code, read.deadline, init?.signal ?? undefined);
+      }, read.code, read.deadline, callerSignal ?? undefined);
       if (finalResponse(response, attempt === read.attempts)) return response;
     } catch (error) {
-      const callerSignal = init?.signal;
       if (callerSignal?.aborted && attemptSignal?.aborted !== false && !readDeadlineExpired(error)) {
         throw requestFailure(path, init, callerSignal.reason);
       }
       if (callerSignal?.aborted || finalFailure(error, attempt === read.attempts)) throw error;
     }
-    await new Promise(resolve => setTimeout(resolve, BOUNDED_READ_RETRY_MS));
+    await waitBeforeReadRetry(callerSignal);
+    if (callerSignal?.aborted) throw requestFailure(path, init, callerSignal.reason);
   }
 }
 
