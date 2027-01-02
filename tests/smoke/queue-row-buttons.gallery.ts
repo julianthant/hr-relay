@@ -106,8 +106,8 @@ const KEPT_MARKS = [
   { story: CANCELLED_IN_RUN_GROUP, name: CANCELLED_NAME, word: "Cancelled", actions: ["Delete run"] },
 ];
 const UNCLEAR_SAVES = [
-  { warning: "no warning", name: "Synthetic Jules, Person Lookup, cancelled" },
-  { warning: "a warning", name: "Synthetic Noor, Person Lookup, cancelled" },
+  { warning: "no warning", name: "Synthetic Jules, Person Lookup, unclear save" },
+  { warning: "a warning", name: "Synthetic Noor, Person Lookup, unclear save" },
 ];
 const nameButton = (scope: Page | Locator, name: string) => scope.getByRole("button", { name, exact: true });
 const memberNamed = (page: Page, name: string) => page.getByRole("row").filter({ has: nameButton(page, name) });
@@ -200,14 +200,14 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(page.locator("[data-queue-line]")).toContainText("Save unclear");
       const member = memberNamed(page, name);
       const mark = member.locator("[data-queue-member-word] svg");
-      await expectMarkAtRest(page, member, "Cancelled");
+      await expectMarkAtRest(page, member, "Unclear save");
       const resting = await boxes(page);
       await member.hover();
       await expect.poll(() => shownButtons(page)).toEqual(["Rerun"]);
       await expect(member.locator("[data-queue-member-word]")).toBeHidden();
       await expect(mark).toBeVisible();
       await page.mouse.move(0, 0);
-      await expectMarkAtRest(page, member, "Cancelled");
+      await expectMarkAtRest(page, member, "Unclear save");
       await nameButton(member, name).focus();
       await page.keyboard.press("Tab");
       await expect(member.getByRole("button", { name: "Rerun" })).toBeFocused();

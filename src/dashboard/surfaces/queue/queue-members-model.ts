@@ -158,7 +158,7 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
   const shown = queueMemberStatus(line.member, line.needsSaveAnswer);
   const pause = run !== undefined && shown.status === status && shown.label === statusLabel ? queuePauseLabel(run) : undefined;
   const paused = pause === "Paused", label = pause ?? shown.label;
-  return { key: line.key, title, preview: line.member.kind === "record" && line.member.previewState !== undefined,
+  return { key: line.key, title, needsSaveAnswer: line.needsSaveAnswer, preview: line.member.kind === "record" && line.member.previewState !== undefined,
     status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
     statusLabel: label, statusAccessibleLabel: label, paused, detail: undefined, warning: line.needsSaveAnswer && run ? queueWarningTitle(run) : undefined,
     accessibleName: accessibleName(title, workflowLabel, label), native: undefined };
@@ -169,7 +169,7 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
   const surface = memberAttempt(item, selectedRunId);
   const pause = queuePauseLabel(surface), status = surface.needsSaveAnswer ? "parked" : dsStatusOf(surface.status), title = queueRowTitle(surface);
   const label = surface.needsSaveAnswer ? "Unclear save" : pause ?? surface.outcome?.label;
-  return { key: String(surface.runId), title, preview: false, status: surface.status, paused: pause === "Paused",
+  return { key: String(surface.runId), title, needsSaveAnswer: surface.needsSaveAnswer, preview: false, status: surface.status, paused: pause === "Paused",
     ...memberStatusPresentation(status, pause === "Paused"),
     statusLabel: label ?? statusText(status), statusAccessibleLabel: label ?? statusAccessibleName(status),
     warning: queueWarningTitle(surface), detail: surface.subtitle.state === "present" ? surface.subtitle.value : undefined,
