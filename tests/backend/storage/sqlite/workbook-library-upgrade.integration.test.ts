@@ -433,7 +433,7 @@ it.each(["intact", "missing payload"])("upgrades a schema-64 history archive onl
   }
   upgrade();
   using archive = new DatabaseSync(path);
-  assert.equal(archive.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 65);
+  assert.equal(archive.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 66);
   assert.equal(archive.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest)?.payload_json, json);
   const versions = "SELECT id,payload_json FROM workbook_run_versions ORDER BY id";
   assert.deepEqual(archive.prepare(versions).all(), source.prepare(versions).all());

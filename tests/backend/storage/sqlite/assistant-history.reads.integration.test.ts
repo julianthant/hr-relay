@@ -109,15 +109,19 @@ it("rejects consent after identical recreation while another window can still ed
   assert.equal(w.history.apply({ ...clear, expectedEditToken: fresh }, NOW).state, "cleared");
 });
 
-it("edits a retained chat with a title-only payload and rejects its consent for a recreation", () => {
+it("refuses to read or edit a chat whose stored incarnation is missing or malformed", () => {
   const w = world(), conversationId = w.create();
-  w.database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
-    .run(JSON.stringify({ title: "Chat" }), conversationId);
-  const clear = { operation: "clear" as const, conversationId, expectedRevision: 1,
+  const rename = { operation: "rename" as const, conversationId, expectedRevision: 1, title: "Renamed",
     expectedEditToken: historyEditToken(w.history, conversationId, NOW) };
-  assert.equal(w.history.apply(clear, NOW).state, "cleared");
-  w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
-  assert.throws(() => w.history.apply(clear, NOW), /ASSISTANT_CONVERSATION_STALE/u);
+  const stored = () => w.database.prepare("SELECT * FROM assistant_conversations").all();
+  for (const payload of [{ title: "Chat" }, { title: "Chat", incarnation: null }, { title: "Chat", incarnation: "not-a-uuid" }]) {
+    w.database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?").run(JSON.stringify(payload), conversationId);
+    const before = stored();
+    assert.throws(() => w.history.list(NOW), /incarnation/u);
+    assert.throws(() => w.history.conversation(conversationId, NOW), /incarnation/u);
+    assert.throws(() => w.history.apply(rename, NOW), /incarnation/u);
+    assert.deepEqual(stored(), before);
+  }
 });
 
 it("refuses old consent for a replacement import with different messages and the same summary", () => {

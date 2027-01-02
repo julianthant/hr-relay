@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "vitest";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { aggregateAssistantUsage } from "../../../../src/models/dashboard/assistant-usage.js";
+import { removeChatIncarnations } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
 import { storageRecoveryFixture } from "../../../support/helpers/integration/storage-recovery-fixture.js";
 
@@ -33,6 +34,7 @@ it("upgrades an existing chat to ten attachments and retains its earlier files a
       assert.ok(storage.history.settle(turn, { delivery: "answered", usage: aggregateAssistantUsage([]) }, now));
       saved = { chat, message: input.messageId, attachments: storage.history.turnAttachments(input.messageId, now) };
       assert.equal(saved.attachments.length, 4);
+      removeChatIncarnations(before);
     } finally { before.close(); }
 
     assert.equal((await f.run()).state, "upgraded");
