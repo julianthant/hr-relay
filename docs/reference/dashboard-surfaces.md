@@ -617,6 +617,7 @@ PDF documents or parent-only delegation.
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
 from every selected worksheet in workbook order. A malformed saved row stays visible with its own
 problem, including when two worksheets share a row label, and the remaining valid rows still start.
+Closing Start or changing the row source cancels a pending saved-row read and its retries. Reopening Start reads the rows again.
 The final Start stage repeats the skipped count with each skipped row's label and reason at the end of the form.
 The Start request attaches each physical row to its owning worksheet. `typedInput.initialMode: null` leaves the mode unchosen
 until the operator selects one. Fresh Onboarding uses saved rows and one common **New hire** or **Rehire**
