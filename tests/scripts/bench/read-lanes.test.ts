@@ -225,7 +225,7 @@ it("names only the lanes whose own samples exceed 1,000 ms", () => {
 });
 
 const startupReads = (shape: "A" | "B") => Object.fromEntries(
-  (shape === "A" ? loaderIds().slice(0, 5) : loaderIds().slice(5)).map(id => [id, 1_000]),
+  (shape === "A" ? loaderIds().slice(0, 6) : loaderIds().slice(6)).map(id => [id, 1_000]),
 );
 const startupRun = startupReport(startupReads("A"));
 
@@ -262,7 +262,7 @@ it.each([
 });
 
 it.each([
-  { shape: "A" as const, modules: 5 },
+  { shape: "A" as const, modules: 6 },
   { shape: "B" as const, modules: 3 },
 ])("times each shape $shape module on its own host as soon as that host is ready", async ({ shape, modules }) => {
   const hosts: string[][] = [];
