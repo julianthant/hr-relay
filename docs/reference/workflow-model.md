@@ -57,8 +57,9 @@ it (a delegated child carries its parent's); a transaction refuses to derive its
 under a different build, and a parked-write resolution treats equal contracts as identical code only
 under the same build.
 
-`requiredDelegation` on the OnBase definition retains its existing `onbase-filing` restriction and
-standalone refusal message. Launch admission reads that definition metadata in both modes; it
+`requiredDelegation` on the OnBase definition lists the edges that may start it: `onbase-filing`
+from an Emergency Contact member and `approved-records` from OnBase Import. Any other start is
+refused with the definition's message. Launch admission reads that definition metadata in both modes; it
 adds no filing edge or workflow binding. The existing delegated dispatch authority still checks
 the parent and child contracts, target workflow, edge, schemas and retained manifest. The
 restriction stays out of descriptors and durable or wire schemas.
