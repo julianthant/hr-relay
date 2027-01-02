@@ -6,6 +6,7 @@ import { requestCapture, saveProfile, type Ledger } from "./dashboard-checkpoint
 import type { BenchBrowserSession } from "./clone-browser.js";
 
 export const CHECKPOINT_SCREENS = ["Queue", "Run Detail with Logs", "Assistant", "OCR review", "Settings"] as const;
+export const QUEUE_READY = '[aria-label="Queue"] [data-queue-scroll]';
 type CheckpointScreen = typeof CHECKPOINT_SCREENS[number];
 export const RUN_DETAIL_READY = Object.freeze({
   copy: { selector: '[aria-label="Selected run logs"]:not(:has([aria-label="Run data"])) [aria-label="Run logs"] [aria-label]', endpoint: "first labelled log entry" },
@@ -57,7 +58,7 @@ export function checkpointSteps({ data, logs, review }: CheckpointTargets): read
     { screen: "OCR review", step: { open: { url: query({ day: review.day, run: review.runId, section: "review" }) },
       ready: '[aria-label="OCR records"] [aria-label^="Record "]' } },
     { screen: "Settings", step: { open: { url: query({ day: logs.day, settings: "" }) }, ready: "#dashboard-settings-content [data-settings-path]", absent: "[data-settings-loading]" } },
-    { screen: "Queue", step: { open: { url: "/" }, ready: '[aria-label="Queue"] [data-queue-scroll]' } },
+    { screen: "Queue", step: { open: { url: "/" }, ready: QUEUE_READY } },
   ];
 }
 
