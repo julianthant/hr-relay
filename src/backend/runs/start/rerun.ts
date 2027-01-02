@@ -19,7 +19,7 @@ import { projectStartSteps } from "./step-selection.js";
 import { isInterruptedRerunSource, planInterruptedRerun } from "./recovery-plan.js";
 import { RunContinuationSchema } from "../../../models/run/continuation.js";
 import { requireRerunSource, RerunRefusedError } from "./rerun-source.js";
-import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, validateRerunWriteProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
+import { isRetiredRunInput, boundNaturalKey, recordedGateSkipLookup, rerunDelegationOutput, matchesKey, boundRerunProof, validateRerunTransactionEvidence, rerunEvidenceReader } from "./rerun-evidence.js";
 
 export { RerunRefusedError } from "./rerun-source.js";
 
@@ -294,13 +294,13 @@ function collectWarnings(context: WarningEvidence, continuation: RerunPlan["cont
       || continuation?.checkpoints.some(row => row.nodeId === node.id)) continue;
     const outputs = warningOutputs(context, node);
     if (outputs === undefined) continue;
-    const { system, key, digest } = entry === undefined
+    const { system, key, digest, commitInput } = entry === undefined
       ? boundNaturalKey(node, run.input.parsed.value, outputs, isRetiredRunInput(descriptor, run, schemaReader))
       : boundNaturalKey(node, entry.input.value, outputs, false);
     for (const intent of repositories.writeIntents.listByBusinessKey(system, digest)) {
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
       if (intent.taskId !== node.commit.uses.id || !matchesKey(intent, { system, key, digest })) throw new RerunRefusedError("schema-mismatch", "Rerun warning natural key is invalid");
-      validateRerunWriteProof(node.commit.uses, intent, schemaReader);
+      if (boundRerunProof(node.commit.uses, intent, commitInput, schemaReader).observedWithoutWrite) continue;
       if (node.commit.uses.writeSafety.idempotency.repeat === "forbidden") {
         throw new RerunRefusedError("invalid-state", "This one-time transaction is already recorded. Check its receipt before starting another run.");
       }

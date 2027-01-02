@@ -5,10 +5,13 @@ import {
   UCPATH_SMART_HR_IN_PROGRESS_NAME,
   UcpathPendingSweepSettlementProofSchema,
   UcpathPendingSweepTargetSchema,
+  ucpathPendingTransactionIdList,
+  type UcpathPendingSweepTarget,
 } from "../../ui/ucpath-smart-hr-termination.js";
 import type { UcpathPendingSweepSettlementProof } from "../../ui/ucpath-smart-hr-termination.js";
 import type { UcpathPendingTransactionSet } from "../../ui/ucpath-smart-hr-termination.js";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
+import type { WriteProofEffect } from "../../task/write-safety.js";
 
 export const UcpathDeletePendingTerminationsOutputSchema = z.strictObject({
   cleared: UcpathPendingSweepSettlementProofSchema,
@@ -51,6 +54,13 @@ export function ucpathPendingTransactionSetDigest(
   })));
 }
 
+function pendingSweepProofEffect({ emplId, observedSet }: UcpathPendingSweepTarget, proof: UcpathPendingSweepSettlementProof): WriteProofEffect {
+  if (proof.emplId !== emplId || proof.setDigest !== ucpathPendingTransactionSetDigest(observedSet)
+    || proof.selectedTransactionIds !== ucpathPendingTransactionIdList(observedSet.eligible)
+    || proof.protectedTransactionIds !== ucpathPendingTransactionIdList(observedSet.protected)) return "mismatch";
+  return observedSet.eligible.length === 0 ? "no-write" : "possible-write";
+}
+
 export const UcpathDeletePendingTerminations = defineTaskContract({
   id: taskId("ucpath/delete-pending-terminations"),
   title: "Clear Pending UCPath Terminations",
@@ -67,6 +77,7 @@ export const UcpathDeletePendingTerminations = defineTaskContract({
   },
   scenarios: ["separations-ucpath-termination/pending-sweep-nothing-to-do"],
   writeSafety: {
+    proofEffect: pendingSweepProofEffect,
     completion: {
       kind: "save-verify",
       verify: {

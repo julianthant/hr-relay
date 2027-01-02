@@ -214,6 +214,13 @@ parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
+`writeSafety.proofEffect` can classify a proof against the bound commit input. Clear Pending
+Terminations compares the employee, exact v2 set digest and both transaction ID lists. When
+that set contains no eligible rows, a matching observation needs no write. Rerun omits a
+warning only for that observation under the current permanent key and proof schema. Preview
+and execution settle matching observations as already present. A mismatched proof refuses
+reuse, and a matching proof for a set with eligible rows still requires repeat acknowledgment.
+
 Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact
 settlement proof before admission. For a continuation, the sequencer first reads that exact node through `readRunCheckpoint`, which authenticates
 the durable owner, issuance, retained sources and checkpoint digest. Only a returned predecessor checkpoint

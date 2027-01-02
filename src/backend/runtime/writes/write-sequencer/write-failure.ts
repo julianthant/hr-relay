@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
+import { writeProofEffect } from "../../../../models/run/rerun.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../../models/write-safety/protected-input.js";
 import { sanitizeDebugText } from "../../../../rules/redaction/redaction.js";
@@ -13,8 +14,9 @@ export function requireMatchingProof(
   intent?: WriteIntentRecord,
 ): void {
   const matches = commitContract.writeSafety.matchesRetainedProof;
-  if (matches === undefined) return;
-  if ((intent !== undefined && intent.taskId !== commitContract.id) || Reflect.apply(matches, undefined, [commitInput, proof]) !== true) {
+  if (writeProofEffect(commitContract, commitInput, proof, intent) === "mismatch"
+    || (matches !== undefined && ((intent !== undefined && intent.taskId !== commitContract.id)
+      || Reflect.apply(matches, undefined, [commitInput, proof]) !== true))) {
     throw new Error(`${commitContract.id} retained proof does not match the current request`);
   }
 }

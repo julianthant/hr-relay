@@ -83,12 +83,16 @@ export function savedObservationSource<Schema extends z.ZodType>(schema: Schema,
   return { schema, identify: value => identify(schema.parse(value)) };
 }
 
+export const WriteProofEffectSchema = z.enum(["no-write", "possible-write", "mismatch"]);
+export type WriteProofEffect = z.infer<typeof WriteProofEffectSchema>;
+
 export interface WriteSafety<
   Input extends z.ZodType,
   Output extends z.ZodType,
   Proof extends z.ZodType,
 > {
   readonly completion: CompletionCheck<Output, Proof>;
+  readonly proofEffect?: (input: z.output<Input>, proof: z.output<Proof>) => WriteProofEffect;
   readonly matchesRetainedProof?: (input: z.output<Input>, proof: z.output<Proof>) => boolean;
   readonly attemptAttribution?: (evidence: Readonly<{
     input: z.output<Input>;
@@ -150,6 +154,7 @@ export const CompletionCheckRuntimeSchema = z.discriminatedUnion("kind", [
 
 export const WriteSafetyRuntimeSchema = z.strictObject({
   completion: CompletionCheckRuntimeSchema,
+  proofEffect: RuntimeFunctionSchema.optional(),
   matchesRetainedProof: RuntimeFunctionSchema.optional(),
   attemptAttribution: RuntimeFunctionSchema.optional(),
   savedRecovery: z.strictObject({

@@ -4,22 +4,22 @@ import { z } from "zod";
 import { CommandIdSchema, FingerprintSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, TaskIdSchema, WriteIntentIdSchema, BrowserSystemIdSchema } from "../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../rules/validation/sha256.js";
-import type { SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
-import { ContractFieldPathSchema } from "../task/task-contract.js";
+import { deriveIdempotencyKeyDigest } from "../../rules/write-safety/write-binding-proof.js";
+import type { WriteIntentRecord } from "../../rules/write-safety/write-safety.js";
+import { deriveSchemaHash, type SchemaBoundCanonicalValue } from "../validation/schema-bound-value.js";
+import { ContractFieldPathSchema, type AnyCommitTaskContract } from "../task/task-contract.js";
+import { WriteProofEffectSchema, type WriteProofEffect } from "../task/write-safety.js";
 import { ValueFieldPathSchema } from "../workflow/rerun-values.js";
 import { RunContinuationSchema } from "./continuation.js";
 
-/** Refusals of the source-bound plan service, shared with its HTTP consumer. */
 export const RerunPlanRefusalCodeSchema = z.enum(["target-deleted", "target-not-found", "source-stale", "invalid-state", "schema-mismatch", "invalid-value"]);
 export type RerunPlanRefusalCode = z.infer<typeof RerunPlanRefusalCodeSchema>;
 
-/** Coordinates are optional attribution, never permission to replay a checkpoint. */
 export const RerunSourceSchema = z.strictObject({
   runId: RunIdSchema,
   expectedVersion: PositiveIntSchema,
   intent: z.literal("rerun"),
   failureCorrection: z.strictObject({ failureId: z.string().min(1), inputField: z.string().min(1) }).optional(),
-  /** Restarts a run parked at this gate with one typed input; that start supersedes the parked run. Exclusive with `failureCorrection`. */
   gateCorrection: z.strictObject({ gateId: z.string().min(1), inputField: z.string().min(1) }).optional(),
   selectedStepKeys: z.array(z.string().min(1)),
   copiedFrom: z.array(z.strictObject({
@@ -51,7 +51,6 @@ const RerunBindingSchema = z.strictObject({
 export type RerunPlan = z.infer<typeof RerunPlanSchema>;
 export const RerunPlanSchema = RerunBindingSchema.extend({ continuation: RunContinuationSchema.optional() });
 
-/** Private consent retains natural keys; the browser receives only the permitted reference. */
 export const PublicRerunPlanSchema = RerunBindingSchema.extend({
   warnings: z.array(RepeatWarningSchema.extend({ businessKeyDigest: PublicTransactionKeyDigestSchema })),
 });
@@ -62,7 +61,6 @@ export function projectRerunPlanForOperator(plan: RerunPlan): z.infer<typeof Pub
     businessKeyDigest: publicTransactionKeyDigest(warning.businessKeyDigest, withheld) })) });
 }
 
-/** Only final plan consumption stamps a command-bound execution authorization. */
 export const SourceBoundRunSchema = z.strictObject({
   ...RerunBindingSchema.shape,
   confirmationCommandId: CommandIdSchema,
@@ -78,12 +76,10 @@ export const RepeatOccurrenceSchema = z.strictObject({
 });
 export type RepeatOccurrence = z.infer<typeof RepeatOccurrenceSchema>;
 
-/** The same final command/node can never mint a second write lane. */
 export function repeatOccurrenceKey(businessKeyDigest: string, confirmationCommandId: string, nodeId: string): string {
   return `hrauto-repeat:v1:${businessKeyDigest}:${confirmationCommandId}:${nodeId}`;
 }
 
-/** Exact schema-bound proof identity, independent of intent storage status. */
 export function repeatEvidenceDigest(intent: Readonly<{ status: string; completionProof?: SchemaBoundCanonicalValue; observedProof?: SchemaBoundCanonicalValue }>,
   bindings?: readonly ProtectedInputBinding[]): string {
   const proof = intent.status === "committed" ? intent.completionProof : intent.status === "observed-present" ? intent.observedProof : undefined;
@@ -93,4 +89,29 @@ export function repeatEvidenceDigest(intent: Readonly<{ status: string; completi
 
 export function repeatProofDigest(proof: SchemaBoundCanonicalValue, bindings?: readonly ProtectedInputBinding[]): string {
   return sha256Hex(canonicalJsonStringify(valueFreeProtectedData(proof, bindings)));
+}
+
+function observedKeyMatches(contract: AnyCommitTaskContract, input: unknown,
+  intent: Extract<WriteIntentRecord, { status: "observed-present" }>): boolean {
+  const key: unknown = Reflect.apply(contract.writeSafety.idempotency.key, undefined, [input]);
+  return contract.id.startsWith(`${intent.system}/`) && key === intent.idempotencyKey
+    && deriveIdempotencyKeyDigest(intent.system, intent.idempotencyKey) === intent.idempotencyKeyDigest
+    && intent.observedProof.schemaHash === deriveSchemaHash(contract.writeSafety.completion.proofSchema, "output");
+}
+
+export function writeProofEffect(contract: AnyCommitTaskContract, commitInput: unknown, proof: unknown, intent?: WriteIntentRecord): WriteProofEffect {
+  const { completion, proofEffect } = contract.writeSafety;
+  if (proofEffect === undefined) return "possible-write";
+  const input = contract.input.safeParse(commitInput), parsed = completion.proofSchema.safeParse(proof);
+  if (!input.success || !parsed.success || (intent !== undefined && intent.taskId !== contract.id)
+    || (intent?.status === "observed-present" && !observedKeyMatches(contract, input.data, intent))) return "mismatch";
+  const effect = WriteProofEffectSchema.safeParse(Reflect.apply(proofEffect, undefined, [input.data, parsed.data]));
+  return effect.success ? effect.data : "mismatch";
+}
+
+export function observedWithoutWrite(contract: AnyCommitTaskContract, commitInput: unknown, intent: WriteIntentRecord): boolean {
+  if (intent.status !== "observed-present") return false;
+  const effect = writeProofEffect(contract, commitInput, intent.observedProof.value, intent);
+  if (effect === "mismatch") throw new Error(`${contract.id} retained proof does not match the current request`);
+  return effect === "no-write";
 }
