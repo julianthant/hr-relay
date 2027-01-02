@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { taskStoreRegistry } from "../../../src/backend/app/registries/task-registry.js";
 import { ucpathStore } from "../../../src/backend/systems/ucpath/task-registry.js";
-import { ucpathPendingSweepVerdict, ucpathPendingTransactionSet } from "../../../src/backend/systems/ucpath/termination-verdict.js";
+import { ucpathPendingSweepVerdict } from "../../../src/backend/systems/ucpath/termination-verdict.js";
 import { UcpathStagePendingTerminationSweep } from "../../../src/models/systems/ucpath/stage-pending-termination-sweep.js";
+import type { UcpathStoreDriver } from "../../../src/models/ui/ucpath-driver.js";
 import { UcpathPendingSweepStagingSchema, type UcpathTransactionScan } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { defineTask } from "../../../src/workflow-kit/task.js";
 import { defineBrowserStore, defineTaskStoreRegistry } from "../../../src/workflow-kit/task-registry.js";
@@ -20,6 +21,15 @@ function historicalScan(scan: UcpathTransactionScan) {
     employmentRecords: [{ transactionId, emplRecord: "0", positionNumber: "40012345" }] };
 }
 
+function historicalReads(driver: UcpathStoreDriver): UcpathStoreDriver {
+  return {
+    ...driver,
+    async scanTerminationTransactions(input) {
+      return historicalScan(await driver.scanTerminationTransactions(input));
+    },
+  };
+}
+
 export function historicalSweepRegistry() {
   const { driver, session, tasks } = ucpathStore;
   const { readPendingTerminationSet, probePendingTerminations, preparePendingTerminationSweep, clearPendingTerminations } = tasks;
@@ -28,17 +38,14 @@ export function historicalSweepRegistry() {
     ...tasks,
     readPendingTerminationSet: defineTask(driver, readPendingTerminationSet.contract, {
       ...readPendingTerminationSet.impl,
-      async run(args) {
-        if (recorded) return readPendingTerminationSet.impl.run(args);
-        return ucpathPendingTransactionSet(historicalScan(await args.ctx.driver.scanTerminationTransactions({ emplId: args.input.emplId })));
+      run({ input, ctx }) {
+        return readPendingTerminationSet.impl.run({ input, ctx: recorded ? ctx : { ...ctx, driver: historicalReads(ctx.driver) } });
       },
     }),
     probePendingTerminations: defineTask(driver, probePendingTerminations.contract, {
       ...probePendingTerminations.impl,
-      async run(args) {
-        if (recorded) return probePendingTerminations.impl.run(args);
-        const scan = await args.ctx.driver.scanTerminationTransactions({ emplId: args.input.emplId });
-        return ucpathPendingSweepVerdict(args.input, historicalScan(scan));
+      run({ input, ctx }) {
+        return probePendingTerminations.impl.run({ input, ctx: recorded ? ctx : { ...ctx, driver: historicalReads(ctx.driver) } });
       },
     }),
     preparePendingTerminationSweep: defineTask(driver, preparePendingTerminationSweep.contract, {
