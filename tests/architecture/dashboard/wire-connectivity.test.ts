@@ -52,6 +52,7 @@ afterAll(async () => {
 
 const SECTION_SCHEMA_NAME = "RunDetailSectionResponseSchema";
 
+const PARKED_WRITE_ACTIONS = "src/backend/runs/queries/run-detail/parked-write-actions.ts";
 const SECTION_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail/gate-park.ts";
 const WORKBOOK_DESCRIPTOR_PRODUCER = "src/backend/runs/workbooks.ts";
 const CHILD_RETRY_DESCRIPTOR_PRODUCER = "src/backend/runs/queries/run-detail.ts";
@@ -62,6 +63,15 @@ const MANIFEST = readPendingWireBindings();
 
 async function scannedAndSavedReferences() {
   return clientRouteReferences(CLIENT_ROOTS.map(root => join(REPO_ROOT, root)));
+}
+
+function projectedCommands() {
+  return new Set<string>([
+    ...projectedRowCommands(),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, SECTION_DESCRIPTOR_PRODUCER), "utf8")),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, PARKED_WRITE_ACTIONS), "utf8")),
+    ...projectedCommandKeys(readFileSync(join(REPO_ROOT, WORKBOOK_DESCRIPTOR_PRODUCER), "utf8")),
+  ]);
 }
 
 function servedDashboardRoutes() {
@@ -250,11 +260,7 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
 
     const problems = commandProblems(actionKeys, kernelTypes);
 
-    const projected = new Set<string>([
-      ...projectedRowCommands(),
-      ...projectedCommandKeys(readFileSync(join(REPO_ROOT, SECTION_DESCRIPTOR_PRODUCER), "utf8")),
-      ...projectedCommandKeys(readFileSync(join(REPO_ROOT, WORKBOOK_DESCRIPTOR_PRODUCER), "utf8")),
-    ]);
+    const projected = projectedCommands();
     assert.ok(projected.size > 3, "the descriptor-producer read under-ran; the scan or the row sweep is stale");
     assert.deepEqual(projectedCommandKeys(readFileSync(join(REPO_ROOT, CHILD_RETRY_DESCRIPTOR_PRODUCER), "utf8"), "command"), ["retry"],
       "run detail may directly project only its scoped child retry");
@@ -269,7 +275,7 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
       if (key === "archive" || projected.has(key) || RETAINED_UNPROJECTED_ACTIONS.has(key)) continue;
       problems.push(
         `ActionCommandKeySchema names "${key}" and nothing projects it — not queueRowActions over any `
-        + `status, and no descriptor literal in ${SECTION_DESCRIPTOR_PRODUCER}. A served key nothing `
+        + `status, and no descriptor literal in ${SECTION_DESCRIPTOR_PRODUCER}, ${PARKED_WRITE_ACTIONS}, ${WORKBOOK_DESCRIPTOR_PRODUCER}. A served key nothing `
         + "projects is a control no surface can draw: either project it or retire it from the vocabulary",
       );
     }
@@ -307,11 +313,9 @@ describe("wire connectivity — declared arms, served arms, and the manifest bet
     assert.deepEqual(projectedCommandKeys('// command: "unhide"\nconst a = { command: "resolve-gate" };'), ["resolve-gate"]);
     assert.deepEqual(projectedCommandKeys('/* command: "unhide" */ const a = { key: "retry-child", command: "retry" };', "command"), ["retry"]);
 
-    const projected = new Set<string>([
-      ...projectedRowCommands(),
-      ...projectedCommandKeys(readFileSync(join(REPO_ROOT, SECTION_DESCRIPTOR_PRODUCER), "utf8")),
-      ...projectedCommandKeys(readFileSync(join(REPO_ROOT, WORKBOOK_DESCRIPTOR_PRODUCER), "utf8")),
-    ]);
+    const projected = projectedCommands();
+    assert.deepEqual(projectedCommandKeys(readFileSync(join(REPO_ROOT, PARKED_WRITE_ACTIONS), "utf8"), "command"),
+      ["check-parked-write", "fail-read-back", "recheck-write", "resolve-write-absent"]);
     assert.ok(projected.has("rename"), "the readers missed a verb the row demonstrably serves");
     assert.ok(!projected.has("unhide"));
     assert.ok(!projected.has("force-done"));

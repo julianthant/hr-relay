@@ -29,7 +29,6 @@ import type {
   VerdictDefinition,
   WorkflowActionPolicy,
   WorkflowCategory,
-  WorkflowCapabilities,
 } from "../models/workflow/presentation.js";
 import { deriveGraphCoveragePoints, type GraphCoveragePoint } from "./validation/scenario-coverage.js";
 import type { AnyNodeEntry, OutputsOf, WorkflowResultSpec } from "./flow.js";
@@ -74,7 +73,6 @@ export interface WorkflowCapabilitiesSpec {
     }>;
   readonly delegationDisplay?: "inline" | "linked" | "hidden-unless-failed";
   readonly singleAcquisitionPerSystemPerClaim?: true;
-  readonly requiresInquiryReceipt?: NonNullable<WorkflowCapabilities["requiresInquiryReceipt"]>;
 }
 
 export interface DurableArtifactProjectionSpec<S> {

@@ -104,7 +104,7 @@ export const OcrReadPageAccountingSchema = z.strictObject({
 });
 export const OcrManualEntryAccountingSchema = z.strictObject({
   ...OcrReadPageAccountingSchema.shape,
-  formType: z.literal("emergency-contact"),
+  formType: OcrFormTypeSchema.extract(["emergency-contact", "oath"]),
   manualEntry: z.literal(true),
   outcomes: z.tuple([]),
 });

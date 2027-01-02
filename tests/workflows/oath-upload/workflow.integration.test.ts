@@ -1,12 +1,7 @@
-import { executeClaimedRun } from "../../../src/backend/runtime/execution/run-executor.js";
-import { workerRunLifecyclePort } from "../../../src/backend/runs/lifecycle/run-record-service.js";
-import { launchRefusal } from "../../../src/backend/runs/start/launch-modes.js";
-import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { RunDelegatedDryRunPreviewResultSchema } from "../../../src/models/run/result.js";
 import { randomUUID } from "node:crypto";
 import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
 import { requestOathRecheck, requestOathResolution } from "../../support/helpers/backend/oath-signature-recovery.js";
-import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { prepareReview } from "../../support/helpers/backend/ocr-review-runtime.js";
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -42,7 +37,8 @@ function foundInquiry(recheck: "found" | "mismatched", saved: InquiryTarget) {
   const ticketNumber = "HRC0000001";
   const sha256 = recheck === "mismatched" ? "1".repeat(64) : saved.document.sha256;
   const { bytes, mediaType } = saved.document;
-  return InquiryProofSchema.parse({ ticketNumber, attachment: { bytes, mediaType, sha256, fileName: saved.fileName, ticketNumber } });
+  return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: "Fixture Example", checkedAt: OATH_PROFILE.observedAt,
+    ticketNumber, attachment: { bytes, mediaType, sha256, fileName: saved.fileName, ticketNumber } });
 }
 
 function approveReview({ canonical }: Fixture, review: Pick<Fixture, "command" | "approval">) {
@@ -119,18 +115,12 @@ async function recheckInquiry(fixture: Fixture, recheck: Recheck, signal: AbortS
   }
 }
 
-async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | "disabled" | "cancel" | "resume" | "withdrawn" | "skipped",
+async function run(mode: "success" | "lost" | "preview" | "cancel" | "skipped",
   events: string[] = [], recheck?: Recheck) {
   let now = () => OATH_PROFILE.observedAt;
   let saved: InquiryTarget | undefined;
-  const verification = mode === "disabled" || mode === "preview" ? {} : { inquiryReceipt: { async readAttachment(ticketNumber: string) {
-    if (mode === "missing") return null;
-    assert.ok(saved);
-    const { bytes, mediaType, sha256 } = saved.document;
-    return { document: { bytes, mediaType, sha256: mode === "wrong" ? "1".repeat(64) : sha256 }, fileName: saved.fileName, ticketNumber };
-  } } };
   const sessions = oathSessions(events, { ...(mode === "skipped" ? { witness: { state: "no-record" as const, emplId: OATH_TARGET.emplId } } : {}), servicenow: () => ({
-    system: "servicenow", ...verification,
+    system: "servicenow",
     bindAttachment(target, bytes) {
       expect(bytes.byteLength).toBe(target.document.bytes);
       events.push("attachment");
@@ -152,7 +142,7 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
       return "HRC0000001";
     },
   }) }, { now: () => now(), beforeSave: () => {} });
-  const f = await world.fixture({ ...verification, parent: workflowModuleOf("oath-upload"), member: workflowModuleOf("oath-signature"),
+  const f = await world.fixture({ parent: workflowModuleOf("oath-upload"), member: workflowModuleOf("oath-signature"),
     formType: "oath", release: true, lookupNames: [OATH_TARGET.expectedName], record: true, operatorEvidence: true,
     dryRun: mode === "preview", sessions, onHarness: h => { now = () => IsoInstantSchema.parse(h.authority.clock.now().toISOString()); } });
   const { database, parentRun, canonical } = f;
@@ -166,51 +156,16 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
   } else {
     approveReview(f, f);
     const signal = new AbortController().signal;
-    if (mode === "resume" || mode === "withdrawn") {
-      const next = await canonical.step(parentRun, signal);
-      assert.equal(next.run.envelope.workflow, "ocr");
-      f.harness.manager.bindRunConfigFingerprint(parentRun.envelope.configFingerprint, "headless", {
-        runId: id, descriptorFingerprint: parentRun.envelope.contractFingerprint });
-      const resumed = canonicalChildExecution(f.harness.deps, database, f.path, f.resolve);
-      if (mode === "withdrawn") {
-        const queued = database.authority.runs.get(id);
-        const children = database.authority.runs.listChildren(id);
-        const document = database.authority.dependencies.evidence(id, "read-document");
-        assert.ok(queued?.lifecycle.state === "queued");
-        expect(document.children).toMatchObject([{
-          run: { envelope: { workflow: "ocr" }, lifecycle: { state: "terminal", outcome: "done" } },
-        }]);
-        expect(launchRefusal(f.root.descriptor, false)).toBe("Oath Upload requires a dry run");
-        await expect(resumed.execute(parentRun, signal)).rejects.toMatchObject({
-          cause: { message: JSON.stringify({ state: "refused", refusal: { reason: "none-eligible" } }) },
-        });
-        expect(database.authority.runs.get(id)).toEqual(queued);
-        expect(database.authority.runs.listChildren(id)).toEqual(children);
-        expect(database.authority.dependencies.evidence(id, "read-document")).toEqual(document);
-      } else {
-        const runtime = database.authority.runtimeConfig.get();
-        assert.ok(runtime);
-        const { workerId } = testWorkerLifetime(database, f.root.descriptor.id, 1);
-        const claimed = canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.root.descriptor.id, workerId,
-          runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
-            settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
-        assert.ok(claimed.state === "applied" && "run" in claimed);
-        const outcome = await executeClaimedRun({ ...f.harness.deps, descriptor: f.root.descriptor,
-          lifecycle: workerRunLifecyclePort(canonical.lifecycle), childRuns: canonical.childRuns },
-        { run: claimed.run, claim: { workerId, claimGeneration: claimed.run.claimGeneration }, signal });
-        expect(outcome.state).toBe("failed");
-        expect(events).not.toContain("prepare");
-        expect(database.authority.runs.listChildren(id).map(child => child.envelope.workflow)).toEqual(["ocr"]);
-        expect(database.authority.failures.listByRun(id).some(failure =>
-          failure.code === "RESUME_VALIDATION_FAILED" && failure.summary.includes("Oath Upload requires a dry run"))).toBe(true);
-      }
-    } else {
-      await canonical.execute(parentRun, signal);
-    }
+    await canonical.execute(parentRun, signal);
     if (recheck !== undefined) await recheckInquiry(f, recheck, signal);
     if (mode === "success") {
+      const parked = database.authority.runs.get(id);
+      assert.ok(parked?.lifecycle.state === "parked-write");
+      expect(requestOathResolution({ database, clock: f.clock, parked, descriptor: f.root.descriptor,
+        reason: "Checked by staff · HRC0000001 · Fixture Example" }, "Saved").state).toBe("applied");
+      await canonical.execute(parked, signal);
       const receipt = createReceiptService({ database, runReader: canonical.lifecycle, descriptors: [f.root.descriptor] }).ensureReceipt(id);
-      expect(receipt.result).toBe("verified-done");
+      expect(receipt.result).toBe("operator-confirmed");
     }
   }
   const children = database.authority.runs.listChildren(id);
@@ -219,17 +174,17 @@ async function run(mode: "success" | "lost" | "preview" | "missing" | "wrong" | 
     intents: database.authority.writeIntents.listByRun(id) };
 }
 
-it("oath-upload/inquiry — authenticates the released signer and files one verified PDF after Save", async () => {
+it("oath-upload/inquiry — authenticates the released signer and records the staff check after Save", async () => {
   const f = await run("success");
   expect(f.failures).toEqual([]);
-  expect(f.events.slice(-4)).toEqual(["profile-read", "attachment", "stage", "submit"]);
+  expect(f.events.filter(value => ["save", "stage", "submit"].includes(value))).toEqual(["save", "stage", "submit"]);
   expect(f.events.indexOf("save")).toBeGreaterThan(-1);
   expect(f.children.map(child => child.envelope.workflow)).toEqual(["ocr", "oath-signature"]);
   expect(f.intents.map(intent => intent.status)).toEqual(["committed"]);
   expect(f.result).toMatchObject({ disposition: "committed", proof: { ticketNumber: "HRC0000001", attachment: { fileName: "source.pdf" } } });
 });
-it.each(["lost", "wrong", "missing"] as const)("oath-upload/unknown — parks %s receipt without submitting again", async mode => {
-  const f = await run(mode);
+it("oath-upload/unknown — parks a lost Submit reply without submitting again", async () => {
+  const f = await run("lost");
   expect(f.events.filter(value => value === "submit")).toHaveLength(1);
   expect(f.run?.lifecycle.state).toBe("parked-write");
   expect(f.intents.map(intent => intent.status)).toEqual(["parked"]);
@@ -254,22 +209,16 @@ it("cancels the review tree before opening ServiceNow", async () => {
   expect(f.intents).toEqual([]);
   expect(f.children.some(child => child.envelope.workflow === "oath-signature")).toBe(false);
 });
-it("refuses live submission before any upload or ticket intent without receipt capability", async () => {
-  const events: string[] = [];
-  await expect(run("disabled", events)).rejects.toThrow(/^Oath Upload requires a dry run$/u);
-  expect(events).toEqual([]);
-});
-
-it.each(["resume", "skipped"] as const)("stops before any ticket when the signer cannot proceed on %s", async mode => {
-  const f = await run(mode);
-  expect(f.failures.map(row => row[0])).toContain(mode === "resume" ? "RESUME_VALIDATION_FAILED" : "OATH_SIGNERS_UNVERIFIED");
+it("stops before any ticket when the signer is skipped", async () => {
+  const f = await run("skipped");
+  expect(f.failures.map(row => row[0])).toContain("OATH_SIGNERS_UNVERIFIED");
   expect(f.events).not.toContain("save");
   expect(f.events).not.toContain("submit");
   expect(f.sessions.opens("servicenow")).toBe(0);
   expect(f.intents).toEqual([]);
 });
 
-it("rejects a prepared live Start command after the receipt reader is withdrawn", async () => {
+it("starts a prepared live run without a receipt reader", async () => {
   const executor = createRunExecutorTestWorld();
   try {
     const f = await prepareReview(executor, { parent: workflowModuleOf("oath-upload") });
@@ -278,8 +227,7 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
     assert.ok(active && roster);
     const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve: f.resolve },
       workbooks, clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator", ocrProviderAvailable: () => true,
-      configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,
-      inquiryReceipt: { async readAttachment() { return null; } } });
+      configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
     const plan = planner.plan({ workflowId: root.descriptor.id, dryRun: false, selectedStepKeys: root.descriptor.timeline.map(step => step.key),
       submissions: [{ ...inquiryExample, readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" } }],
       workbookReferences: [{ entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }] });
@@ -289,10 +237,8 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
     const response = f.canonical.kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
       requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { workflowId: root.descriptor.id,
         startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
-    assert.ok(response.state === "rejected");
-    expect(response.code).toBe("RUN_START_READINESS_BLOCKED");
-    expect(response.message).toBe("Oath Upload requires a dry run");
-    expect(database.authority.runs.listByWorkflow("oath-upload")).toEqual([]);
+    expect(response.state).toBe("applied");
+    expect(database.authority.runs.listByWorkflow("oath-upload")).toHaveLength(1);
     expect(database.authority.runs.listByWorkflow("oath-signature")).toEqual([]);
     expect(f.harness.sessions.opens()).toBe(0);
   } finally { await executor.cleanup(); }
@@ -316,7 +262,7 @@ it.each(["unknown", "found", "mismatched"] as const)("preserves the original inq
 });
 
 it.each([
-  ["Saved", "applied", undefined],
+  ["Saved", "rejected", { reason: "none-eligible" }],
   ["resolve-write-absent", "rejected", { reason: "none-eligible" }],
   ["fail-read-back", "applied", { reason: "none-eligible", cancellationSettled: true }],
 ] as const)("answers a parked inquiry with %s without submitting again", async (answer, state, refusal) => {
@@ -326,24 +272,11 @@ it.each([
   const response = requestOathResolution({ database, clock, parked: f.run, descriptor: root.descriptor }, answer);
   expect(response.state).toBe(state);
   const worker = f.fixture.canonical.execute(f.run, new AbortController().signal);
-  if (refusal === undefined) await worker;
-  else await expect(worker).rejects.toMatchObject({ cause: { message: JSON.stringify({ state: "refused", refusal }) } });
+  await expect(worker).rejects.toMatchObject({ cause: { message: JSON.stringify({ state: "refused", refusal }) } });
   expect(f.events.filter(event => event === "submit")).toHaveLength(1);
   expect(database.authority.writeIntents.listByRun(f.run.envelope.runId)).toMatchObject([{ status: "parked", generation: 1 }]);
   const settled = database.authority.runs.get(f.run.envelope.runId);
   expect(settled?.lifecycle).toMatchObject(answer === "fail-read-back" ? { state: "terminal", outcome: "failed" } : { state: "parked-write" });
-});
-
-it("starts no live signer run from Oath Upload while the hold stands", async () => {
-  await expect(run("disabled")).rejects.toThrow(/^Oath Upload requires a dry run$/u);
-  const withdrawn = await run("withdrawn");
-  expect(withdrawn.failures).toEqual([]);
-  expect(withdrawn.children.map(child => child.envelope.workflow)).toEqual(["ocr"]);
-  expect(withdrawn.events).not.toContain("prepare");
-  expect(withdrawn.events).not.toContain("save");
-  expect(withdrawn.events).not.toContain("submit");
-  expect(withdrawn.sessions.opens("servicenow")).toBe(0);
-  expect(withdrawn.intents).toEqual([]);
 });
 
 async function replayUpload(fixture: Fixture, fileName?: string) {

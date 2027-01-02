@@ -7,10 +7,10 @@ import { dialog, stage } from "./run-dialog-story-host.js";
 
 type HeldLaunch = "input" | "start-dry-run-off" | "live-rerun" | "no-dry-run";
 
-const PREVIEW_STOP = "Stops before signer Save and inquiry submission";
+const PREVIEW_STOP = "Stops before saving an I-9 profile or submitting a hire";
 
 async function showsHold(page: Page): Promise<void> {
-  await dialog(page).getByText("Oath Upload requires a dry run").waitFor();
+  await dialog(page).getByText("Live new hires cannot be verified").waitFor();
   await dialog(page).getByText(PREVIEW_STOP).waitFor();
 }
 

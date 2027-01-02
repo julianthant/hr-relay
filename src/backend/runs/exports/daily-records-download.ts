@@ -16,7 +16,7 @@ function cells(row: DailyRecordsExportRow, csv = false): (string | number)[] {
   };
   return [row.day, text(row.workflowLabel, true), DAILY_RECORD_RESULT_LABELS[row.outcome], row.attempt, text(row.employee), row.identity,
     text(row.job?.kind), text(row.job?.number, true), text(row.document, true), text(row.action && SYSTEM_NAME[row.action.system]),
-    text(row.action && DAILY_RECORD_ACTION_LABELS[row.action.completion]), text(row.action?.at), row.queuedAt, text(row.finishedAt)];
+    text(row.action?.staffCheck ?? (row.action && DAILY_RECORD_ACTION_LABELS[row.action.completion])), text(row.action?.at), row.queuedAt, text(row.finishedAt)];
 }
 
 function dailySheets(rows: readonly DailyRecordsExportRow[]): Sheet<Buffer>[] {

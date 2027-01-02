@@ -60,6 +60,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/crm-doc-download.ts` | Synthetic CRM identities, retained worksheet rows and the document journey driver. |
 | `fixtures/crm-idocs.ts` | Retained CRM identity, email changes and unsupported displayed-field cases. |
 | `fixtures/crm-pdf.ts` | Complete synthetic PDF bytes for CRM viewer tests. |
+| `fixtures/servicenow-page.ts` | Synthetic ServiceNow inquiry form, PDF attachment, Submit callback and navigation for driver and dashboard journeys. |
 | `fixtures/oath-signature.ts` | Synthetic approved OCR signer, CRM witness and UCPath Oath Signature evidence. |
 | `helpers/backend/oath-signature-world.ts` | Real signer workflow executor with deterministic CRM and UCPath drivers. |
 | `helpers/backend/oath-signature-recovery.ts` | Real command kernel for current and stale signer recovery requests. |

@@ -349,6 +349,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       ...answer, target: { ...answer.target, intentGeneration: PositiveIntSchema.parse(2) },
     }, undefined).state, "refused");
     assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, payload: { ...answer.payload, transactionId: "T123456" } }, undefined).state, "refused");
+    assert.equal(resolveSavedWriteAnswer(depsOf(w), { ...answer, payload: { ...answer.payload, ticketNumber: "HRC0000001" } }, undefined).state, "refused");
   });
 
   it("emits every binding the kernel's own command schema requires", async () => {

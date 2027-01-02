@@ -34,3 +34,18 @@ export async function chooseInquiryField(page: Page, label: InquiryChoice, value
   await option.click();
   if (await chosenInquiryValue(page, label) !== value) throw new Error("The chosen inquiry option did not persist.");
 }
+
+export async function attachInquiryPdf(page: Page, name: string, buffer: Buffer, assertCurrent: () => void) {
+  const input = page.locator('input[type="file"]');
+  if (await input.count() !== 1 || !inquiryRoute(page.url())) throw new Error("OATH_INQUIRY_UNPROVED: Expected one PDF input.");
+  const shown = page.getByText(name, { exact: true });
+  if (await shown.count() !== 0) throw new Error("OATH_INQUIRY_UNPROVED: The PDF name was already present.");
+  assertCurrent();
+  await input.setInputFiles({ name, mimeType: "application/pdf", buffer });
+  await shown.waitFor({ state: "visible", timeout: 10_000 });
+  if (await shown.textContent() !== name || await input.count() !== 1 || !inquiryRoute(page.url())) {
+    throw new Error("OATH_INQUIRY_UNPROVED: Check the attached PDF name.");
+  }
+}
+
+export const submitInquiryButton = (page: Page) => page.getByRole("button", { name: "Submit", exact: true });

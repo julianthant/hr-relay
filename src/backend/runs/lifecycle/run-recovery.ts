@@ -38,7 +38,7 @@ import type {
   RunRecoveryOutcome,
 } from "./run-record-service.js";
 type RecoveryDependencies = Pick<RunRecordServiceDependencies,
-  "clock" | "ids" | "admitQueuedRun" | "inquiryReceipt" | "publishQueued" | "resolveDescriptor"> & {
+  "clock" | "ids" | "admitQueuedRun" | "publishQueued" | "resolveDescriptor"> & {
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction"> & Readonly<{ runLifecycle: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> }>;
 };
 type RecoveryPort = Pick<RunRecordOperationPort,
@@ -308,7 +308,7 @@ function enqueueSuccessorAttempt(source: AttemptSource, attempt: SuccessorAttemp
   const { dependencies, port, repositories, run, descriptor } = source;
   const { command, delegation, publication } = attempt;
   const { workflow, itemId } = run.envelope;
-  const message = launchRefusal(descriptor, run.envelope.dryRun, { reader: dependencies.inquiryReceipt, edgeId: run.envelope.parent?.edgeId, inputs: [run.input.parsed.value] });
+  const message = launchRefusal(descriptor, run.envelope.dryRun, { edgeId: run.envelope.parent?.edgeId, inputs: [run.input.parsed.value] });
   if (message !== undefined) {
     const registeredRetry = attempt.kind === "retry" && dependencies.resolveDescriptor?.(workflow) === descriptor;
     return refused({ reason: "policy-refused", ...(registeredRetry ? { message } : {}) });

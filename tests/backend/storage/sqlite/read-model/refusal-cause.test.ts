@@ -13,6 +13,14 @@ it("names schema fields and hides observed keys and values", () => {
   expect(cause.detail).not.toContain("Fictional");
 });
 
+it("locates a rejected queue field inside a union without printing its value", () => {
+  const row = z.union([z.strictObject({ cardLine: z.literal("Saved") }), z.strictObject({ cardLine: z.number() })]);
+  const parsed = z.strictObject({ recordMembers: row }).safeParse({ recordMembers: { cardLine: PRIVATE } });
+  const cause = refusalCauseOf(parsed.error);
+  expect(cause.detail).toContain("invalid_value at recordMembers.cardLine");
+  expect(cause.detail).not.toContain(PRIVATE);
+});
+
 it("names the error class and stable code of a failure outside the schema", () => {
   const cause = refusalCauseOf(Object.assign(new TypeError(PRIVATE), { code: "ERR_FIXTURE_FAILED" }));
   expect(cause.detail).toMatch(/^TypeError ERR_FIXTURE_FAILED/u);

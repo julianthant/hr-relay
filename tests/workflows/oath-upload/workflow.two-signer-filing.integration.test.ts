@@ -26,7 +26,6 @@ afterEach(world.cleanup);
 const secondSigner = OathTargetSchema.parse({ emplId: "10000002", expectedName: "Example, Jamie", signatureDate: "2026-11-03" });
 const signers = [OATH_TARGET, secondSigner];
 const documentBytes = Buffer.from("%PDF-1.7\nSynthetic two-signer oath\n%%EOF");
-const ticketNumber = "HRC0000001";
 const conflictingDate = "2026-11-02";
 type Mode = "success" | "conflict" | "unknown";
 type Fixture = Awaited<ReturnType<typeof world.fixture>>;
@@ -99,15 +98,8 @@ function fakeInquiry() {
   const events: string[] = [];
   let bound: InquiryTarget | undefined;
   let submitted: InquiryTarget | undefined;
-  const inquiryReceipt = { async readAttachment(ticket: string) {
-    events.push("receipt");
-    assert.equal(ticket, ticketNumber);
-    assert.ok(submitted);
-    const { bytes, mediaType, sha256 } = submitted.document;
-    return { document: { bytes, mediaType, sha256 }, fileName: submitted.fileName, ticketNumber };
-  } };
   const driver: ServicenowDriver = {
-    system: "servicenow", inquiryReceipt,
+    system: "servicenow",
     bindAttachment(target, bytes) {
       events.push("attachment");
       expect(Buffer.from(bytes)).toEqual(documentBytes);
@@ -119,17 +111,16 @@ function fakeInquiry() {
     },
     async lookup() {
       events.push("lookup");
-      throw new Error("Unexpected inquiry lookup");
+      return { state: "unknown", reason: "No verified ticket lookup", observedAt: OATH_PROFILE.observedAt };
     },
     async submit(target, capability) {
       events.push("submit");
       assertMintedMutationCapability(capability);
       expect(target).toEqual(bound);
       submitted = target;
-      return ticketNumber;
     },
   };
-  return { driver, events, inquiryReceipt, submitted: () => submitted };
+  return { driver, events, submitted: () => submitted };
 }
 
 function approve(f: Fixture) {
@@ -198,7 +189,7 @@ async function start(mode: Mode) {
   } });
   const f = await world.fixture({ parent: workflowModuleOf("oath-upload"), member: workflowModuleOf("oath-signature"),
     formType: "oath", release: true, record: true, operatorEvidence: true, dryRun: false, sessions, documentBytes,
-    inquiryReceipt: inquiry.inquiryReceipt, pageCount: signers.length, lookupNames: signers.map(signer => signer.expectedName),
+    pageCount: signers.length, lookupNames: signers.map(signer => signer.expectedName),
     onHarness: h => { now = () => h.authority.clock.now().toISOString(); } });
   const state = await dispatch(f);
   const { authority, members } = state;
@@ -242,25 +233,21 @@ function expectNoFiling(f: Fixture, sessions: ReturnType<typeof sessionFactoryHa
   expect(authority.runCheckpoints.listByAttempt(workflow, itemId, "submit-inquiry", attempt)).toEqual([]);
 }
 
-it("files one verified inquiry for the original PDF after both approved signers commit", async () => {
+it("parks one submitted inquiry for the original PDF after both approved signers commit", async () => {
   const { authority, id, f, original, sessions, inquiry, saves } = await run("success");
   expect(saves.toSorted()).toEqual(signers.map(signer => signer.emplId));
   expect(sessions.opens("servicenow")).toBe(1);
-  expect(inquiry.events).toEqual(["attachment", "stage", "submit", "receipt"]);
+  expect(inquiry.events.filter(event => event !== "lookup")).toEqual(["attachment", "stage", "submit"]);
   const { document, fileName } = OathUploadInputSchema.parse(f.parentRun.input.parsed.value);
   expect(document).toEqual(original.seed.review.accounting.manifest.document);
   expect(inquiry.submitted()).toEqual({ document, fileName });
   const intents = authority.writeIntents.listByRun(id);
-  expect(intents).toMatchObject([{ taskId: "servicenow/submit-inquiry", status: "committed" }]);
+  expect(intents).toMatchObject([{ taskId: "servicenow/submit-inquiry", status: "parked" }]);
   const [intent] = intents;
-  assert.ok(intent?.status === "committed");
-  expect(authority.runResults.get(id)?.result.value).toEqual({
-    disposition: "committed", proof: { ticketNumber,
-      attachment: { bytes: document.bytes, mediaType: document.mediaType, sha256: document.sha256, fileName, ticketNumber } },
-  });
-  expect(authority.writeAttempts.listByIntent(intent.writeIntentId)).toMatchObject([{ outcome: { state: "committed" } }]);
-  const receipt = createReceiptService({ database: f.database, runReader: f.canonical.lifecycle, descriptors: [f.root.descriptor] }).ensureReceipt(id);
-  expect(receipt.result).toBe("verified-done");
+  assert.ok(intent?.status === "parked");
+  expect(authority.runResults.get(id)).toBeUndefined();
+  expect(authority.writeAttempts.listByIntent(intent.writeIntentId)).toMatchObject([{ outcome: { state: "parked" } }]);
+  expect(authority.runs.get(id)?.lifecycle.state).toBe("parked-write");
 });
 
 it("blocks filing when the remaining signer is cancelled after the first Save commits", async () => {

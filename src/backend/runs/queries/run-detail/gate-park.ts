@@ -1,5 +1,5 @@
 import { UcpathTransactionReceiptSchema } from "../../../../models/ui/ucpath-ss-smart-hr.js";
-import { publicWriteCommand, publicWriteTarget } from "../../commands/write-command-target.js";
+import { publicWriteCommand } from "../../commands/write-command-target.js";
 import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
 import type { CommandRequest, IdentityGateAnswerRequest, ParkedWriteCheckTarget, SavedWriteAnswerRequest } from "../../../../rules/commands/commands.js";
@@ -7,18 +7,17 @@ import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import { IdentityApprovalResultSchema, type IdentityApprovalResult } from "../../../../rules/separations/identity-approval.js";
 import { readStoredParkedWriteChecks } from "../stored-run-read.js";
 import { RunDetailSectionResponseSchema, type RunDetailSectionResponse } from "../../../../models/dashboard/run-detail.js";
-import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
 import { availableSections, cancelledLogsIntent, cancelledQuestion, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
-import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT, savedRecordSystem } from "../../decisions/decision-catalog.js";
+import { IDENTITY_REVIEW_TEXT } from "../../decisions/decision-catalog.js";
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
 import { readParkedWrite, parkedCheck, parkedPermissions, parkedDetail, type ParkedWrite } from "./parked-write.js";
-import { READ_BACK_CHECK_KEY, SAVED_ANSWER_KEY } from "./parked-write-decision.js";
+import { parkedWriteActionsWithCheck } from "./parked-write-actions.js";
 
 export { hireReviewDecision } from "./hire-review.js";
 export { resolveGateArmAnswer } from "./reference-review.js";
@@ -155,102 +154,6 @@ function buildParkedWritePayload(deps: RunDetailQueryDeps, authority: RunRecord)
   return parkedDetail(context, check, latest, actions);
 }
 
-function parkedWriteActions(
-  authority: RunRecord,
-  intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  { canFileAgain, needsQueuedCheck, savedStaysParked, batchStopped }: Omit<ReturnType<typeof parkedPermissions>, "readBack"> & { needsQueuedCheck: boolean },
-): unknown[] {
-  const writeTarget = publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
-    writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest });
-  const recheck = {
-    key: "recheck-write",
-    label: "Check again",
-    detail: "Files nothing.",
-    intent: "warning",
-    icon: "resolve",
-    placement: ["banner", "footer"],
-    kind: "command",
-    command: "recheck-write",
-    expectedVersion: authority.version,
-    confirm: {
-      title: "Check the target system again",
-      body: `Reads ${intent.system}; submits nothing.`,
-      confirmLabel: "Check again",
-      tone: "neutral",
-    },
-    writeTarget,
-  };
-  return [
-    recheck,
-    { ...recheck, key: SAVED_ANSWER_KEY, label: "Saved", detail: savedStaysParked ? SAVED_STAYS_PARKED_HINT : SAVED_ANSWER_HINT, placement: ["review"], confirmsSaved: true,
-      confirm: { title: "Confirm the write saved", body: savedStaysParked ? `Submits nothing. ${SAVED_STAYS_PARKED_HINT}`
-          : `Relay reads ${intent.system}; submits nothing. It records your confirmation only if one record matches.`,
-        confirmLabel: "It saved", tone: "neutral" } },
-    ...(needsQueuedCheck ? [{ ...recheck, key: READ_BACK_CHECK_KEY, placement: ["review"] }] : []),
-    ...resolutionActions(authority, intent, writeTarget, { canFileAgain, batchStopped }),
-  ];
-}
-
-function resolutionActions(authority: RunRecord, intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  writeTarget: ReturnType<typeof publicWriteTarget>, { canFileAgain, batchStopped }: { canFileAgain: boolean; batchStopped: boolean }) {
-  return [
-    ...(canFileAgain ? [{
-      key: "resolve-write-absent",
-      label: "I confirmed it is NOT there",
-      detail: authority.lifecycle.state === "terminal" ? "Relay checks the save without restarting this run." : batchStopped ? BATCH_STOPPED_HINT : "Relay checks the system before filing again.",
-      intent: "primary",
-      icon: "resolve",
-      placement: ["banner", "footer"],
-      kind: "command",
-      command: "resolve-write-absent",
-      expectedVersion: authority.version,
-      confirm: {
-        title: "Confirm the transaction is absent",
-        body: authority.lifecycle.state === "terminal" ? "Relay checks again without submitting. A later run may save the record if it is absent."
-          : batchStopped ? `Relay reads ${intent.system} again. ${BATCH_STOPPED_HINT}` : `Relay reads ${intent.system} again and files only if the write is absent.`,
-        confirmLabel: "It is not there",
-        tone: "destructive",
-      },
-      writeTarget,
-    }] : []),
-    ...(authority.lifecycle.state === "terminal" ? [] : [{
-      key: "fail-read-back",
-      label: MARK_READ_BACK_FAILED.label,
-      intent: "destructive",
-      icon: "resolve",
-      placement: ["review"],
-      kind: "command",
-      command: "fail-read-back",
-      expectedVersion: authority.version,
-      confirm: {
-        title: "Mark the run as failed",
-        body: `Ends the run as failed. Relay cannot save this record again, so finish it in ${savedRecordSystem(intent.taskId)}.`,
-        confirmLabel: MARK_READ_BACK_FAILED.label,
-        tone: "destructive",
-      },
-      writeTarget,
-    }]),
-  ];
-}
-
-function parkedWriteActionsWithCheck(
-  authority: RunRecord,
-  intent: Extract<WriteIntentRecord, { status: "parked" }>,
-  check: { state: "available"; target: ParkedWriteCheckTarget } | { state: "unavailable"; code: "PARKED_CHECK_UNAVAILABLE" },
-  { canFileAgain, readBack, savedStaysParked, batchStopped }: ReturnType<typeof parkedPermissions>,
-): unknown[] {
-  const serveHeldCheck = intent.taskId === "ucpath/create-termination" && check.state === "available";
-  return [...parkedWriteActions(authority, intent, { canFileAgain, savedStaysParked, batchStopped, needsQueuedCheck: readBack && !serveHeldCheck }), ...(!serveHeldCheck ? [] : [{
-      key: "check-parked-write", label: "Check again", detail: "Files nothing.",
-      intent: "warning", icon: "resolve", placement: ["review"], kind: "command", command: "check-parked-write",
-      expectedVersion: authority.version, checkTarget: check.target,
-      writeTarget: publicWriteTarget({ writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId,
-        bindingProofDigest: intent.bindingProofDigest, occurrenceKeyDigest: intent.idempotencyKeyDigest }),
-      confirm: { title: "Read UCPath transaction findings", body: "Submits nothing; the write stays parked.",
-        confirmLabel: "Check again", tone: "neutral" },
-    }])];
-}
-
 function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayload>, answer: SavedWriteAnswerRequest): boolean {
   const { payload, target: { runId: _runId, expectedVersion, ...target } } = answer;
   const option = panel.decision?.options.find(candidate => candidate.id === payload.choice);
@@ -260,15 +163,30 @@ function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayloa
   return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
     && action.expectedVersion === expectedVersion
     && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
-    && (payload.transactionId === undefined || panel.acceptsTransactionId
-      && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success));
+    && answerIdsFit(panel, payload);
+}
+
+function answerIdsFit(panel: ReturnType<typeof buildParkedWritePayload>, payload: SavedWriteAnswerRequest["payload"]): boolean {
+  if ((panel.taskId === "servicenow/submit-inquiry") !== (payload.ticketNumber !== undefined)) return false;
+  return payload.transactionId === undefined || panel.acceptsTransactionId
+    && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success);
+}
+
+function staffCheckReason(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest, journaled: CommandRequest | undefined) {
+  const { ticketNumber, transactionId } = answer.payload;
+  if (answer.reason?.startsWith("Checked by staff · ")) return undefined;
+  if (ticketNumber === undefined) return {};
+  if (journaled !== undefined || transactionId !== undefined) return undefined;
+  return { reason: `Checked by staff · ${ticketNumber} · ${deps.operatorName?.()?.trim() || answer.requestedBy}` };
 }
 
 export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
   journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
   const stale = { state: "refused", code: "invalid-state", message: "The Saved choice changed. Reload before answering." } as const;
-  const { choice: _choice, ...payload } = answer.payload;
-  const request = parseCommand({ ...answer, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
+  const { choice: _choice, ticketNumber: _ticketNumber, ...payload } = answer.payload;
+  const reason = staffCheckReason(deps, answer, journaled);
+  if (reason === undefined) return stale;
+  const request = parseCommand({ ...answer, ...reason, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
   if (journaled !== undefined) {
     const served = publicWriteCommand(journaled);
     return canonicalJsonStringify({ ...served, requestedAt: request.requestedAt }) === canonicalJsonStringify(request)

@@ -9,7 +9,7 @@ import { ParkedWriteCheckResultSchema, type ParkedWriteCheckTarget, type ParkedW
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
+import { manualUpload, confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -193,17 +193,24 @@ function requireResolutionTarget(
   }
   if (binding.state === "incompatible") return refuseMovedTarget(context, binding);
   const { node } = binding;
-  if (command.type === "recheck-write") {
-    const completion = node.commit.uses.writeSafety.completion;
-    const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
-    if (command.payload.transactionId !== undefined && !acceptsId) {
-      rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
-    }
-    if (command.payload.operatorConfirmedSaved === true && command.payload.transactionId === undefined && acceptsId) {
-      rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
-    }
-  }
+  if (command.type === "recheck-write") refuseUnfitRecheck(context, command, node);
   return Object.freeze({ descriptor, node, sameBuild: binding.state === "identical" });
+}
+
+function refuseUnfitRecheck(context: WriteResolutionContext, command: Extract<WriteResolutionContext["command"], { type: "recheck-write" }>,
+  node: TransactionRuntimeNode): void {
+  const completion = node.commit.uses.writeSafety.completion;
+  if (manualUpload(completion) !== undefined && confirmsSavedWrite(command)
+    && (command.source !== "dashboard" || context.run.lifecycle.state !== "parked-write" || !command.reason?.startsWith("Checked by staff · "))) {
+    rejectCommandRequest(command, "invalid-value", "Confirm the ticket and PDF from the waiting run.");
+  }
+  const acceptsId = completion.kind !== "receipt" && completion.verify.taskId === "ucpath/verify-termination";
+  if (command.payload.transactionId !== undefined && !acceptsId) {
+    rejectCommandRequest(command, "invalid-value", "This write does not support checking one transaction ID");
+  }
+  if (command.payload.operatorConfirmedSaved === true && command.payload.transactionId === undefined && acceptsId) {
+    rejectCommandRequest(command, "invalid-value", "Enter the transaction number to confirm this save");
+  }
 }
 
 function requireResolvableIntent(context: WriteResolutionContext): void {

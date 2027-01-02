@@ -1,7 +1,7 @@
+import { inquiryCheck } from "../inquiry-check.js";
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
 import { DAMAGED_ENDING, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
@@ -14,7 +14,7 @@ import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
-  damageCardLine, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
+  damageCardLine, gateCardLine, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import { notStarting } from "./projection-row-startup.js";
@@ -36,14 +36,6 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
-const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
-  ["approve-records", "Approve the records"],
-  ["hire-review", "Review the hire"],
-  ["identity-approval", "Approve or reject the match"],
-  ["roster-choice", "Pick the roster row"],
-  ["worksheet-row-choice", "Pick the rows"],
-  ["document-row-choice", "Pick the rows"],
-]);
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
   if (descriptor === undefined) return false;
@@ -258,16 +250,23 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
+function hasInquiry(descriptor: AnyWorkflowDescriptor | undefined) {
+  return descriptor !== undefined && descriptorRuntimeNodes(descriptor).some(node =>
+    node.kind === "transaction" && node.commit.uses.id === "servicenow/submit-inquiry");
+}
+
 function cardLine({ lifecycle }: RunRecord, row: PreparedRow): string | undefined {
   if (partialRetention(row)) return "Partial";
-  const { failure, pauseControl, unresolvedWrite } = row;
-  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
-  if (pauseControl.state === "paused") return undefined;
-  if (lifecycle.state === "parked-write") return "Confirm the save";
-  if (lifecycle.state === "parked-gate") {
-    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
-  }
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && row.unresolvedWrite) return "Save unclear";
+  if (row.pauseControl.state === "paused") return undefined;
+  if (lifecycle.state === "parked-write") return hasInquiry(row.descriptor) ? "Check the ticket and PDF in ServiceNow" : "Confirm the save";
+  if (lifecycle.state === "parked-gate") return gateCardLine(lifecycle.gateId);
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
+  return failedCardLine(row);
+}
+
+function failedCardLine({ failure, descriptor }: PreparedRow) {
+  if (failure?.code === "RUN_READ_BACK_FAILED" && hasInquiry(descriptor)) return "File the ServiceNow inquiry by hand";
   return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
 
@@ -308,7 +307,8 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = damageCardLine(row.damageMessage) ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
+  const check = inquiryCheck(run, receipt?.value, () => input.deps.authority.readRunResult?.(run.envelope.runId));
+  const line = damageCardLine(row.damageMessage) ?? check?.cardLine ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
   return {
     title: read.title(run, receipt),
     displayName,

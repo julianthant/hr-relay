@@ -3,7 +3,7 @@ import type { EvidenceSchemaReader } from "../../../models/storage/evidence-sche
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { hasProtectedWorkbookReference } from "../start/protected-input.js";
 import type { RunRecoveryMode } from "../../../models/run/envelope.js";
-import { assertInquiryStart, workflowPreflightScope } from "../start/preflight-scope.js";
+import { workflowPreflightScope } from "../start/preflight-scope.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import { reviewedRunSettingsCurrent, selectNewRunIdentity } from "../settings/run-settings.js";
 import type { ProtectedInputBinding } from "../../../models/write-safety/protected-input.js";
@@ -28,7 +28,6 @@ import { startSelection, assertRetainedCanaryInputs } from "./start-plan-selecti
 export type { StartPlanWire } from "../../../models/dashboard/start-plan.js";
 
 export interface StartPlanServiceDeps {
-  readonly inquiryReceipt?: import("../../systems/servicenow/driver-declaration.js").InquiryReceiptReader;
   readonly workbooks?: StartPlannerDeps["workbooks"];
   readonly preflight?: PreflightAdmission;
   readonly ocrProviderAvailable?: () => boolean;
@@ -71,7 +70,7 @@ function assertLaunchMode(descriptor: AnyWorkflowDescriptor, ingress: StartPlanI
       return ingress.submissions.length === 0 ? [run.input.parsed.value] : ingress.submissions;
     })
     : ingress.submissions;
-  checkPlanLaunch(descriptor, ingress.dryRun, { inputs, testSubject: ingress.testSubject, reader: deps?.inquiryReceipt });
+  checkPlanLaunch(descriptor, ingress.dryRun, { inputs, testSubject: ingress.testSubject });
 }
 
 function assertTestSubjectWorkflow(ingress: StartPlanIngress, descriptor: AnyWorkflowDescriptor | undefined): void {
@@ -91,7 +90,6 @@ function scopeFor(deps: StartPlanServiceDeps, input: unknown) {
   const ingress = StartPlanIngressSchema.parse(input);
   const descriptor = deps.descriptors.resolve(ingress.workflowId);
   if (descriptor === undefined) throw new TargetNotFoundError("Preflight workflow is not registered.");
-  assertInquiryStart(descriptor, ingress.dryRun, deps.inquiryReceipt);
   assertLaunchMode(descriptor, ingress, deps);
   assertAdmission(deps.authorityRead.authority.runs);
   const identity = deps.authority.withAuthorityTransaction(repositories => {
@@ -110,7 +108,7 @@ function planSubmissions(deps: StartPlanServiceDeps, descriptor: AnyWorkflowDesc
   const testSubject = ingress.testSubject ?? source?.testSubject;
   const record = planStart(
     {
-      authority: deps.authorityRead, inquiryReceipt: deps.inquiryReceipt,
+      authority: deps.authorityRead,
       ...(deps.workbooks === undefined ? {} : { workbooks: deps.workbooks }),
       ...(deps.protectedSecrets === undefined ? {} : { protectedSecrets: deps.protectedSecrets }),
       clock: deps.clock,
@@ -147,7 +145,6 @@ function build(deps: StartPlanServiceDeps, input: unknown, testBindings?: readon
   if (descriptor === undefined) {
     throw new TargetNotFoundError(`workflow ${ingress.workflowId} is not registered; nothing to plan`);
   }
-  assertInquiryStart(descriptor, ingress.dryRun, deps.inquiryReceipt);
   if (ingress.testSubject !== undefined && testBindings === undefined)
     throw new RerunRefusedError("invalid-value", "Test subjects require dry-run Start admission.");
   assertAdmission(deps.authorityRead.authority.runs);

@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { QueueRecordMembersSchema } from "../../../../models/dashboard/queue-members.js";
+import { QueueSurfaceWireSchema } from "../../../../models/dashboard/queue-surface.js";
+import { RunResultRecordSchema } from "../../../../models/run/result-record.js";
+import { RunEvidenceReceiptSchema } from "../../../../models/trust/evidence.js";
 import { serializeErrorCauses } from "../../../../models/failures/error-origins.js";
 import { NotificationRecordSchema } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema } from "../../../../rules/notifications/notification-triggers.js";
@@ -6,7 +10,9 @@ import { NotificationPublicationSchema } from "../notification-publications.js";
 
 const MAX_CAUSES = 4;
 const MAX_PLACES = 4;
-const FIELDS = new Set([NotificationRecordSchema, NotificationPublicationSchema, ...NotificationTriggerEventSchema.options]
+const FIELDS = new Set([NotificationRecordSchema, NotificationPublicationSchema, ...NotificationTriggerEventSchema.options,
+  ...QueueSurfaceWireSchema.options, QueueRecordMembersSchema, ...QueueRecordMembersSchema.shape.members.element.options,
+  RunResultRecordSchema, RunEvidenceReceiptSchema]
   .flatMap(schema => Object.keys(schema.shape)));
 
 export const RefusalCauseSchema = z.strictObject({ detail: z.string().min(1).max(4_096), code: z.literal("SCHEMA_INVALID").optional() });
@@ -20,7 +26,9 @@ export class ModelRefusalError extends Error {
 }
 
 function schemaPlaces(error: z.ZodError): string {
-  const places = new Set(error.issues.map(({ code, path }) =>
+  const issues = error.issues.flatMap<Pick<z.core.$ZodIssue, "code" | "path">>(issue => issue.code === "invalid_union" && issue.errors.length > 0
+    ? issue.errors.flat().map(child => ({ code: child.code, path: [...issue.path, ...child.path] })) : [issue]);
+  const places = new Set(issues.map(({ code, path }) =>
     `${code} at ${path.map(segment => typeof segment === "string" && FIELDS.has(segment) ? segment : "*").join(".") || "$"}`));
   return [...places].slice(0, MAX_PLACES).join(", ");
 }

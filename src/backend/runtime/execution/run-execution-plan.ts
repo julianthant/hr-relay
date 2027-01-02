@@ -351,7 +351,7 @@ export function prepareRunPlan(
   problems: string[],
 ) {
   const { dryRun, parent } = context.envelope;
-  const hold = launchRefusal(context.descriptor, dryRun, { reader: context.deps.inquiryReceipt, edgeId: parent?.edgeId, inputs: [context.initial.input.parsed.value] });
+  const hold = launchRefusal(context.descriptor, dryRun, { edgeId: parent?.edgeId, inputs: [context.initial.input.parsed.value] });
   if (hold !== undefined) problems.push(hold);
   const p = planning(context, state, problems);
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);

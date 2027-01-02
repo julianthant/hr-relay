@@ -162,9 +162,9 @@ export function lookupBudget(fixture: ReturnType<typeof fixtureCommands>, resume
   const cached = [...fixture.pauses, ...fixture.invocations, ...fixture.cached];
   const bindings = fixture.commands.length + auditLookups.length;
   return {
-    first: { commands: [...repeated, ...cached], audits: [...new Set(auditLookups)], bindings, archive, resumes, runs: fixture.runs + resumes,
+    first: { commands: [...repeated, ...cached], audits: [...new Set(auditLookups)], bindings, archive, resumeValidations: 2 * resumes, runs: fixture.runs + resumes,
       manifests: fixture.invocations.length, candidates: fixture.candidates + resumes, pauses: fixture.commands.length },
-    second: { commands: repeated, audits: [], bindings, runs: 0, candidates: 0, resumes, pauses: fixture.commands.length - fixture.pauses.length },
+    second: { commands: repeated, audits: [], bindings, runs: 0, candidates: 0, resumeValidations: 2 * resumes, pauses: fixture.commands.length - fixture.pauses.length },
   };
 }
 

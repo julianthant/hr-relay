@@ -23,7 +23,7 @@ async function syntheticPdf() {
   return file;
 }
 
-it("shows the served Oath Upload hold from Input to review and stores nothing until a dry run is chosen", async () => {
+it("offers Oath Upload as a live run from Input to review and stores nothing before Start", async () => {
   vi.stubGlobal("crypto", webcrypto);
   const relay = await world.open();
   await relay.importSpreadsheet({ name: "Oath roster", sheet: "People", fields: ["eid", "fullName"], rows: [["10800001", "Example, Robin"]] });
@@ -31,7 +31,7 @@ it("shows the served Oath Upload hold from Input to review and stores nothing un
   await relay.press(() => document, /^Start run$/u);
   await relay.press(dialog, /^Oath Upload$/u);
   const input = await relay.waitFor(() => dialog()?.querySelector<HTMLInputElement>('input[type="file"]'), "the PDF picker");
-  assert.match(dialogText(), /Oath Upload requires a dry run\. Stops before signer Save and inquiry submission/u);
+  assert.doesNotMatch(dialogText(), /requires a dry run|Stops before/u);
 
   Object.defineProperty(input, "files", { configurable: true, value: [await syntheticPdf()] });
   await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -41,19 +41,9 @@ it("shows the served Oath Upload hold from Input to review and stores nothing un
 
   const toggle = await relay.waitFor(() => [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')]
     .find(node => node.closest("label")?.textContent === "Dry run"), "the Dry run switch");
-  const row = () => toggle.closest(".ds-run-row")?.textContent ?? "";
   assert.equal(toggle.checked, false);
-  assert.match(row(), /Stops before signer Save and inquiry submission/u);
-  assert.match(row(), /Oath Upload requires a dry run/u);
-  const start = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === "Start run");
-  assert.ok(start);
-  assert.equal(start.disabled, true);
-  assert.equal(buttonsIn(document).some(button => button.textContent === "Start live run"), false);
-  await act(async () => { start.click(); });
-
-  await act(async () => { toggle.click(); });
-  await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Start dry run"), "the dry run action");
-  assert.equal(buttonsIn(document).some(button => button.textContent === "Start live run"), false);
+  assert.doesNotMatch(dialogText(), /requires a dry run|Stops before/u);
+  await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Start live run"), "the live start");
   assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
   assert.equal(relay.stored.writeIntents(), 0);
 });

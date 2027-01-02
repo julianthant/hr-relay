@@ -137,7 +137,7 @@ export abstract class RunAdmission extends RunInterrupts {
   #launchRefusal(request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
     const descriptor = this.dependencies.resolveDescriptor?.(request.workflow);
     if (descriptor === undefined) return "Cannot verify how this workflow can start";
-    return launchRefusal(descriptor, request.dryRun, { reader: this.dependencies.inquiryReceipt, edgeId: request.parent?.edgeId, inputs: [request.input.parsed.value] });
+    return launchRefusal(descriptor, request.dryRun, { edgeId: request.parent?.edgeId, inputs: [request.input.parsed.value] });
   }
 
   #creationIdentity(repositories: AuthorityRepositories, request: z.infer<typeof CanonicalCreateRunRequestSchema>) {

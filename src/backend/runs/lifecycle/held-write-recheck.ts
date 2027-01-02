@@ -22,7 +22,7 @@ import type { RunRecordOperationPort, RunRecordServiceDependencies } from "./run
 type ParkedIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 type RequestedIntent = ParkedIntent & Readonly<{ recheck: NonNullable<ParkedIntent["recheck"]> }>;
 type ParkedLifecycle = Extract<RunRecord["lifecycle"], { state: "parked-write" }>;
-type LaunchDependencies = Pick<RunRecordServiceDependencies, "resolveDescriptor" | "inquiryReceipt">;
+type LaunchDependencies = Pick<RunRecordServiceDependencies, "resolveDescriptor">;
 type JournalRecord = RunRecordOperationPort["recordJournal"];
 type TimelineEvent = ReturnType<AuthorityRepositories["timelineEvents"]["page"]>[number];
 type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal" | "transitionRun"> & Readonly<{
@@ -32,10 +32,10 @@ type HeldRecheckJournal = Pick<RunRecordOperationPort, "inspectJournal" | "trans
 type HeldRecheckRestore = Readonly<{ journal: HeldRecheckJournal; repositories: AuthorityRepositories; dependencies: LaunchDependencies; now: string }>;
 
 const TIMELINE_PAGE = 1000;
-export function launchHeld(run: RunRecord, { resolveDescriptor, inquiryReceipt }: LaunchDependencies): boolean {
+export function launchHeld(run: RunRecord, { resolveDescriptor }: LaunchDependencies): boolean {
   const { workflow, dryRun, parent } = run.envelope;
   const descriptor = resolveDescriptor?.(workflow);
-  return descriptor === undefined || launchRefusal(descriptor, dryRun, { reader: inquiryReceipt, edgeId: parent?.edgeId,
+  return descriptor === undefined || launchRefusal(descriptor, dryRun, { edgeId: parent?.edgeId,
     inputs: [run.input.parsed.value] }) !== undefined;
 }
 

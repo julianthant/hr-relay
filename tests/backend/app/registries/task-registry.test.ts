@@ -157,3 +157,12 @@ describe("Person Lookup task implementations", () => {
     );
   })
 });
+
+it("allows only Oath Upload to settle a Saved answer without a present probe", () => {
+  const manual = taskStoreRegistry.stores.flatMap(store => Object.values(store.tasks).flatMap(({ contract }) => {
+    if (contract.effect !== "commit") return [];
+    const { completion } = contract.writeSafety;
+    return completion.kind === "upload-verify" && completion.unverifiableByPage !== undefined ? [contract.id] : [];
+  }));
+  assert.deepEqual(manual, ["servicenow/submit-inquiry"]);
+});

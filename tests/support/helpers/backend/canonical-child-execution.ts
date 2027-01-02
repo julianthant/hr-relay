@@ -43,14 +43,13 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
   const { clock } = deps;
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
   const lifecycle = new RunRecordService({ database, clock, ids: deps.ids, resolveDescriptor: resolve,
-    ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
     publishQueued: (run, publication) => {
       assert.ok(publication);
       emitter.emit(runQueuedSpanEvent({ run, ...publication, actorId: ActorIdSchema.parse(publication.actorId) }));
     } });
   const unused = (): never => { throw new Error("unrequested canonical fixture effect"); };
   const workbookRows = createRunWorkbookService({ database, clock, resolveDescriptor: resolve });
-  const kernel = createCommandKernel({ ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
+  const kernel = createCommandKernel({
     authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     workbookRows,
     ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
@@ -152,8 +151,7 @@ function bindStartGraph(root: AnyWorkflowDescriptor, resolve: ChildOptions["reso
   bindWorkflowDelegationTargets([...descriptors.values()]);
 }
 
-function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunExecutorDependencies, kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
-  const receipt = inquiryReceipt === undefined ? {} : { inquiryReceipt };
+function childPlans(database: AuthorityDatabase, { clock }: RunExecutorDependencies, kernel: ReturnType<typeof childServices>["kernel"], { resolve, options }: ChildOptions) {
   const plans: ReturnType<ReturnType<typeof createStartPlanService>["plan"]>[] = [];
   return {
     plans,
@@ -164,7 +162,7 @@ function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunE
       bindStartGraph(descriptor, resolve);
       const active = database.authority.runtimeConfig.get();
       assert.ok(active);
-      const planner = createStartPlanService({ ...receipt, authority: database, authorityRead: database, descriptors: { resolve },
+      const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve },
         ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
         ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
         ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),

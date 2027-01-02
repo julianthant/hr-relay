@@ -38,8 +38,8 @@ export function resolveDescriptorOrReject(dependencies: CommandKernelDependencie
   return requireWorkflowDescriptor(resolver, request, workflowId);
 }
 
-export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord, reader: CommandKernelDependencies["inquiryReceipt"]): void {
-  const reason = launchRefusal(descriptor, plan.dryRun, { reader, inputs: () => plan.planned.map(entry => entry.input.value) });
+export function requireLaunchMode(request: CommandRequest, descriptor: AnyWorkflowDescriptor, plan: StartPlanRecord): void {
+  const reason = launchRefusal(descriptor, plan.dryRun, { inputs: () => plan.planned.map(entry => entry.input.value) });
   if (reason !== undefined) reject(request, "policy-refused", reason);
 }
 

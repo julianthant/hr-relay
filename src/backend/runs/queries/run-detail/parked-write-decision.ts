@@ -2,6 +2,8 @@ import { contactDifferenceMessage } from "../../../../rules/ucpath/contact-diffe
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { BATCH_STOPPED_HINT, PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
+import { SERVICENOW_TICKET_PATTERN } from "../../../../rules/identity/ids.js";
+import { InquiryTargetSchema } from "../../../../models/systems/servicenow/inquiry.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 import { earlierSaveContext, type EarlierSave } from "./failure-retry.js";
 
@@ -13,13 +15,32 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
   return hasTransactionId ? { hint: "Relay verifies this number first." } : {};
 }
 
-export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
-  message?: string; cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
-  actions: readonly ActionDescriptorWire[]): RunDecisionWire {
-  const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
-  const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
+type ParkedDecisionInput = Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
+  input?: unknown; message?: string; cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>;
+
+function findCommand(actions: readonly ActionDescriptorWire[], command: string) {
+  return actions.find(action => action.kind === "command" && action.command === command);
+}
+
+function sending(id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) {
+  return action === undefined ? []
     : [{ id, send: { via: "action" as const, actionKey: action.key }, ...text, ...(input === undefined ? {} : { input }),
       ...(action.kind === "command" && action.confirm !== undefined ? { confirm: action.confirm } : {}) }];
+}
+
+function inquiryDecision(parked: ParkedDecisionInput, actions: readonly ActionDescriptorWire[]): RunDecisionWire {
+  const fileName = parked.input === undefined ? "the reviewed PDF" : InquiryTargetSchema.pick({ fileName: true }).strip().parse(parked.input).fileName;
+  return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
+    ...sending("saved", actions.find(action => action.key === SAVED_ANSWER_KEY), { label: "The ticket and PDF are there", hint: "Records your check. Relay cannot verify the ticket." },
+      { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: SERVICENOW_TICKET_PATTERN.source }),
+    ...sending("mark-as-failed", findCommand(actions, "fail-read-back"), { label: "The ticket or PDF is missing or wrong", hint: "Ends the run. File the inquiry by hand." }),
+  ], { title: "Check the ticket in ServiceNow", recommend: null,
+    context: `Find HDH New Hire Oaths and open ${fileName}. Check that it matches the approved document. Relay will not submit again.` });
+}
+
+export function parkedWriteDecision(parked: ParkedDecisionInput, actions: readonly ActionDescriptorWire[]): RunDecisionWire {
+  if (parked.taskId === "servicenow/submit-inquiry") return inquiryDecision(parked, actions);
+  const find = (command: string) => findCommand(actions, command);
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const details = (readBack: boolean) => {

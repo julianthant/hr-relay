@@ -96,7 +96,7 @@ function build(author: Author) {
       if (dryRun !== undefined) return { disposition: "preview" };
       const effect = outputs["submit-inquiry"];
       if (effect === undefined) refuse();
-      return { disposition: effect.disposition, proof: effect.output };
+      return { disposition: effect.disposition, proof: InquiryProofSchema.parse(effect.output) };
     }) };
 }
 

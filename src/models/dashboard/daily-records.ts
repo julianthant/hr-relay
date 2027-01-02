@@ -9,7 +9,7 @@ export const DAILY_RECORDS_MAX_ROWS = 5_000;
 export const DAILY_RECORDS_SEARCH_MAX = 200;
 const DailyRecordOutcomeSchema = z.enum([
   "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
-  "verified-submission", "verified-recovery", "unknown",
+  "verified-submission", "verified-recovery", "checked-by-staff", "unknown",
 ]);
 export const DAILY_RECORD_RESULT_LABELS: Readonly<Record<z.infer<typeof DailyRecordOutcomeSchema>, string>> = Object.freeze({
   pending: "Pending",
@@ -21,6 +21,7 @@ export const DAILY_RECORD_RESULT_LABELS: Readonly<Record<z.infer<typeof DailyRec
   "observed-existing": "Already in the system",
   "verified-submission": "Submitted and confirmed",
   "verified-recovery": "Submitted, confirmed later",
+  "checked-by-staff": "Checked by staff",
   unknown: "Not confirmed",
 });
 export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
@@ -128,7 +129,7 @@ export const DailyRecordSchema = z.strictObject({
   job: DailyRecordJobSchema.nullable(),
   document: z.string().regex(/^Emergency Contact · page [1-9]\d{0,15}$/u).nullable(),
   outcome: DailyRecordOutcomeSchema,
-  action: z.strictObject({ system: BrowserSystemIdSchema, completion: WriteCompletionKindSchema, at: IsoInstantSchema }).nullable(),
+  action: z.strictObject({ system: BrowserSystemIdSchema, completion: WriteCompletionKindSchema, at: IsoInstantSchema, staffCheck: z.string().min(1).optional() }).nullable(),
   queuedAt: IsoInstantSchema,
   finishedAt: IsoInstantSchema.nullable(),
   link: RunLinkSchema,

@@ -218,9 +218,11 @@ not return action text or an exact transaction number.
 | `servicenow/read-attachment` | Check the reviewed PDF | read | read | `servicenow` (read) | — | `document`, `fileName`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
 | `servicenow/match-inquiry` | Check for the recorded inquiry | read | match | `servicenow` (read) | — | `document`, `fileName` | `state`, `proof`, `evidence`, `reason`, `matches`, `observedAt`, `queryDigest` | 0 (re-read every run) | bound |
 | `servicenow/stage-inquiry` | Prepare the HR inquiry | prepare | stage | `servicenow` (transaction) | — | `document`, `fileName` | `document`, `fileName`, `stagedPageState` | — | bound |
-| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `ticketNumber`, `attachment` | — | bound |
+| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `kind`, `status`, `checkedBy`, `checkedAt`, `ticketNumber`, `attachment` | — | bound |
 
-Live Oath Upload starts are refused until the driver can read a filed ticket and its PDF back.
+Submit returns `kind: "submitted"`. Relay parks the write until the operator
+[checks the ticket and PDF in ServiceNow](write-safety.md#oath-upload-servicenow-inquiry).
+The staff check supplies the remaining output fields.
 
 ### `i9`
 
@@ -530,7 +532,7 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
 | `onbase` | Presence and exact-page lookup, source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
-| `servicenow` | HR inquiry preparation and receipt verification contracts for Oath Upload. |
+| `servicenow` | HR inquiry preparation, submission and staff confirmation for Oath Upload. |
 | `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
 | `extraction` | Spreadsheet extraction and PDF page rendering to content-addressed artifacts. |
 | `normalization` | Contact normalization rules and optional Census or Nominatim geocode advice for operator review. It does not apply changes to an HR system. |

@@ -139,6 +139,10 @@ function parseOperatorCommand(input: unknown, clock: Clock): CommandIngressDecis
 }
 
 function admitParsedCommand(request: CommandRequest): CommandIngressDecision {
+  if (request.type === "recheck-write" && request.reason?.startsWith("Checked by staff · ")) {
+    return { state: "refused", response: CommandResultSchema.parse({ state: "rejected", commandId: request.commandId,
+      code: "invalid-value", message: "Use the waiting run to confirm the ticket." }) };
+  }
   if (request.family === "settings") {
     if (request.type === "apply-settings") {
       if (request.payload.settingsSchemaHash !== SETTINGS_SCHEMA_HASH) return settingsRequestRefusal(request.commandId, "schema-mismatch", "settings.json");

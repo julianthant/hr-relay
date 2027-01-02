@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FingerprintSchema, GateIdSchema, LocalDateSchema, PositiveIntSchema, RunIdSchema, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../identity/ids.js";
+import { FingerprintSchema, GateIdSchema, LocalDateSchema, PositiveIntSchema, RunIdSchema, SERVICENOW_TICKET_PATTERN, WriteAttemptIdSchema, WriteIntentIdSchema } from "../../identity/ids.js";
 import { CommandEnvelopeFields } from "./envelope.js";
 import { BasicRunCommandKindSchema } from "../../../models/run/lifecycle-command.js";
 
@@ -22,7 +22,9 @@ export const SavedWriteAnswerRequestSchema = z.strictObject({
   family: z.literal("run"),
   type: z.literal("answer-parked-write"),
   target: WriteRecheckTargetSchema,
-  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({ choice: z.literal("saved") }),
+  payload: WriteRecheckPayloadSchema.pick({ occurrenceKeyDigest: true, transactionId: true }).extend({
+    choice: z.literal("saved"), ticketNumber: z.string().regex(SERVICENOW_TICKET_PATTERN).optional(),
+  }),
 });
 export type SavedWriteAnswerRequest = z.infer<typeof SavedWriteAnswerRequestSchema>;
 
