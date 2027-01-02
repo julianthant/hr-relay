@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { releaseFailureLine } from "../../../../scripts/release/release.js";
 import { composeProfileRuntime } from "../../../../src/backend/app/composition/profile-runtime.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
@@ -16,7 +17,10 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { mainInstallation, queueMissingWorkbookVersion, shutdownBackup } from "../../../support/fixtures/release/main-installation.js";
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
 
 function history(path: string, version: number) {
   return withReadonlyAuthoritySnapshot(path, database => {
@@ -121,11 +125,23 @@ it("checks the stopped marker 9 installation without writing and opens its histo
     assert.equal(admission.readProfileRegistry().profiles[0]?.duoState, "ready");
     assert.ok(readFileSync(duo).equals(originalDuo));
     assert.deepEqual(history(database, CURRENT_AUTHORITY_SCHEMA_VERSION), runs);
-  } finally { await runtime.logout.close(); admission.release(); }
+  } finally {
+    await runtime.logout.close();
+    admission.release();
+  }
+});
+
+it("refuses stopped marker 9 with interrupted conversion and preserves the source", async () => {
+  const { workspace, lifetime, control, profileRoot, snapshot } = await mainInstallation();
+  shutdownBackup(profileRoot);
+  vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
+  writeFileSync(join(control, "security-key-only-upgrade.json"), "{}", { mode: 0o600 });
+  const before = snapshot();
+  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal("release-profile-control-interrupted"));
+  assert.deepEqual(snapshot(), before);
 });
 
 it.each([
-  ["interrupted conversion", "release-profile-control-interrupted"],
   ["partial enrollment", "stopped-store-witness-missing"],
   ["wrong application", "existing database application_id 1 is not the HR authority store"],
   ["damaged authority", "file is not a database"],
@@ -141,10 +157,12 @@ it.each([
     vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {
       if (fault === "in use") throw new Error("profile-process-closure-unproved");
     });
-    if (fault === "interrupted conversion") writeFileSync(join(control, "security-key-only-upgrade.json"), "{}", { mode: 0o600 });
     if (fault === "partial enrollment") writeFileSync(join(control, `stopped-store-${profileId}.enrolled`), profileId, { mode: 0o600 });
     if (fault === "damaged authority") writeFileSync(database, "invalid SQLite");
-    if (fault === "wrong application") { using db = new DatabaseSync(database); db.exec("PRAGMA application_id=1"); }
+    if (fault === "wrong application") {
+      using db = new DatabaseSync(database);
+      db.exec("PRAGMA application_id=1");
+    }
     if (fault === "missing verifier") writeFileSync(join(machine, "profile-verifiers.json"), JSON.stringify({ schemaVersion: 1, profiles: [] }));
     const before = snapshot();
     assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal(reason));
