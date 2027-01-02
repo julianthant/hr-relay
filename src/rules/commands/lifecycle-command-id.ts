@@ -1,5 +1,5 @@
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
-import { CommandIdSchema } from "../identity/ids.js";
+import { CommandIdSchema, DependencyIdSchema } from "../identity/ids.js";
 import { sha256Hex } from "../validation/sha256.js";
 
 export function lifecycleCommandId(operation: string, identity: unknown) {
@@ -13,6 +13,14 @@ export function delegationInvocationCommandId(identity: Readonly<{ runId: string
   return revision === undefined ? lifecycleCommandId("delegation-invocation", { runId,attempt,nodeId })
     : lifecycleCommandId("delegation-invocation-revision", { runId,attempt,nodeId, previousInvocationCommandId: revision.previousInvocationCommandId,
       refreshCommandId: revision.refreshCommandId, settlementCommandId: revision.settlementCommandId });
+}
+
+export function delegationDependencyId(invocationCommandId: string, index: number) {
+  return DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }));
+}
+
+export function delegationChildCreateCommandId(invocationCommandId: string, index: number) {
+  return lifecycleCommandId("delegation-child-create", { invocationCommandId, index });
 }
 
 type StopTreeRun = Readonly<{ envelope: Readonly<{ runId: string; parent?: Readonly<{ runId: string }> | undefined }> }>;

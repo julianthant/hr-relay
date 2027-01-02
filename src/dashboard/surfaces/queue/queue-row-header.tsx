@@ -9,6 +9,7 @@ import { Tooltip } from "../../ds/ui.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { RunLinks, TitleIconButton } from "./queue-chips.js";
+import { memberAttempt } from "./queue-items-model.js";
 import { QueueMark } from "./queue-mark.js";
 import { QueueRowActions } from "./queue-row-actions.js";
 import { queueRowTitle, queueRowTitleTooltip } from "./queue-model.js";
@@ -43,8 +44,10 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
 
 function soloLink({ surface, state, handlers, workflowLabelOf }: QueueRowProps, solo: NonNullable<RowDerived["solo"]>): RunLink {
   const person = solo.kind === "run" ? solo.item : undefined;
-  const shown = person?.attempts.some(attempt => String(attempt.runId) === state.selectedRunId) === true;
-  const child = shown ? undefined : person?.representative;
+  const target = person === undefined ? undefined : memberAttempt(person);
+  const shown = target?.needsSaveAnswer ? target.runId === state.selectedRunId
+    : person?.attempts.some(attempt => String(attempt.runId) === state.selectedRunId) === true;
+  const child = shown ? undefined : target;
   const { runId, status } = child ?? surface;
   const what = child === undefined ? queueRowTitle(surface) : `${workflowLabelOf(child.workflowId)} run`;
   return { key: `person:${runId}`, name: openRunName(what, status), onOpen: () => handlers.onSelect(runId) };

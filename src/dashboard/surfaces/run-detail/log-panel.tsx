@@ -1,8 +1,7 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefCallback } from "react";
 import { Search } from "lucide-react";
-import { dsFocus } from "../../ds/theme/tokens.js";
 import { DelayedSpinner, IconButton, Tooltip } from "../../ds/ui.js";
-import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
+import { RunPanelRegion } from "../shared/loading/loading.js";
 import { LogFeed, type LogTools } from "./logs/log-feed.js";
 import { CaptureReadsSuspendedContext, useCaptureReadsSuspended } from "./logs/log-capture-viewer-model.js";
 import type { LogDecisionHandler } from "./logs/log-feed-entry.js";
@@ -15,11 +14,11 @@ import { cn } from "../../lib/class-names.js";
 import { LinkedRunsButton } from "./linked-runs.js";
 import type { LinkedRunEntry } from "./linked-runs-model.js";
 import type { LinkedRunWire } from "../queue/queue-model.js";
-import type { LogTimelineStage } from "./logs/log-timeline-model.js";
+import { LiveLogContext, type LogTimelineStage } from "./logs/log-timeline-model.js";
 import { LogTimeline } from "./logs/log-timeline.js";
 import { RunData } from "./data/run-data.js";
 import { NO_SUMMARY, useRunDataMemory, type RunSummary } from "./data/run-data-model.js";
-import { useRunView, type RunView, type RunViewControls } from "./run-view-model.js";
+import { useRunView, type useRunViewState, type RunView, type RunViewControls } from "./run-view-model.js";
 import { RunViewSwitch } from "./run-view-switch.js";
 
 type LogHeaderProps = Readonly<{
@@ -84,6 +83,7 @@ export type LogPanelHeader = Readonly<{
 }>;
 
 export type LogPanelBody = Readonly<{
+  live?: boolean;
   notices?: ReactNode;
   content?: ReactNode;
   initialStepId?: string;
@@ -168,7 +168,7 @@ function feedNavigation(head: PanelHeadProps, timeline: readonly LogTimelineStag
   };
 }
 
-export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef }: {
+export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecision, onCancelRun, header = NO_HEADER, body = NO_BODY, regionRef, viewState }: {
   title: string;
   steps: readonly LogStep[];
   timeline: readonly LogTimelineStage[];
@@ -177,21 +177,24 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   header?: LogPanelHeader;
   body?: LogPanelBody;
   regionRef?: Ref<HTMLElement>;
+  viewState?: ReturnType<typeof useRunViewState>;
 }) {
   const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent, summary = NO_SUMMARY } = body;
   const previewOnly = trailingContent !== undefined && steps.length === 0 && summary.facts.length === 0;
-  const run = useRunView(steps, initialStepId, body.failedLaunch === true || previewOnly);
+  const run = useRunView(steps, initialStepId, body.failedLaunch === true || previewOnly, viewState);
   const covered = cover !== undefined;
   const { memory, followSteps } = useRunDataMemory(steps);
+  const executing = body.live === true && timeline.some(stage => stage.state === "active" || stage.state === "cancelling");
   const capturesSuspended = useCaptureReadsSuspended();
   const head: PanelHeadProps = { title, header };
-  return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
-    {content ? <><PanelHead {...head} />{notices}{content}</> : <CaptureReadsSuspendedContext.Provider value={capturesSuspended}>
+  const panel = content ? <><PanelHead {...head} />{notices}{content}</> : <LiveLogContext.Provider value={executing}>
+    <CaptureReadsSuspendedContext.Provider value={capturesSuspended}>
       <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
         area={{ trailingContent, covered, arrival: run.arrival,
           data: run.view === "data" ? <RunData covered={covered} steps={steps} summary={summary} memory={memory} /> : undefined }}
         initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
         searchNotes={searchNotes} navigation={feedNavigation({ ...head, followSteps }, timeline, { notices, cover }, run)} />
-    </CaptureReadsSuspendedContext.Provider>}
-  </section>;
+    </CaptureReadsSuspendedContext.Provider>
+  </LiveLogContext.Provider>;
+  return viewState === undefined ? <RunPanelRegion regionRef={regionRef}>{panel}</RunPanelRegion> : panel;
 });

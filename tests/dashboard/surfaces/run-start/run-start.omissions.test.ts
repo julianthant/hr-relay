@@ -269,10 +269,13 @@ describe("the request carries the operator's omissions", () => {
 describe("a plan that omits a different set cannot be started", () => {
   afterEach(cleanup);
 
-  it("refuses Start and says which set each side named", async () => {
+  it.each([
+    ["kuali-finalization", "Kuali finalization"],
+    ["unknown-step", "an unavailable step"],
+  ])("refuses Start and names both omission sets when the plan omits %s", async (key, expected) => {
 
     const dialog = await openSteps(stubClient({
-      submitStartPlan: async () => separationsPlan(["kuali-finalization"]),
+      submitStartPlan: async () => separationsPlan([key]),
     }));
     await dialog.press("Kronos timecard");
     await dialog.fill("Last day worked", "06/30/2026");
@@ -281,8 +284,8 @@ describe("a plan that omits a different set cannot be started", () => {
     assert.equal(dialog.stage(), "Steps");
 
     assert.ok(dialog.text().includes("but the plan omits"));
-    assert.ok(dialog.text().includes("kronos-timecard"));
-    assert.ok(dialog.text().includes("kuali-finalization"));
+    assert.equal(document.querySelector('footer [role="alert"]')?.textContent, `You omitted Kronos timecard, but the plan omits ${expected}.`);
+    assert.doesNotMatch(dialog.text(), /kronos-timecard|kuali-finalization|unknown-step/u);
     assert.equal(dialog.disabled("Start live run"), true, "a plan for a different run was startable");
   });
 

@@ -62,7 +62,7 @@ async function openWorld(cleanups: (() => void | Promise<void>)[], CLOCK: Clock,
 export function createBackupFixtures(cleanups: (() => void | Promise<void>)[], CLOCK: Clock) {
   const openCurrentWorld = (options?: Parameters<typeof createBoundProfileFixture>[0]) => openWorld(cleanups, CLOCK, options);
 
-  async function takeBackup(world: Awaited<ReturnType<typeof openCurrentWorld>>) {
+  async function takeBackup(world: Pick<Awaited<ReturnType<typeof openCurrentWorld>>, "admission" | "database" | "backupDirectory">) {
     const service = new AuthorityBackupService(world.admission, world.database.backup, { directory: world.backupDirectory }, CLOCK);
     const report = await service.request({
       trigger: "schema-migration",

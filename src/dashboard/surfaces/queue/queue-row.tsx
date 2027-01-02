@@ -68,7 +68,8 @@ type RowLine = Readonly<{ line: string; rollup?: CardRollup }>;
 const COUNTED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "parked"]);
 
 function soloLine({ surface, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine, view: RowView): RowLine {
-  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
+  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present"
+    && !(solo.kind === "record" && solo.needsSaveAnswer);
   const line = stated ? "" : view.line;
   if (surface.surfaceKind !== "operation" || !COUNTED.has(view.status)) return { line };
   const { done } = rollupLine(queueMemberRollup(surface, members, membersOf));
@@ -149,7 +150,7 @@ function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowP
 }
 
 function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | undefined): void {
-  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(memberTarget(solo.member));
+  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(memberTarget(solo.member, solo.needsSaveAnswer));
   else handlers.onSelect(surface.runId);
 }
 

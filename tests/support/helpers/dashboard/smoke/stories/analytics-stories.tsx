@@ -33,10 +33,10 @@ function scene(title: string, input: Scene = {}): Story {
 }
 
 const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> => {
-  await page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+  await page.getByRole("region", { name: "Runs history" }).getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
 };
 const period = (name: string) => async (page: Page): Promise<void> => {
-  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("region", { name: "Runs history" }).getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name, exact: true }).click();
 };
 const click = (name: string | RegExp, role: "button" | "link" | "radio" | "menuitemradio" = "button") => async (page: Page): Promise<void> => {
@@ -66,11 +66,11 @@ const PICK = {
   custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
   workflows: scene("Workflow menu", { play: openMenu("All workflows"), story: { ready: "role=menu" } }),
   focus: scene("Focused workflow", { play: async page => page.getByRole("button", { name: "Show Separations details" }).focus(), story: { ready: "tbody button:focus" } }),
-  "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
+  "range-30d": scene("The last 30 days", { play: async page => page.getByRole("region", { name: "Runs history" }).getByText("30d", { exact: true }).click(), story: { ready: 'text="Runs"' } }),
   "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
   "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose both dates"' } }),
   "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[data-analytics-reading] > *' } }),
-  "one-workflow": scene("One workflow chosen", { play: then(click("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
+  "one-workflow": scene("One workflow chosen", { play: then(openMenu("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
   "workflow-details": scene("A workflow row opened", { play: click("Show Separations details"), story: { ready: 'text="Open runs"' } }),
 } satisfies Record<View, Story>;
 

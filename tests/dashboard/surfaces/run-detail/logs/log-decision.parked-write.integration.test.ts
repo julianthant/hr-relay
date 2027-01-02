@@ -9,6 +9,7 @@ import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/s
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
+import { CommandExecutor } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { scaledMs } from "../../../../support/time-scale.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
@@ -20,7 +21,10 @@ import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-ses
 const TITLE = "Did the termination save in UCPath?";
 const FILED_ONCE = [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(String);
 const world = createRunJourneyWorld();
-afterEach(world.cleanup, 60_000);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await world.cleanup();
+}, 60_000);
 
 const saveCard = () => document.querySelector<HTMLFormElement>(`[data-decision-state="parked"] form[aria-label="${TITLE}"]`);
 const answeredSave = () => document.querySelector<HTMLElement>('[data-decision-state="resolved"][data-answered="done"]');
@@ -45,6 +49,43 @@ async function runWithLostSubmit(lost: LostSubmit) {
   const { facts } = await relay.queueRow(runId);
   assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
+}
+
+type SaveJourney = Awaited<ReturnType<typeof runWithLostSubmit>>;
+const notices = () => document.querySelector("[data-log-notices]");
+const recovery = () => [...document.querySelectorAll('[data-slot="toast"]')]
+  .find(toast => toast.textContent?.includes("not confirmed for 1 run"));
+
+async function confirmCancelledAnswer(relay: SaveJourney, lost: LostSubmit) {
+  if (lost === "landed") relay.worker.holdSearch();
+  try {
+    await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
+    if (lost === "landed") {
+      await relay.waitFor(() => notices()?.textContent?.includes("Answer not confirmed yet") || undefined, "the pending save without proof");
+      await relay.waitFor(() => [...document.querySelectorAll('[data-slot="toast-title"]')]
+        .find(title => title.textContent === "Save answer not confirmed for 1 run"), "the unresolved save answer in Notifications");
+      assert.equal((await relay.client.runDetail(relay.runId)).cancelledSaveSettlement, undefined);
+    }
+  } finally {
+    if (lost === "landed") relay.worker.releaseSearch();
+  }
+}
+
+async function checkSaveReceipt(relay: SaveJourney, lost: LostSubmit, executor: unknown, revision: number) {
+  assert.ok(executor instanceof CommandExecutor);
+  const type = lost === "landed" ? "answer-parked-write" : "resolve-write-absent";
+  const retained = executor.retainedAttempts().find(({ request }) => request.type === type && request.target.runId === relay.runId);
+  const request = retained?.request;
+  assert.ok(request?.family === "run" && (request.type === "answer-parked-write" || request.type === "resolve-write-absent"));
+  const expected = { runId: relay.runId, commandId: request.commandId, requestedBy: "local-operator",
+    writeAttemptId: request.target.writeAttemptId, optionId: lost === "landed" ? "saved" : "not-saved" };
+  const after = await relay.client.runDetail(relay.runId);
+  assert.equal(after.rowRevision, revision);
+  assert.deepEqual(after.cancelledSaveSettlement, expected);
+  assert.ok(retained?.outcome?.kind === "confirmed");
+  assert.deepEqual(retained.outcome.readback, expected);
+  const storedType = lost === "landed" ? "recheck-write" : "resolve-write-absent";
+  assert.deepEqual(relay.stored.runCommands(relay.runId, storedType), [{ commandId: request.commandId, state: "applied" }]);
 }
 
 async function openStatuses(scope: ParentNode = document) {
@@ -240,18 +281,36 @@ describe("a termination whose Submit did not confirm", () => {
     }
     await relay.press(saveCard, lost === "landed" ? new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u") : /^Confirm$/u);
     await relay.waitFor(confirmDialog, "the answer to be confirmed");
-    await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
+    const logs = document.querySelector('[aria-label="Selected run logs"]');
+    assert.ok(logs);
+    assert.ok(logs.querySelector('button[aria-label="View data"]'));
+    assert.equal((await relay.client.readProfileSession()).state, "active");
+    const before = await relay.client.runDetail(relay.runId);
+    const attempts = relay.stored.writeAttempts();
+    const sent = vi.spyOn(globalThis, "fetch");
+    const execute = vi.spyOn(CommandExecutor.prototype, "execute");
+    await confirmCancelledAnswer(relay, lost);
     const status = lost === "landed" ? "committed" : "retryable";
     await relay.waitFor(() => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
     await relay.ends(relay.runId, "cancelled");
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.equal(relay.stored.runs().length, 1);
-    await relay.show(relay.runId);
     await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run after settlement");
     const recorded = await relay.waitFor(answeredSave, "the recorded answer in Logs");
     assert.match(recorded.textContent ?? "", lost === "landed" ? /Saved in UCPath/u : /Not saved/u);
     assert.ok(saveCard() === null);
+    await relay.waitFor(() => notices() === null && recovery() === undefined || undefined, "the confirmed answer to clear Logs and Notifications");
+    assert.ok(document.querySelector('[aria-label="Selected run logs"]') === logs);
+    assert.ok(logs.querySelector('button[aria-label="View data"]'));
+    assert.ok(logs.querySelector('[aria-label="Run data"]') === null);
+    assert.ok(logs.querySelector('[aria-label="Run logs"]')?.contains(answeredSave()));
+    assert.ok(document.querySelector('button[aria-label="Send the same answer again"]') === null);
+    const posts = sent.mock.calls.filter(([url, init]) => new URL(url instanceof Request ? url.url : url).pathname === "/api/v1/commands" && init?.method === "POST");
+    assert.equal(posts.length, 1);
+    await checkSaveReceipt(relay, lost, execute.mock.contexts[0], before.rowRevision);
+    assert.deepEqual(relay.stored.writeAttempts(), attempts);
+    assert.deepEqual(relay.ucpath.transactions(), lost === "landed" ? [COMPOSITION_RECEIPT] : []);
   }, 180_000);
 
   it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {

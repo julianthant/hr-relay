@@ -116,7 +116,7 @@ it("counts every match of a search, draws only the shown one and moves to it", a
 });
 
 it("counts the same matches drawn and undrawn for every kind of line", async () => {
-  const words = ["marker", "HR-1042", "10:00", "read result", "full form", "job data", "new", "capture", "09/01"];
+  const words = ["marker", "HR-1042", "10:00", "read result", "full form", "job data", "new", "capture", "marker form · capture 33", "09/01"];
   const counts = async (steps: readonly LogStep[]) => {
     const root = await mount(feed(steps));
     const found: number[] = [];
@@ -133,6 +133,34 @@ it("counts the same matches drawn and undrawn for every kind of line", async () 
     entries: step.entries.map(entry => ({ ...entry, id: `${copy}-${entry.id}` })) }))));
   assert.ok(drawn.every(count => count > 0), String(drawn));
   assert.deepEqual(long, drawn.map(count => count * 4));
+});
+
+it("cancels a pending step jump when the log feed unmounts", async () => {
+  const root = await mount(feed(longLog(400)));
+  const viewport = region();
+  const heading = viewport.querySelectorAll("h3")[2];
+  assert.equal(heading.textContent, "Part 2 marker");
+  assert.ok(jump);
+  const schedule = window.requestAnimationFrame.bind(window);
+  const requested: number[] = [];
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+    const id = schedule(callback);
+    requested.push(id);
+    return id;
+  });
+  const cancel = vi.spyOn(window, "cancelAnimationFrame");
+  jump("step-2");
+  assert.equal(requested.length, 1);
+  const [frame] = requested;
+  assert.equal(cancel.mock.calls.some(([id]) => id === frame), false);
+
+  act(() => root.unmount());
+  assert.ok(cancel.mock.calls.some(([id]) => id === frame));
+  const focus = vi.spyOn(heading, "focus");
+  const top = viewport.scrollTop;
+  await frames();
+  assert.equal(focus.mock.calls.length, 0);
+  assert.equal(viewport.scrollTop, top);
 });
 
 it("goes to a linked step, a later step, an entry and the latest line", async () => {
@@ -174,8 +202,20 @@ it("moves nothing when lines arrive or a block above is drawn, and keeps a card 
   const seen = cells().find(inView);
   assert.ok(seen);
   const top = seen.getBoundingClientRect().top;
-  await act(async () => root.render(feed([...steps.slice(0, 3), { ...steps[3], entries: [...steps[3].entries, { kind: "note", id: "late", time, message: "Late" }] }])));
+  const tail = steps[3];
+  const entries: LogEntry[] = [...tail.entries, { kind: "note", id: "late", time, message: "Late" }];
+  await act(async () => root.render(feed([...steps.slice(0, 3), { ...tail, entries }])));
   assert.equal(seen.getBoundingClientRect().top, top);
+  assert.ok(document.activeElement === input);
+
+  const failure: LogEntry = { kind: "note", id: "missing-capture", time, message: "Required screenshot unavailable.",
+    tone: "danger", captureFailure: "post-submit-unknown" };
+  await act(async () => root.render(feed([...steps.slice(0, 3), { ...tail, entries: [...entries, failure] }])));
+  const capture = region().querySelector('figure[role="status"]');
+  assert.ok(capture);
+  assert.equal(inView(capture), false);
+  assert.match(capture.textContent ?? "", /Write outcome unknown/u);
+  assert.ok(document.activeElement === input);
 });
 
 it("names the entries of every block that is not drawn, in order and without a missing one", async () => {

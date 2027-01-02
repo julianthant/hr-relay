@@ -6,7 +6,7 @@ import { formatTimeWithSeconds } from "../lib/date-format.js";
 import { failureCardFacts, type LogDecision } from "../surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceChoiceId, workbookReferenceLogDecision, workbookReferenceTimelineEvent, workbookWriteLogStep, type WorkbookReferenceChoice } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import { plainStepLabel } from "./log-display.js";
-import { gateTimelineOwner, requireNative, requireOrder } from "./run-log-identity.js";
+import { gateTimelineOwner, matchesOpenGateEvent, requireNative, requireOrder, type TimelineEvent } from "./run-log-identity.js";
 import { failureScreenshotReason, writeStateNote } from "./run-log-notes.js";
 import type { PlacedStep } from "./run-log-rows.js";
 
@@ -15,6 +15,20 @@ const capturesRead = ({ captures }: RunDetailWire): boolean => captures !== unde
 
 export function gateOpen(detail: RunDetailWire): boolean {
   return gateJoined(detail) && capturesRead(detail);
+}
+
+export function timelineGateDecision(detail: RunDetailWire, events: readonly TimelineEvent[]) {
+  const { gate } = detail;
+  if (gate.state === "absent" || gate.nodeId === undefined) return undefined;
+  const decision: LogDecision | undefined = gate.state === "open"
+    ? gate.decision === undefined ? undefined : { state: "review", title: gate.decision.title, served: gate.decision }
+    : gate.answer === undefined || gate.answer.at !== gate.resolvedAt
+      ? undefined : { state: "review", title: plainStepLabel(gate.label), answered: gate.answer };
+  if (decision === undefined) return undefined;
+  const matches = events.filter(event => gate.state === "open" ? matchesOpenGateEvent(detail, event)
+    : event.state === "done" && event.at === gate.resolvedAt && requireNative(event.native).nodeId === gate.nodeId);
+  const [event] = matches;
+  return matches.length === 1 ? { event, id: gate.gateId, title: plainStepLabel(gate.label), decision } : undefined;
 }
 
 function referenceStep(choice: WorkbookReferenceChoice, detail: RunDetailWire): PlacedStep {

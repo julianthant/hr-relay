@@ -60,3 +60,26 @@ it("exports authorized display fields and preserves spreadsheet text", async () 
   expect(sheets[0]?.data[1]?.slice(9, 12)).toEqual(["UCPath", "Saved and verified", row.action?.at]);
   expect(sheets[0]?.data[2]?.slice(6, 8)).toEqual(["employment-record-number", "0002"]);
 });
+
+it("keeps the newest day tab first and the chosen order inside each tab", async () => {
+  const runId = "00000000-0000-4000-8000-000000000001";
+  const row = (label: string, day: string) => DailyRecordSchema.parse({
+    id: label, workflowId: "person-lookup", day, runId, parentRunId: null, itemId: runId, attempt: 1,
+    person: { key: "b".repeat(64), label }, job: null, document: null, outcome: "completed", action: null,
+    queuedAt: `${day}T19:00:00.000Z`, finishedAt: null, link: { section: "logs", runId },
+  });
+  const rows = dailyRecordsExportRows([
+    row("Example, Ash", "2026-08-03"), row("Example, Birch", "2026-08-05"), row("Example, Cedar", "2026-08-03"),
+    row("Example, Dogwood", "2026-08-04"), row("Example, Elm", "2026-08-05"),
+  ], () => "Person Lookup");
+  const xlsx = await downloadDailyRecords(rows, DailyRecordsExportRequestSchema.parse({
+    selection: { month: "2026-08", from: "2026-08-03", to: "2026-08-05", workflow: "person-lookup", selectionDigest: "a".repeat(64) },
+    scope: "range", format: "xlsx",
+  }));
+  const sheets = await readXlsxFile(Buffer.from(await xlsx.arrayBuffer()));
+  expect(sheets.map(({ sheet, data }) => [sheet, data.slice(1).map(cells => cells[4])])).toEqual([
+    ["2026-08-05", ["Example, Birch", "Example, Elm"]],
+    ["2026-08-04", ["Example, Dogwood"]],
+    ["2026-08-03", ["Example, Ash", "Example, Cedar"]],
+  ]);
+});

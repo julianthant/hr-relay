@@ -14,6 +14,7 @@ import { queueStatusMark, queueStatusWord } from "../surfaces/shell/search/searc
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
+import { observeVisibleRead } from "../lib/visible-read.js";
 import { useWorkbookSession } from "./spreadsheet-wiring-adapter.js";
 
 export const searchMessage = (code: "SEARCH_UNAVAILABLE" | "SEARCH_LIBRARY_UNAVAILABLE" | "SEARCH_SUBJECT_UNAVAILABLE") => formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
@@ -94,7 +95,7 @@ export function workspaceSearchQuery(query: string, workflows: readonly Pick<Wor
 
 export function useLibrarySheets(client: DashboardClient, enabled: boolean, authority?: object): Readonly<{ sheets: readonly PaletteSheet[]; unavailable?: string }> {
   const adapter = useWorkbookSession(client, authority);
-  useEffect(() => { if (enabled) void adapter.loadCatalogOnly(); }, [adapter, enabled, authority]);
+  useEffect(() => { if (enabled) return observeVisibleRead(request => adapter.loadCatalogOnly(request.signal)); }, [adapter, enabled, authority]);
   const catalog = useSyncExternalStore(adapter.subscribe, () => enabled ? adapter.snapshot().catalog : undefined, () => undefined);
   const failed = useSyncExternalStore(adapter.subscribe, () => enabled && adapter.snapshot().catalogReadFailed, () => false);
   const sheets = useMemo(() => catalog === undefined ? [] : paletteSheets(catalog), [catalog]);
@@ -117,39 +118,38 @@ function scheduleSearch(controller: AbortController, read: () => void) {
 }
 
 export function useSearchWiring({ client, enabled, query, today, epoch, workflows, queue = NO_QUEUE }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; queue?: ReadonlyMap<string, QueueSurfaceWire> }): NavbarData {
-  const request = useMemo(() => ({ client, enabled, query, epoch, workflows }), [client, enabled, query, epoch, workflows]);
-  const active = useRef(request); active.current = request;
+  const request = useMemo(() => ({ client, enabled, query, today, epoch, workflows }), [client, enabled, query, today, epoch, workflows]);
   const [settled, setSettled] = useState<{ request: typeof request; snapshot?: SearchSnapshot; more?: "failed" }>();
+  const active = useRef({ request, settled });
+  active.current = { request, settled };
   const reading = useRef<AbortController | undefined>(undefined);
-  const paging = useRef(false);
+  const requestedPage = useRef<typeof settled>(undefined);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
     reading.current = controller;
-    paging.current = false;
+    requestedPage.current = undefined;
     return scheduleSearch(controller, () => {
       void readSearchSnapshot(client, workspaceSearchQuery(query, workflows), controller.signal).then(snapshot => {
-        if (active.current !== request || controller.signal.aborted) return;
+        if (active.current.request !== request || controller.signal.aborted) return;
         setSettled({ request, snapshot });
       }, () => {
-        if (active.current === request && !controller.signal.aborted) setSettled({ request });
+        if (active.current.request === request && !controller.signal.aborted) setSettled({ request });
       });
     });
-  }, [client, enabled, query, today, workflows, request]);
+  }, [client, enabled, query, workflows, request]);
   const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {
     const current = settled;
-    if (current?.request !== active.current || current.snapshot?.cursor === undefined || current.more === "failed" || paging.current) return;
+    if (current?.request !== active.current.request || current !== active.current.settled || current.snapshot?.cursor === undefined || requestedPage.current === current) return;
     const controller = reading.current;
     if (controller === undefined || controller.signal.aborted) return;
-    paging.current = true;
+    requestedPage.current = current;
     readMoreSearch(client, current.snapshot, controller.signal).then(snapshot => {
-      if (active.current !== current.request || controller.signal.aborted) return;
-      paging.current = false;
+      if (active.current.request !== current.request || controller.signal.aborted) return;
       setSettled({ request: current.request, snapshot });
     }, () => {
-      if (active.current !== current.request || controller.signal.aborted) return;
-      paging.current = false;
+      if (active.current.request !== current.request || controller.signal.aborted) return;
       setSettled({ ...current, more: "failed" });
     });
   }, [settled, client]);
@@ -159,6 +159,7 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
     if (current.snapshot === undefined) return { today, counts: {}, results: [], unavailable: searchMessage("SEARCH_UNAVAILABLE") };
     const { snapshot } = current;
     return { today, counts: {}, results: withQueueRows(searchResults(snapshot, openable), queue), totalMatches: snapshot.totalMatches,
-      ...(snapshot.cursor !== undefined && current.more !== "failed" ? { more } : {}) };
+      ...(snapshot.cursor !== undefined && current.more !== "failed" ? { more } : {}),
+      ...(current.more === "failed" ? { retryMore: more } : {}) };
   }, [settled, request, today, queue, openable, more]);
 }

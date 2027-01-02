@@ -8,6 +8,7 @@ import { queueRowTitle, type LinkedRunWire } from "../../queue/queue-model.js";
 import { LogPanel, type LogPanelBody, type LogPanelHeader } from "../log-panel.js";
 import type { RunSummary } from "../data/run-data-model.js";
 import { StartedByLine } from "../run-state-chips.js";
+import type { useRunViewState } from "../run-view-model.js";
 import { RunReview } from "../review/review.js";
 import { ReviewDialog } from "../review/review-dialog.js";
 import { DryRunPreviewRegion } from "./full-dry-run-preview.js";
@@ -55,7 +56,7 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, links, re
 }
 
 type BodyInput = Readonly<{
-  unconfirmed: RunCommands["unconfirmed"]; refreshFailed: boolean;
+  unconfirmed: RunCommands["unconfirmed"]; refreshFailed: boolean; live: boolean;
   content: ReactNode; searchNotes: LogData["searchNotes"]; initialStepId: string | undefined; openingReady: boolean;
   lastStepId: string | undefined; preview: DryRunPreview | undefined; duoWait: LogData["duoWait"]; waitStepId: string | undefined; row: LogSelection["row"];
 }>;
@@ -65,9 +66,15 @@ function summaryOf({ facts, status, workflowUnavailable }: LogSelection["row"]):
   return facts.state === "present" ? { facts: facts.value, ended } : { facts: [], factsUnavailable: workflowUnavailable === true, ended };
 }
 
+function isLogLive({ status, pauseControl, operatorWait }: LogSelection["row"], resource: RunResource): boolean {
+  return resource.state === "loaded" && resource.snapshot?.detail.outcome.state === "absent"
+    && (status === "running" || status === "cancelling") && pauseControl?.state !== "paused" && operatorWait.state === "absent";
+}
+
 function bodyOf(input: BodyInput): LogPanelBody {
   const { content, searchNotes, initialStepId, lastStepId, preview } = input;
   return {
+    live: input.live,
     notices: <LogNotices unconfirmed={input.unconfirmed} />,
     content, searchNotes, initialStepId, openingReady: input.openingReady, cover: input.refreshFailed ? <LogsNotLoaded /> : undefined,
     afterStep: id => id === lastStepId && dryRunPreviewShown(preview) ? <div className="col-start-2 mt-4 min-w-0"><DryRunPreviewRegion preview={preview} /></div> : undefined,
@@ -78,8 +85,8 @@ function bodyOf(input: BodyInput): LogPanelBody {
   };
 }
 
-export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: {
-  selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
+export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked, viewState }: {
+  selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm; viewState?: ReturnType<typeof useRunViewState> } & ServedNavigation) {
   const data = useRunLogData(selection, confirm, initialStepId);
   const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
   const { snapshot, state, retryable, error, onChildRetry, onBatchMemberRetry } = resource;
@@ -99,13 +106,14 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   [selection, onAction, onOpenLinked, filingAttempts, snapshot, state, onChildRetry, onBatchMemberRetry,
     retry, batchRetry, retryEnabled, retryRun, looseCommand, setupProblem, evidence, linkedRuns, rerun, records]);
   const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
+  const live = isLogLive(selection.row, resource);
   const body = useMemo(() => bodyOf({
-    unconfirmed, refreshFailed, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",
+    unconfirmed, refreshFailed, live, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",
     lastStepId, preview, duoWait, waitStepId: shown.waitStepId, row: selection.row,
   }),
-    [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, lastStepId, preview, duoWait, shown.waitStepId, selection.row]);
+    [unconfirmed, refreshFailed, live, content, searchNotes, shownStepId, state, lastStepId, preview, duoWait, shown.waitStepId, selection.row]);
   const title = selection.row.logTitle ?? snapshot?.detail.header.title ?? queueRowTitle(selection.row);
-  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline}
+  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline} viewState={viewState}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>

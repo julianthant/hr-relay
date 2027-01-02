@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { analyticsBuckets, analyticsPeriodLabel, bucketCounts, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { analyticsBuckets, analyticsPeriodLabel, bucketCounts, bucketTimes, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 
 const workflow: AnalyticsWorkflow = { id: "w", label: "W", done: 3, failed: 1, attention: 0, typicalSeconds: 60, failedAt: [],
   days: [{ date: "2026-09-20", done: 2, failed: 0, attention: 0, seconds: 50 }, { date: "2026-09-22", done: 1, failed: 1, attention: 0, seconds: 70 }] };
@@ -17,6 +17,31 @@ it("groups a period longer than a month by week", () => {
   assert.equal(buckets[0]?.date, "Aug 1 – 7, 2026");
   assert.equal(analyticsPeriodLabel({ from: "2026-08-28", to: "2026-09-26" }), "Aug 28 – Sep 26, 2026");
 });
+
+it("takes the median of measured terminal runs within each grouped bucket and workflow", () => {
+  const range = { from: "2026-08-01", to: "2026-09-05" };
+  const runs = [
+    { day: "2026-08-01", workflowId: "a", terminal: true, durationMs: 10_000 },
+    { day: "2026-08-07", workflowId: "a", terminal: true, durationMs: 90_000 },
+    { day: "2026-08-07", workflowId: "b", terminal: true, durationMs: 30_000 },
+    { day: "2026-08-07", workflowId: "b", terminal: true, durationMs: 60_000 },
+    { day: "2026-08-07", workflowId: "b", terminal: true, durationMs: 40_000 },
+    { day: "2026-08-07", workflowId: "a", terminal: true, durationMs: null },
+    { day: "2026-08-07", workflowId: "a", terminal: false, durationMs: 1_000 },
+    { day: "2026-08-08", workflowId: "a", terminal: true, durationMs: 125_000 },
+    { day: "2026-09-05", workflowId: "b", terminal: true, durationMs: 8_000 },
+    { day: "2026-09-06", workflowId: "b", terminal: true, durationMs: 9_000 },
+  ];
+  const times = bucketTimes(range, runs);
+  assert.deepEqual(times.get(undefined), new Map([[0, 40], [1, 125], [5, 8]]));
+  assert.deepEqual(times.get("a"), new Map([[0, 10], [1, 125]]));
+  assert.deepEqual(times.get("b"), new Map([[0, 40], [5, 8]]));
+});
+it("shows both years on a chart week across New Year", () => {
+  const buckets = analyticsBuckets({ from: "2026-12-29", to: "2027-02-01" }, []);
+  assert.equal(buckets[0]?.date, "Dec 29, 2026 – Jan 4, 2027");
+});
+
 it("never draws more than 32 bars for a free range", () => {
   assert.ok(analyticsBuckets({ from: "2024-01-01", to: "2026-09-26" }, [workflow]).length <= 32);
 });

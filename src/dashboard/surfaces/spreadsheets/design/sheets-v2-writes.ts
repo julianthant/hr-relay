@@ -12,12 +12,13 @@ import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
 type ShownTags = ReadonlyMap<string, readonly string[]>;
-type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
+type Writes = { held?: Held; queue: Promise<unknown>; edits: number; sentRefusals: WeakSet<EditableWorkbook>;
+  library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
 function writesOf(adapter: Adapter): Writes {
   const known = sessions.get(adapter);
   if (known) return known;
-  const writes: Writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
+  const writes: Writes = { queue: Promise.resolve(), edits: 0, sentRefusals: new WeakSet(), library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
   sessions.set(adapter, writes);
   return writes;
 }
@@ -72,10 +73,15 @@ export function dropImport(adapter: Adapter): void {
   writes.held = undefined; void adapter.refreshCatalog();
 }
 
+function hasMappingColumns(sheet: EditableWorkbook['sheets'][number], patch: Record<string, string | null>): boolean {
+  const headers = mappingHeadersOf(sheet);
+  return !!sheet.columnBindings && Object.values(patch).every(header => header === null || headers.includes(header));
+}
+
 export function editMapping(
   adapter: Adapter,
   id: string,
-  { worksheet, patch, canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean },
+  { worksheet, patch, canEdit, ready = canEdit }: { worksheet: string; patch: Record<string, string | null> | null; canEdit: () => boolean; ready?: () => boolean },
 ): Promise<{ result?: SpreadsheetSaveResult; latest: boolean }> {
   if (!canEdit()) return Promise.resolve({ latest: true });
   const draft = adapter.draft(id);
@@ -85,28 +91,31 @@ export function editMapping(
   const writes = writesOf(adapter), current = draft?.document;
   const sheet = current?.sheets.find(candidate => candidate.id === worksheet);
   if (!current || !sheet) return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Open the worksheet before mapping its columns.' } });
-  if (patch !== null) {
-    const headers = mappingHeadersOf(sheet);
-    if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
-      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
-    }
+  if (patch !== null && !hasMappingColumns(sheet, patch)) {
+    return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
   }
-  adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
+  const document = patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch);
+  adapter.change(id, document, true);
   const mine = ++writes.edits;
   const turn = writes.queue.then(async () => {
-    await settleEarlier(adapter, id);
+    if (canEdit()) await settleEarlier(adapter, id);
+    const latest = adapter.draft(id);
     let result: SpreadsheetSaveResult | undefined;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const latest = adapter.draft(id);
-      if (!canEdit() || !latest || !draftHasUnsavedWork(latest)) break;
-      result = await adapter.save(id, latest.document);
-      const after = adapter.draft(id);
-      if (latest.phase === 'unconfirmed' || result.state !== 'uncertain' || after?.phase !== 'edited') break;
+    if (canEdit() && latest?.document === document && draftHasUnsavedWork(latest)) {
+      if (latest.phase === 'edited' && (latest.refused || latest.heldReason)) {
+        if (writes.sentRefusals.delete(document)) return { latest: mine === writes.edits };
+        result = { state: 'refused', reason: latest.heldReason ?? 'Columns not saved, reopen this spreadsheet' };
+      } else result = await adapter.save(id, document, ready);
     }
+    if (result && result.state !== 'confirmed' && result.sent) rememberRefusal(writes, adapter.draft(id), document);
     return { result, latest: mine === writes.edits };
   });
   writes.queue = turn;
   return turn;
+}
+
+function rememberRefusal(writes: Writes, held: ReturnType<Adapter['draft']>, sent: EditableWorkbook) {
+  if (held?.phase === 'edited' && held.refused && held.document !== sent) writes.sentRefusals.add(held.document);
 }
 
 export async function closeDraft(
@@ -134,7 +143,7 @@ export function reloadSavedMapping(adapter: Adapter, id: string, canEdit: () => 
 export function copyMapping(adapter: Adapter, id: string, worksheet: string, canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter), draft = adapter.draft(id);
   const turn = writes.queue.then(() => canEdit() && draft?.phase === 'saved' && adapter.draft(id) === draft
-    ? adapter.copyMapping(id, worksheet) : changesUnavailable);
+    ? adapter.copyMapping(id, worksheet, canEdit) : changesUnavailable);
   writes.queue = turn;
   return turn;
 }

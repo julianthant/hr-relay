@@ -6,19 +6,20 @@ import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.
 const SKELETON = '[data-slot="skeleton"]';
 const REPORT = 'section[aria-label="Analytics report"]';
 export const RUNS_SECTION = `${REPORT} section[aria-label="Runs"]`;
-export const REPORT_TOOLBAR = `${REPORT} .ds-toolbar-row`;
-export const OPEN_RUNS = { selector: `${REPORT} button`, text: "Open runs" };
+export const WORKFLOWS_SECTION = `${REPORT} section[aria-label="Workflows"]`;
+export const OPEN_RUNS = { selector: `${WORKFLOWS_SECTION} button`, text: "Open runs" };
 
 type Hold = Awaited<ReturnType<typeof holdDashboardSkeletonRead>>;
 type ElementTarget = { selector: string; text?: string };
 type Scene = {
   pendingRegion?: string;
   bounds?: { pending: string; settled: string };
+  rows?: readonly { name: string; pending: string; settled: string }[];
   keep?: ElementTarget;
   focus?: string;
   checkSessionBar?: boolean;
   feedback?: ElementTarget;
-  analyticsPeriod?: string;
+  analyticsPeriod?: { section: "Runs history" | "Workflows"; priorPeriod: string };
 };
 
 function frameQueries(page: Page) {
@@ -35,9 +36,22 @@ function frameQueries(page: Page) {
       const { x, y, width, height } = bounds;
       return { x: x - (origin?.x ?? 0), y: y - (origin?.y ?? 0), width, height };
     };
+    const rowBounds = (rows: Scene["rows"]) => rows?.map(row => ({
+      name: row.name, pending: rect(find(row.pending)), settled: rect(find(row.settled)),
+    }));
     const analyticsBoxes = (link: Element | undefined) => {
       const origin = find(report)?.getBoundingClientRect();
       return { runs: rect(find(runs), origin), details: rect(link?.closest("tr"), origin), action: rect(link, origin) };
+    };
+    const analyticsState = (section: string, drillIn: Element | undefined) => {
+      const toolbar = `${report} section[aria-label="${section}"] .ds-toolbar-row`;
+      return {
+        period: find(`${toolbar} [data-analytics-period]`)?.textContent?.trim(),
+        reading: findTarget({ selector: `${toolbar} [data-analytics-reading] > *` }) !== undefined,
+        exportLocked: findTarget({ selector: `${report} button`, text: "Export" })?.matches('[aria-disabled="true"]'),
+        drillInLocked: drillIn instanceof HTMLButtonElement ? drillIn.disabled : undefined,
+        bounds: analyticsBoxes(drillIn),
+      };
     };
     const sessionState = () => {
       const sessions = document.querySelector('.workspace-rail-icons');
@@ -49,24 +63,17 @@ function frameQueries(page: Page) {
       const finish = () => resolve();
       requestAnimationFrame(() => requestAnimationFrame(finish));
     });
-    return { waitForPaint, visible, find, findTarget, rect, analyticsBoxes, sessionState };
+    return { waitForPaint, visible, find, findTarget, rect, rowBounds, analyticsBoxes, analyticsState, sessionState };
   }, { report: REPORT, runs: RUNS_SECTION });
 }
 
 async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elementHandle"]>> | null, event: string, scene: Scene) {
-  return page.evaluateHandle(({ trigger, event, scene, skeleton, report, toolbar, openRuns, queries }) => {
-    const { visible, find, findTarget, rect, analyticsBoxes, sessionState } = queries;
+  return page.evaluateHandle(({ trigger, event, scene, skeleton, openRuns, queries }) => {
+    const { visible, find, findTarget, rect, analyticsBoxes, analyticsState, sessionState } = queries;
     let start: number | undefined;
     let animation = 0;
     let fixedElement = findTarget(scene.keep);
     const initialAnalytics = scene.analyticsPeriod === undefined ? undefined : analyticsBoxes(findTarget(openRuns));
-    const analyticsState = (drillIn: Element | undefined) => ({
-      period: find(`${toolbar} [data-analytics-period]`)?.textContent?.trim(),
-      reading: findTarget({ selector: `${toolbar} [data-analytics-reading] > *` }) !== undefined,
-      exportLocked: findTarget({ selector: `${report} button[aria-disabled="true"]`, text: "Export" }) !== undefined,
-      drillInLocked: drillIn instanceof HTMLButtonElement && drillIn.disabled,
-      bounds: analyticsBoxes(drillIn),
-    });
     const sample = () => {
       const at = performance.now();
       const skeletons = [...document.querySelectorAll(skeleton)].filter(visible);
@@ -79,11 +86,12 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
         at, skeletons: skeletons.length, outside: outside.length,
         outsideRegions: [...new Set(outside.map(element => element.closest('[data-loading-layout], section[aria-label], aside[aria-label]')?.getAttribute('aria-label') ?? 'unnamed'))],
         pendingBounds: rect(find(scene.bounds?.pending)), settledBounds: rect(find(scene.bounds?.settled)),
+        rows: queries.rowBounds(scene.rows),
         kept: currentFixedElement !== undefined && currentFixedElement === fixedElement,
         focused: scene.focus !== undefined && document.activeElement?.matches(scene.focus) === true,
         sessionText,
         feedback: findTarget(scene.feedback) !== undefined,
-        analytics: scene.analyticsPeriod === undefined ? undefined : analyticsState(drillIn),
+        analytics: scene.analyticsPeriod === undefined ? undefined : analyticsState(scene.analyticsPeriod.section, drillIn),
       };
     };
     const frames: ReturnType<typeof sample>[] = [];
@@ -100,7 +108,7 @@ async function startFrames(page: Page, trigger: Awaited<ReturnType<Locator["elem
         return { start, frames, initialAnalytics, viewport: { width: innerWidth, height: innerHeight }, theme: document.documentElement.dataset.demoTheme };
       },
     };
-  }, { trigger, event, scene, skeleton: SKELETON, queries: await frameQueries(page), report: REPORT, toolbar: REPORT_TOOLBAR, openRuns: OPEN_RUNS });
+  }, { trigger, event, scene, skeleton: SKELETON, queries: await frameQueries(page), openRuns: OPEN_RUNS });
 }
 
 interface Measurement {
@@ -179,23 +187,31 @@ function checkHold(result: Result, scene: Scene, start: number, timing: Timing) 
   if (scene.bounds !== undefined) checkRegionBounds(samples, releasedAt);
   if (scene.analyticsPeriod !== undefined) {
     checkAppearance(samples.find(frame => frame.analytics?.reading)?.at, "Spinner beside the date");
-    expect.soft(pendingFrames.filter(frame => frame.analytics?.period !== scene.analyticsPeriod), "prior report keeps its own period").toHaveLength(0);
-    expect.soft(pendingFrames.filter(frame => !frame.analytics?.exportLocked || !frame.analytics.drillInLocked),
-      "Export and Open runs stay locked during the read").toHaveLength(0);
+    const { section, priorPeriod } = scene.analyticsPeriod;
+    expect.soft(pendingFrames.filter(frame => frame.analytics?.period !== priorPeriod), "prior report keeps its own period").toHaveLength(0);
+    expect.soft(pendingFrames.filter(frame => frame.analytics?.exportLocked !== (section === "Runs history") || frame.analytics?.drillInLocked !== (section === "Workflows")),
+      "Only the action owned by the pending section stays locked").toHaveLength(0);
     checkAnalyticsBounds(result, pendingFrames);
     expect.soft(samples.at(-1)?.analytics?.reading, "Spinner clears on settlement").toBe(false);
   }
 }
 
 function checkRegionBounds(samples: Result["frames"], releasedAt: number) {
-  const pending = samples.findLast(frame => frame.skeletons > 0 && frame.at < releasedAt)?.pendingBounds;
-  const loaded = samples.at(-1)?.settledBounds;
-  expect.soft(pending, "pending region bounds").toBeDefined();
-  expect.soft(loaded, "settled region bounds").toBeDefined();
-  if (pending !== undefined && loaded !== undefined) {
-    for (const key of ["x", "y", "width", "height"] as const) {
-      expect.soft(Math.abs(pending[key] - loaded[key]), `region ${key} within one CSS pixel`).toBeLessThanOrEqual(1);
-    }
+  const held = samples.findLast(frame => frame.skeletons > 0 && frame.at < releasedAt);
+  const settled = samples.at(-1);
+  compareBounds("region", held?.pendingBounds, settled?.settledBounds, ["x", "y", "width", "height"]);
+  held?.rows?.forEach(({ name, pending }, index) => {
+    compareBounds(name, pending, settled?.rows?.[index]?.settled, ["y", "height"]);
+  });
+}
+
+type Bounds = Result["frames"][number]["pendingBounds"];
+function compareBounds(name: string, pending: Bounds, loaded: Bounds, keys: readonly (keyof NonNullable<Bounds>)[]) {
+  expect.soft(pending, `pending ${name} bounds`).toBeDefined();
+  expect.soft(loaded, `settled ${name} bounds`).toBeDefined();
+  if (pending === undefined || loaded === undefined) return;
+  for (const key of keys) {
+    expect.soft(Math.abs(pending[key] - loaded[key]), `${name} ${key} within one CSS pixel`).toBeLessThanOrEqual(1);
   }
 }
 

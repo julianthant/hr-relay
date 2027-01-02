@@ -45,6 +45,11 @@ export function groupQueueAttempts(surfaces: readonly QueueSurfaceWire[]): reado
   return [...groups].map(([key, unsorted]) => buildGroup(key, unsorted));
 }
 
+export function memberAttempt(item: QueueItemGroup, selectedRunId?: string): QueueSurfaceWire {
+  return item.attempts.find(attempt => attempt.runId === selectedRunId)
+    ?? item.attempts.find(attempt => attempt.needsSaveAnswer) ?? item.representative;
+}
+
 export function toggleCheckedByYou(previous: ReadonlySet<string>, runId: string): ReadonlySet<string> {
   const next = new Set(previous);
   if (next.has(runId)) next.delete(runId);

@@ -1,11 +1,11 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
+import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, RotateCcw, Search, Settings, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { IconButton, Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
-import { dsLayer } from "../../../ds/theme/tokens.js";
+import { dsIcon, dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, type PaletteFilter, type PaletteRow, type PaletteSection, type PaletteWorkflow } from "./search-palette-model.js";
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
@@ -62,12 +62,23 @@ function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection
   </Command.Group>;
 }
 
+function keepControlKeys(event: KeyboardEvent) {
+  if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation();
+}
+
+function PaletteNotice({ notice, onRetry }: { notice: string; onRetry: (() => void) | undefined }) {
+  return <p role="status" className="search-palette-notice">
+    <span>{notice}</span>
+    {onRetry && <IconButton variant="ghost" size="sm" label="Retry" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onKeyDown={keepControlKeys} onClick={onRetry} />}
+  </p>;
+}
+
 function searchState(data: NavbarData, filter: PaletteFilter, refusal: string) {
   const runs = filter === "all" || filter === "runs";
   const sheets = filter === "all" || filter === "spreadsheets";
-  const missing = [runs && data.unavailable && "runs", sheets && data.sheetsUnavailable && "spreadsheets"].filter(Boolean);
+  const missing = [runs && data.unavailable && "runs", runs && data.retryMore && "more runs", sheets && data.sheetsUnavailable && "spreadsheets"].filter(Boolean);
   const notice = [runs && refusal.replace(/\.$/u, ""), missing.length > 0 && `Could not load ${missing.join(" or ")}`].filter(Boolean).join(" · ");
-  return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined };
+  return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined, onRetryRuns: runs ? data.retryMore : undefined };
 }
 
 export function SearchPalette({ open, onOpenChange, query, onQuery, data, workflows, startKey, handlers, notice: refusal, onCloseAutoFocus }: {
@@ -78,9 +89,10 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   const { onAction, onWorkflow, onRun } = handlers;
   const [filter, setFilter] = useState<PaletteFilter>("all");
   if (!open && filter !== "all") setFilter("all");
-  const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
+  const { notice, loading, onMoreRuns, onRetryRuns } = searchState(data, filter, refusal);
   const sections = useMemo(() => paletteSections({
-    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheetsUnavailable ? [] : data.sheets ?? [],
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches,
+    pageFailed: data.retryMore !== undefined, sheets: data.sheetsUnavailable ? [] : data.sheets ?? [],
   }), [query, filter, workflows, data]);
   const empty = sections.length === 0 && !loading;
   const list = useRef<HTMLDivElement>(null);
@@ -101,6 +113,10 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
     setFilter(next);
     field.current?.focus();
   };
+  const retryRuns = onRetryRuns && (() => {
+    field.current?.focus();
+    onRetryRuns();
+  });
   const choose = (row: PaletteRow) => {
     if (row.kind === "run") {
       field.current?.focus();
@@ -124,7 +140,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
         <DialogPrimitive.Title className="sr-only">Search Relay</DialogPrimitive.Title>
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
-          <div className="search-palette-feedback">{!empty && notice && <p role="status" className="search-palette-notice">{notice}</p>}</div>
+          <div className="search-palette-feedback">{!empty && notice && <PaletteNotice notice={notice} onRetry={retryRuns} />}</div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => {
             if (!onMoreRuns || document.visibilityState === "hidden") return;
             const list = event.currentTarget;
@@ -134,7 +150,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}
           </Command.List>
-          <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>
+          <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={keepControlKeys}>
             {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => applyFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>

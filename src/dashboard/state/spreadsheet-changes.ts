@@ -1,19 +1,24 @@
-import type { DashboardClientError } from '../client/errors.js';
-import type { ErrorCatalogCode } from '../../models/failures/error-catalog.js';
+import { DashboardClientError } from '../client/errors.js';
+import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from '../../models/failures/error-catalog.js';
 import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { draftHasUnsavedWork, draftHoldsSave, draftTransition } from './spreadsheet-draft.js';
 import { closeFile, listFiles, openFile } from './spreadsheet-files.js';
-import { draftKey, errorMessage, publishLibrary, refusedRequest, refusedResult, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, errorMessage, publishLibrary, refusedRequest, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode }>;
+export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode; sent?: true }>;
 
 const DATA_CHANGES: ReadonlySet<WorkbookLibraryAction['change']['kind']> = new Set(['link', 'unlink', 'sync', 'remove', 'rename', 'metadata']);
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 const showPendingTypes = (library: SpreadsheetLibrary) => publishLibrary(library, { pendingTypes: [...library.typeIntents.values()] });
 const showPendingLibraries = (library: SpreadsheetLibrary) => publishLibrary(library, { pendingLibraries: [...library.libraryIntents.keys()] });
+
+function refusedResult(error: unknown) {
+  const code = error instanceof DashboardClientError ? ErrorCatalogCodeSchema.safeParse(error.code) : undefined;
+  return { state: 'refused' as const, message: errorMessage(error), ...(code?.success ? { code: code.data } : {}) };
+}
 
 async function putType(library: SpreadsheetLibrary, type: WorkbookType): Promise<LibraryChangeResult | undefined> {
   library.typeIntents.set(type.id, structuredClone(type));

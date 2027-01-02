@@ -22,7 +22,6 @@ export type RunDetail = RunLogSnapshot["detail"];
 export type DryRunPreview = NonNullable<RunLogSnapshot["logs"]["dryRunPreview"]>;
 type Row = LogSelection["row"];
 type Binding = ReturnType<typeof useDashboardCommandBinding>;
-
 export const dryRunPreviewShown = (preview: DryRunPreview | undefined): preview is DryRunPreview =>
   preview?.state === "available" || preview?.state === "unavailable" && preview.reason !== "preview-not-completed";
 
@@ -44,8 +43,9 @@ function withFindings({ steps, ucpathFindings }: RunLogProjection): readonly Log
 function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row): RunLogProjection {
   if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
-  return { ...logs, steps: withoutRepeatedFacts(withFindings(logs)),
-    timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status) };
+  const timeline = snapshot.detail.outcome.state === "terminal" ? logs.timeline
+    : runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status);
+  return { ...logs, steps: withoutRepeatedFacts(withFindings(logs)), timeline };
 }
 
 function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "status">, duoWait: Extract<Row["operatorWait"], { state: "present" }> | undefined): ClaimedLogView {
@@ -54,6 +54,7 @@ function claimedView(projection: ClaimedLogView, row: Pick<Row, "updatedAt" | "s
 }
 
 function currentView(projection: RunLogProjection, row: Row, detail: RunDetail, duoWait: Parameters<typeof claimedView>[2]): ClaimedLogView {
+  if (detail.outcome.state === "terminal") return projection;
   const { status, pauseControl } = row;
   if (duoWait === undefined && (status === "running" || status === "queued") && !hasCurrentStep(detail)) {
     return { ...projection, timeline: unclaimedTimeline(projection.timeline) };

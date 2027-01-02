@@ -12,21 +12,80 @@ function assertCatalogCompatibility(catalog: readonly WorkbookLibraryEntry[], co
     throw new Error('WORKBOOK_COMPATIBILITY_CATALOG_MISMATCH');
 }
 
-export function readCatalog(library: SpreadsheetLibrary, force = false): Promise<CatalogRead> {
-  if (!force && library.catalogRead !== undefined) return library.catalogRead;
-  const read: Promise<CatalogRead> = (async () => library.client.workbookCatalog())().then(catalog => {
-    if (library.catalogRead === read) publishLibrary(library, { catalog, catalogReadFailed: false });
-    return { state: 'ready' as const, catalog };
-  }, (error: unknown) => {
-    if (library.catalogRead === read) {
+async function fetchCatalog(library: SpreadsheetLibrary, signal?: AbortSignal): Promise<CatalogRead> {
+  const { client } = library;
+  try {
+    const catalog = await (signal ? client.workbookCatalog(signal) : client.workbookCatalog());
+    return { state: 'ready', catalog };
+  } catch (error) { return { state: 'failed', error }; }
+}
+
+function catalogDemand(controller: AbortController | undefined, drop: () => void) {
+  const consumers = new Map<AbortSignal, () => void>();
+  let retained = controller === undefined;
+  const release = () => {
+    for (const [signal, leave] of consumers) signal.removeEventListener('abort', leave);
+    consumers.clear();
+  };
+  const cancelPassive = () => {
+    if (retained) return;
+    release();
+    drop();
+    controller?.abort();
+  };
+  const retain = () => {
+    retained = true;
+    release();
+  };
+  const join = (signal?: AbortSignal) => {
+    if (!signal) return retain();
+    if (retained || consumers.has(signal)) return;
+    const leave = () => {
+      consumers.delete(signal);
+      if (consumers.size === 0) cancelPassive();
+    };
+    consumers.set(signal, leave);
+    if (signal.aborted) leave();
+    else signal.addEventListener('abort', leave, { once: true });
+  };
+  return { join, retain, cancelPassive };
+}
+
+function startCatalogFetch(library: SpreadsheetLibrary, signal?: AbortSignal) {
+  const controller = signal === undefined ? undefined : new AbortController();
+  const demand = catalogDemand(controller, () => {
+    if (library.catalogRead === owner) library.catalogRead = undefined;
+  });
+  const result = fetchCatalog(library, controller?.signal).then(settled => {
+    owner.pending = false;
+    if (library.catalogRead !== owner) return settled;
+    if (settled.state === 'ready') publishLibrary(library, { catalog: settled.catalog, catalogReadFailed: false });
+    else {
+      demand.retain();
       library.catalogRead = undefined;
       publishLibrary(library, { catalogReadFailed: true });
     }
-    return { state: 'failed' as const, error };
+    return settled;
   });
-  library.catalogRead = read;
-  if (library.snapshot.catalogReadFailed) publishLibrary(library, { catalogReadFailed: false });
+  const owner = { result, pending: true, ...demand };
+  library.catalogRead = owner;
+  return owner;
+}
+
+function acquireCatalog(library: SpreadsheetLibrary, force: boolean, signal?: AbortSignal) {
+  if (force) library.catalogRead?.cancelPassive();
+  const read = (!force && library.catalogRead) || startCatalogFetch(library, signal);
+  read.join(signal);
   return read;
+}
+
+export function readCatalog(library: SpreadsheetLibrary, signal: AbortSignal): Promise<CatalogRead> {
+  const read = acquireCatalog(library, false, signal);
+  if (library.pendingCatalog) read.join(library.pendingCatalog.signal);
+  return read.result.then(result => {
+    if (!signal.aborted && result.state === 'ready') read.retain();
+    return result;
+  });
 }
 
 function checkedCatalog([catalogRead, compatibilityRead]: CatalogReads) {
@@ -52,23 +111,54 @@ function settleCatalog(library: SpreadsheetLibrary, reads: CatalogReads, types: 
   }
 }
 
-async function requestCatalog(library: SpreadsheetLibrary, force: boolean): Promise<CatalogRefresh | undefined> {
+async function requestCatalog(library: SpreadsheetLibrary, force: boolean, signal?: AbortSignal): Promise<CatalogRefresh | undefined> {
   const { client } = library, request = ++library.catalogRequest;
   publishLibrary(library, { catalogRefreshing: true, catalogError: '', compatibility: undefined });
-  const [catalogRead, compatibilityRead, typesRead] = await Promise.allSettled([
-    readCatalog(library, force), (async () => client.workbookCompatibility())(), (async () => client.workbookTypes())(),
+  const current = () => !signal?.aborted && request === library.catalogRequest;
+  if (!current()) return undefined;
+  let read = acquireCatalog(library, force, signal);
+  const [initial, compatibilityRead, typesRead] = await Promise.allSettled([
+    read.result, (async () => signal ? client.workbookCompatibility(signal) : client.workbookCompatibility())(),
+    (async () => signal ? client.workbookTypes(signal) : client.workbookTypes())(),
   ]);
-  if (request !== library.catalogRequest) return undefined;
+  let catalogRead = initial;
+  while (current() && library.catalogRead && library.catalogRead !== read) {
+    read = library.catalogRead;
+    [catalogRead] = await Promise.allSettled([read.result]);
+  }
+  if (!current()) return undefined;
+  read.retain();
   return settleCatalog(library, [catalogRead, compatibilityRead], typesRead.status === 'fulfilled' ? typesRead.value : undefined);
 }
 
-export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promise<CatalogRefresh | undefined> {
-  const refresh: Promise<CatalogRefresh | undefined> = requestCatalog(library, force).finally(() => { if (library.pendingCatalog === refresh) library.pendingCatalog = undefined; });
-  library.pendingCatalog = refresh;
-  return refresh;
+function startCatalog(library: SpreadsheetLibrary, force: boolean, view?: AbortController): Promise<CatalogRefresh | undefined> {
+  library.pendingCatalog?.cancelPassive();
+  const controller = view ? new AbortController() : undefined;
+  const drop = () => { if (library.pendingCatalog === pending) library.pendingCatalog = undefined; };
+  const demand = catalogDemand(controller, drop);
+  const result = requestCatalog(library, force, controller?.signal).finally(() => {
+    demand.retain();
+    drop();
+  });
+  const pending = { result, signal: controller?.signal, ...demand };
+  library.pendingCatalog = pending;
+  demand.join(view?.signal);
+  return result;
 }
 
-export function loadCatalog(library: SpreadsheetLibrary): Promise<CatalogRefresh | undefined> | undefined {
-  const { pendingCatalog, snapshot } = library;
-  return pendingCatalog ?? (snapshot.compatibility === undefined || snapshot.typesError ? refreshCatalog(library, Boolean(snapshot.catalogError)) : undefined);
+export function refreshCatalog(library: SpreadsheetLibrary, force = true): Promise<CatalogRefresh | undefined> {
+  return startCatalog(library, force);
+}
+
+export function loadCatalog(library: SpreadsheetLibrary, view?: AbortController): Promise<CatalogRefresh | undefined> | undefined {
+  const { pendingCatalog: held, snapshot } = library;
+  if (held) {
+    held.join(view?.signal);
+    return held.result;
+  }
+  if (snapshot.compatibility === undefined || snapshot.typesError) {
+    const force = Boolean(snapshot.catalogError) && library.catalogRead?.pending !== true;
+    return startCatalog(library, force, view);
+  }
+  return undefined;
 }

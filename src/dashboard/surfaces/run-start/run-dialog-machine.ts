@@ -91,13 +91,21 @@ function dispatch(machine: Machine, event: RunDialogEvent): RunDialogStep {
   return result;
 }
 
-export function useRunDialogMachine(input: MachineInput): { readonly state: RunDialogState; readonly send: (event: RunDialogEvent) => RunDialogStep } {
+export function useRunDialogMachine(input: MachineInput) {
   const [state, setState] = useState<RunDialogState>(() => ({ ...initialRunDialogState, stage: input.stage }));
   const held = useRef<Machine | null>(null);
   held.current ??= { live: state, latest: input, outcome: undefined, autoStart: false, mounted: true, setState };
   const machine = held.current;
   machine.latest = input;
   if (machine.live.stage !== input.stage) machine.live = { ...machine.live, stage: input.stage };
+  const fingerprint = heldFingerprint(machine.live, input.fingerprint);
+  const [draft, setDraft] = useState<{ fingerprint: string; problem: string | null }>({ fingerprint, problem: null });
+  if (draft.fingerprint !== fingerprint) {
+    const reset = runDialogTransition(machine.live, { type: "draft-changed" }, fingerprint);
+    if ("refused" in reset) throw new Error("RUN_DIALOG_DRAFT_RESET_REFUSED");
+    machine.live = reset.next;
+    setDraft({ fingerprint, problem: null });
+  }
   const send = useCallback((event: RunDialogEvent): RunDialogStep => dispatch(machine, event), [machine]);
 
   useEffect(() => {
@@ -109,5 +117,9 @@ export function useRunDialogMachine(input: MachineInput): { readonly state: RunD
     return () => { machine.mounted = false; };
   });
 
-  return { state: machine.live === state ? state : machine.live, send };
+  return {
+    state: machine.live, send, fingerprint,
+    requestProblem: draft.fingerprint === fingerprint ? draft.problem : null,
+    setRequestProblem: (problem: string) => setDraft({ fingerprint, problem }),
+  };
 }

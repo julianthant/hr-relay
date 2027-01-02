@@ -8,6 +8,11 @@ import { ActivitySortDirectionSchema, ActivityMetricSchema, ActivitySortColumnSc
 import { DailyRecordsViewSchema } from "../../../models/dashboard/daily-records.js";
 import { AssistantQueueFilterSchema } from "../../../models/dashboard/assistant.js";
 
+const period = z.string().length(22).refine(value => {
+  const [from, to] = value.split("..");
+  return from <= to && z.iso.date().safeParse(from).success && z.iso.date().safeParse(to).success;
+});
+const choice = z.union([z.literal(""), period]);
 const identity = z.string().max(200);
 const stage = z.enum(["Input", "Steps", "Start"]);
 const retiredViewKeys = ["bumpScope", "bumpSelection", "bumpReview", "preflightScope", "capabilitiesQuery", "spreadsheetsView"];
@@ -30,6 +35,9 @@ export const ViewRouteCoordinatesSchema = z.object({
   spreadsheetSheet: identity.optional(), spreadsheetPage: z.number().int().min(0).max(100000).optional(), spreadsheetRowsQuery: z.string().max(500).optional(), spreadsheetColumnPage: z.number().int().min(0).max(100000).optional(),
   explorerSource: z.object({ field: identity, step: z.number().int().min(1).max(10000), form: identity.optional() }).optional(), explorerWorkflow: identity.optional(), explorerOpen: z.record(z.string().max(200), z.boolean()).refine(value => Object.keys(value).length <= 200).optional(),
   keyboardQuery: z.string().max(500).optional(),
+  activityPeriods: z.strictObject({ workflows: choice, assistant: choice }).optional(),
+  activityOrigin: z.strictObject({ section: z.enum(["Runs", "Workflows"]), period }).optional(),
+  activityFilters: z.strictObject({ runs: identity.optional(), workflows: identity.optional() }).optional(),
   activityBrowse: z.object({ metric: ActivityMetricSchema, workflow: identity.optional(),
     page: z.number().int().min(0).max(100000), run: identity.optional(), query: z.string().max(500).optional(),
     sort: z.object({ column: ActivitySortColumnSchema, direction: ActivitySortDirectionSchema }).strict().optional() }).strict().nullable().optional(),

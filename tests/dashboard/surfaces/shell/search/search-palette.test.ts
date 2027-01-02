@@ -255,11 +255,15 @@ async function openSearch(data: Partial<ComponentProps<typeof RailSearch>["data"
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
   const onAction = vi.fn();
+  await renderSearch(data, onAction);
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
+  return onAction;
+}
+
+async function renderSearch(data: Partial<ComponentProps<typeof RailSearch>["data"]>, onAction: ComponentProps<typeof RailSearch>["onAction"]) {
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, {
     data: { today: "2026-08-03", counts: {}, results: [], ...data }, workflows: [], onAction, onWorkflow: vi.fn(), onResult: vi.fn(),
   }))));
-  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
-  return onAction;
 }
 
 function filterButton(label: string) {
@@ -303,6 +307,58 @@ it("only shows pending run reads on filters that include runs", async () => {
   assert.equal(more.mock.calls.length, 0);
   await act(async () => filterButton("Runs").click());
   assert.ok(pending());
+});
+
+const retryButtons = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button[aria-label="Retry"]')];
+
+it.each(["All", "Runs"])("keeps the loaded runs under %s and retries a failed next page only from Retry", async filter => {
+  const retryMore = vi.fn();
+  const results = [run(1), run(2)];
+  const onAction = await openSearch({ results, totalMatches: 40, retryMore });
+  const input = document.querySelector<HTMLInputElement>('[role="combobox"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "server-only");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => filterButton(filter).click());
+  const list = document.querySelector<HTMLElement>(".search-palette-list")!;
+  Object.defineProperties(list, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+  list.scrollTop = 700;
+  await act(async () => { list.dispatchEvent(new Event("scroll")); });
+  const feedback = document.querySelector(".search-palette-feedback")!;
+  assert.equal(feedback.textContent, "Could not load more runs");
+  assert.equal(document.querySelectorAll('[data-value^="run:"]').length, 2);
+  assert.equal(retryButtons().length, 1);
+  assert.ok(feedback.contains(retryButtons()[0]));
+  assert.doesNotMatch(list.textContent ?? "", /Show all/u);
+  assert.equal(retryMore.mock.calls.length, 0);
+  await act(async () => {
+    const button = retryButtons()[0];
+    button.focus();
+    if (button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }))) button.click();
+  });
+  assert.equal(retryMore.mock.calls.length, 1);
+  assert.equal(onAction.mock.calls.length, 0);
+  assert.equal(document.activeElement?.getAttribute("role"), "combobox");
+  await renderSearch({ results: [...results, run(3)], totalMatches: 40, more: vi.fn() }, onAction);
+  assert.equal(input.value, "server-only");
+  assert.ok(document.activeElement === input);
+  assert.equal(retryButtons().length, 0);
+  assert.equal(list.querySelectorAll('[data-value^="run:"]').length, 3);
+  assert.equal(list.textContent?.includes("Show all 40 runs"), filter === "All");
+});
+
+it("shows a failed next page beside a spreadsheet failure and clears it from other filters", async () => {
+  await openSearch({ results: [run(1)], totalMatches: 40, retryMore: vi.fn(), sheetsUnavailable: "Library unavailable." });
+  const feedback = document.querySelector(".search-palette-feedback")!;
+  assert.equal(feedback.textContent, "Could not load more runs or spreadsheets");
+  assert.equal(retryButtons().length, 1);
+  for (const filter of ["Actions", "Workflows", "Spreadsheets"]) {
+    await act(async () => filterButton(filter).click());
+    assert.equal(feedback.textContent, "");
+    assert.equal(retryButtons().length, 0);
+  }
+  assert.equal(document.querySelector(".search-palette-empty")?.textContent, "Could not load spreadsheets");
 });
 
 it("reports each failed source without passing off unavailable results as empty", async () => {
