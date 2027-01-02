@@ -72,6 +72,7 @@ function reviewControls(facts: DetailFacts) {
   const surface = deps.projection.queueSurface(runId);
   const admission = deps.projection.admission(authority);
   const decision = runLevelDecision({ status, childRetryKey: filingAttempts === undefined ? childRetry?.key : undefined, paused: surface?.pauseControl?.state === "paused",
+    failedLaunch: lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined,
     stalled: lifecycle.state === "terminal" && lifecycle.outcome === "interrupted", rowActions: surface?.actions });
   return { review, reviewAvailable, filingAttempts, childRetry, admission, decision };
 }

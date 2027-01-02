@@ -75,12 +75,15 @@ const RerunPlanSourceSchema = z.object({ rerunSource: z.object({ runId: RunIdSch
 const WarningSourceSchema = z.object({ source: z.object({ runId: RunIdSchema }) });
 const WorkerTargetSchema = z.object({ commandId: CommandIdSchema, family: z.literal("worker-browser"), type: z.string(), target: z.object({ workerId: WorkerIdSchema }) });
 
+const refused = (commandId: string): CommandResult => CommandResultSchema.parse({ state: "rejected", commandId, code: "SAMPLE_RUN_REFUSED", message: ERROR_CATALOG.SAMPLE_RUN_REFUSED.text });
+
+const planSource = (input: unknown) => RerunPlanSourceSchema.safeParse(input).data?.rerunSource.runId;
+
 export function createCopySamples(input: Readonly<{ stored: StoredSamples; realSlots: () => readonly WorkerSlotRecord[]; changed: () => void }>) {
   const { runIds, sessions } = parseStored(input.stored);
   const real = new Set(input.realSlots().map(slot => slot.workerId));
   if (sessions.some(sample => real.has(sample.slot.workerId))) throw new Error("copy-sample-worker-collision");
   const samples = new Map(sessions.map(sample => [sample.slot.workerId, sample]));
-  const refused = (commandId: string): CommandResult => CommandResultSchema.parse({ state: "rejected", commandId, code: "SAMPLE_RUN_REFUSED", message: ERROR_CATALOG.SAMPLE_RUN_REFUSED.text });
   const workerCommand = (request: unknown): CommandResult | undefined => {
     const parsed = WorkerTargetSchema.safeParse(request);
     if (!parsed.success) return undefined;
@@ -97,7 +100,6 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
     return parsed.success && runIds.has(parsed.data.target.runId) ? refused(parsed.data.commandId) : undefined;
   };
   const refuseSource = (runId: RunId | undefined) => { if (runId !== undefined && runIds.has(runId)) throw new SampleRunRefusedError(); };
-  const planSource = (input: unknown) => RerunPlanSourceSchema.safeParse(input).data?.rerunSource.runId;
   return Object.freeze({
     dayFacts: (): readonly Pick<Sample, "slot" | "leases">[] => [...samples.values()].map(({ slot, leases }) => ({ slot, leases })),
     slots: (): readonly WorkerSlotRecord[] => [...samples.values()].map(sample => sample.slot),
@@ -119,7 +121,8 @@ export function createCopySamples(input: Readonly<{ stored: StoredSamples; realS
       const parsed = z.object({ runId: RunIdSchema }).safeParse(request);
       return parsed.success && runIds.has(parsed.data.runId) ? { state: "refused", code: "sample-run" } : undefined;
     },
-    guard: (kernel: CommandKernel): CommandKernel => Object.freeze({ ...kernel,
+    guard: (kernel: CommandKernel): CommandKernel => Object.freeze<CommandKernel>({ ...kernel,
+      executeRetry: async (request, parentCommandId) => runCommand(request) ?? kernel.executeRetry(request, parentCommandId),
       execute: (request: unknown, parentCommandId?: string) => runCommand(request) ?? workerCommand(request) ?? kernel.execute(request, parentCommandId),
       executeWorkerPool: async (request: unknown, planOnly?: boolean) => workerCommand(request) ?? runCommand(request) ?? kernel.executeWorkerPool(request, planOnly),
     }),

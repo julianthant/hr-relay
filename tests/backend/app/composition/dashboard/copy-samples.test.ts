@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { createCopySamples, sampleWorkerId, type CopySampleSession } from "../../../../../src/backend/app/composition/dashboard/copy-samples.js";
+import { createDashboardCommandService } from "../../../../../src/backend/runs/commands/command-service.js";
 import type { CommandKernel } from "../../../../../src/backend/runs/commands/command-kernel.js";
 import type { StartPlanService } from "../../../../../src/backend/runs/commands/start-plan-service.js";
 import { WorkerSlotRecordSchema, type WorkerSlotRecord } from "../../../../../src/models/run/worker-slot.js";
@@ -22,6 +23,10 @@ function fixture(realSlots: readonly WorkerSlotRecord[] = []) {
   const pending = (request: unknown) => { forwarded.push(request); return CommandResultSchema.parse({ state: "pending", commandId: randomUUID() }); };
   const unused = () => { throw new Error("unused kernel member"); };
   const kernel: CommandKernel = { assistantAvailability: unused, assistantManifest: unused, execute: pending,
+    executeRetry: async (request, parentCommandId) => {
+      forwarded.push({ runId: request.target.runId, parentCommandId });
+      return CommandResultSchema.parse({ state: "applied", commandId: request.commandId, affectedTargets: [{ family: "run", runId: request.target.runId }] });
+    },
     executeStart: async () => unused(), executeWorkerPool: async request => pending(request), executeAssistantModelPreference: async () => unused() };
   const samples = createCopySamples({ stored: { runIds: [sampleRun], sessions: sessions.map(payload => ({ workerId: sampleWorkerId(payload), payload })) },
     realSlots: () => realSlots, changed: () => { changes++; } });
@@ -46,6 +51,19 @@ it("refuses every run, gate and failure action on a sample run before the kernel
   assert.deepEqual(forwarded, [real]);
 });
 
+it("refuses sample Bulk Retry before dispatch and forwards the accepted parent for the real child", async () => {
+  const { guarded, forwarded } = fixture();
+  const service = createDashboardCommandService({ kernel: guarded, projection: { ingestAuthority: () => undefined, refreshRun: () => undefined } });
+  const bulkCommandId = randomUUID();
+  const response = await service.executeBulk({ ...envelope(), commandId: bulkCommandId, bulkCommandId, source: "dashboard",
+    family: "run", type: "retry", mode: "best-effort", targets: [sampleRun, realRun].map(runId => ({ runId, expectedVersion: 1 })) });
+  assert.ok(response.state === "vector");
+  const [sample, real] = response.results;
+  assert.ok(sample?.outcome === "refused" && sample.runId === sampleRun && sample.code === "SAMPLE_RUN_REFUSED");
+  assert.ok(real?.outcome === "applied" && real.runId === realRun);
+  assert.deepEqual(forwarded, [{ runId: realRun, parentCommandId: bulkCommandId }]);
+});
+
 it("refuses Rerun values for a sample run only", () => {
   const { samples } = fixture();
   assert.deepEqual(samples.rerunValues({ runId: sampleRun, expectedVersion: 1 }), { state: "refused", code: "sample-run" });
@@ -63,7 +81,6 @@ it("serves each sample worker state, holds the Duo wait, and never forwards a sa
 
   const control = (type: string, workerId: string) => ({ ...envelope(), family: "worker-browser", type,
     target: { workerId, workflowId: "person-lookup", lifetimeId: randomUUID(), expectedVersion: 1 } });
-  // Stop and close each remove the card.
   const removed = sampleWorkerId(sessions[2]);
   assert.equal((await guarded.executeWorkerPool(control("stop-worker", busy))).state, "applied");
   assert.equal((await guarded.executeWorkerPool(control("remove-worker", removed))).state, "applied");

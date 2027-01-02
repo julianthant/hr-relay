@@ -210,7 +210,7 @@ function authenticatedVersionTransition(repositories: AuthorityRepositories, req
     && canonicalJsonStringify(entry.command.request) === canonicalJsonStringify(request) ? entry.applied : undefined;
 }
 
-function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: string, lifecycle: ParkedLifecycle, version: number) {
+export function authenticatedPriorRestore(repositories: AuthorityRepositories, runId: string, lifecycle: ParkedLifecycle, version: number) {
   const expectedVersion = version - 1;
   const commandId = lifecycleCommandId("held-write-recheck", { runId, version: expectedVersion });
   const request = { commandId, runId, expectedVersion, lifecycle };

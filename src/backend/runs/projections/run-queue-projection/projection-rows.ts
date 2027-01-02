@@ -23,7 +23,7 @@ import { queueReview, type QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "failedLaunchRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
@@ -130,13 +130,19 @@ function blocksRetry(code: string | undefined) {
   return code === "EARLIER_RUN_DELETED" || code === "EARLIER_HIRE_UNREADABLE" || code === "EARLIER_SAVE_UNREADABLE";
 }
 
+function failedLaunch(lifecycle: RunRecord["lifecycle"]) {
+  return lifecycle.state === "terminal" && lifecycle.launchFailure !== undefined;
+}
+
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
+  const launchRetry = failedLaunch(lifecycle) ? deps.authority.failedLaunchRetryAvailable?.(run) : false;
+  if (launchRetry === undefined) throw new Error("launch-failure-authority-unavailable");
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
+  return { failure, launchRetry, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -259,6 +265,7 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
 }
 
 function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+  if (failedLaunch(lifecycle)) return "The worker could not start";
   if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
@@ -307,6 +314,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
     facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
     status: row.displayStatus,
+    ...(failedLaunch(run.lifecycle) ? { failedLaunch: true } : {}),
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...cancellationFields(input, row),
@@ -315,9 +323,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...rowChecklist(input, row),
     ...readyChildren(row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
-    availableSections: ["logs",
-      ...(reviewAvailable ? ["review"] : []),
-      "context-data", "context-attempts",
+    availableSections: ["logs", ...(reviewAvailable ? ["review"] : []), "context-data", "context-attempts",
       ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : []),
     ],
   };
@@ -336,13 +342,14 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, launchRetry, damaged, queuedCheck, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
     pauseControl,
-    interrupted: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted",
+    interrupted: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "interrupted" && run.lifecycle.launchFailure === undefined,
+    launchRetry: launchRetry && !retryBlocked,
     status,
     cancelled: run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled",
     rowRevision: run.version,

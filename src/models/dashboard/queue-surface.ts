@@ -68,6 +68,7 @@ export const QueueBaseFields = {
     z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   ]),
   status: QueueStatusSchema,
+  failedLaunch: z.literal(true).optional(),
   notStarting: QueueNotStartingWireSchema.optional(),
   operatorWait: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("present"), kind: z.literal("duo"), system: BrowserSystemIdSchema, since: IsoInstantSchema }),
@@ -91,9 +92,12 @@ export const QueueBaseFields = {
 } as const;
 
 function refineEndedAt(
-  surface: { status: z.infer<typeof QueueStatusSchema>; endedAt: { state: "present" | "absent" } },
+  surface: { status: z.infer<typeof QueueStatusSchema>; failedLaunch?: true; endedAt: { state: "present" | "absent" } },
   context: z.RefinementCtx,
 ): void {
+  if (surface.failedLaunch && surface.status !== "interrupted") {
+    context.addIssue({ code: "custom", path: ["failedLaunch"], message: "only an interrupted run can have a failed launch" });
+  }
   if (!TERMINAL_QUEUE_STATUSES.has(surface.status) && surface.endedAt.state === "present") {
     context.addIssue({
       code: "custom",
@@ -103,13 +107,9 @@ function refineEndedAt(
   }
 }
 
-function refineGateOpenedAt(
-  surface: {
-    status: z.infer<typeof QueueStatusSchema>;
-    gateOpenedAt: { state: "present" | "absent" };
-  },
-  context: z.RefinementCtx,
-): void {
+function refineGateOpenedAt(surface: {
+  status: z.infer<typeof QueueStatusSchema>; gateOpenedAt: { state: "present" | "absent" };
+}, context: z.RefinementCtx): void {
   if (surface.status !== "awaiting-approval" && surface.gateOpenedAt.state === "present") {
     context.addIssue({
       code: "custom",

@@ -49,6 +49,7 @@ function blocksCancellation(repositories: AuthorityRepositories, request: StateC
 
 export function transitionRefusal(repositories: AuthorityRepositories, request: StateChange, run: RunRecord) {
   const isWriteResolution = "writeResolution" in request;
+  if (request.lifecycle.state === "terminal" && request.lifecycle.launchFailure !== undefined) return refused({ reason: "policy-refused" });
   if (blocksCancellation(repositories, request, run)) return refused({ reason: "policy-refused" });
   if (!isWriteResolution && run.lifecycle.state === "parked-write"
     && request.lifecycle.state === "queued") {

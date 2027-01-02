@@ -3,10 +3,11 @@ import { isStartPlanExpired, type StartPlanRecord } from "../../../models/run/st
 import { SourceBoundRunSchema } from "../../../models/run/rerun.js";
 import { startSupersedeTargets } from "../../../models/run/start-supersede.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
+import { CommandAdmissionRequestSchema, type CommandRequest, CommandResultSchema } from "../../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { runtimeBuildIsCurrent } from "../../runtime/build-id.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import type { RunBasicCommand } from "./run-lifecycle-commands.js";
 import { fanOutQueuedRuns, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { assertOcrRecoverySnapshotCurrent } from "../lifecycle/ocr-review-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -17,7 +18,7 @@ import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { failedLaunchRetryScope, lifecycleRefusal, requireLaunchMode, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -34,7 +35,26 @@ export function refusePreflight(error: unknown): never {
   throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.", { cause: error });
 }
 
-export function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest) {
+export function parseRetry(input: unknown) {
+  const request = CommandAdmissionRequestSchema.parse(input);
+  if (request.family !== "run" || request.type !== "retry") throw new Error("retry-command-required");
+  return request;
+}
+
+function retryReadiness(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand) {
+  const scope = failedLaunchRetryScope(dependencies, repositories, request);
+  if (scope === undefined) return undefined;
+  if (dependencies.preflight === undefined) throw new PreflightAdmissionRefusal("unavailable", "Preflight detectors could not verify readiness.");
+  return { scope, admission: dependencies.preflight };
+}
+
+export function assertRetryReady(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: RunBasicCommand): void {
+  const readiness = retryReadiness(dependencies, repositories, request);
+  readiness?.admission.assertReady(readiness.scope);
+}
+
+export function startPreparation(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: StartRequest | RunBasicCommand) {
+  if (request.family === "run") return { scope: retryReadiness(dependencies, repositories, request)?.scope, needsOcr: false };
   const { descriptor, plan } = readStartPlan(dependencies, repositories, request, dependencies.clock.now().toISOString());
   return { scope: workflowPreflightScope(descriptor, plan), needsOcr: dependencies.prepareOcrProvider !== undefined
     && requiresOcrForStart(repositories, descriptor, plan) };

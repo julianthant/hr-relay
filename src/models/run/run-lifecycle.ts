@@ -78,6 +78,11 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("terminal"),
     outcome: RunOutcomeSchema,
+    launchFailure: z.strictObject({
+      commandId: CommandIdSchema,
+      queuedVersion: z.literal(1),
+      reason: z.enum(["spawn-failed", "ready-timeout", "exited-before-ready", "preflight-refused"]),
+    }).optional(),
     endedAt: IsoInstantSchema,
     failureId: FailureIdSchema.optional(),
     errorSummary: z.string().min(1).optional(),
@@ -87,6 +92,10 @@ export const RunLifecycleSchema = z.discriminatedUnion("state", [
   }),
 ]).superRefine((lifecycle, context) => {
   if (lifecycle.state !== "terminal") return;
+  if (lifecycle.launchFailure !== undefined && (lifecycle.outcome !== "interrupted" || lifecycle.evidenceReceiptId !== undefined
+    || lifecycle.verdict !== undefined || lifecycle.errorSummary !== undefined || lifecycle.diagnosticSafetyVersion !== undefined)) {
+    context.addIssue({ code: "custom", path: ["launchFailure"], message: "a failed launch cannot carry worker evidence" });
+  }
   if (lifecycle.outcome === "failed" && lifecycle.failureId === undefined) {
     context.addIssue({
       code: "custom",
@@ -130,6 +139,19 @@ const TERMINAL_RUN_REQUEUES = Object.freeze({
   "delegation-refresh-reopen": Object.freeze(["done", "failed"] as const),
 });
 
+function terminalTransitionViolation(from: Extract<RunLifecycle, { state: "terminal" }>, refresh?: RunDelegationRefresh): string | undefined {
+  if (from.launchFailure !== undefined) return "a failed launch requires a new attempt";
+  const requeues: Readonly<Record<keyof typeof TERMINAL_RUN_REQUEUES, readonly RunOutcome[]>> = TERMINAL_RUN_REQUEUES;
+  if (requeues["delegation-refresh-reopen"].includes(from.outcome)) {
+    if (refresh?.phase !== "waiting") {
+      return `a ${from.outcome} run is final; only an interrupted run may be requeued, or a done or failed parent reopened with a waiting delegation refresh`;
+    }
+  } else if (!requeues["interrupted-requeue"].includes(from.outcome)) {
+    return `a ${from.outcome} run is final; only an interrupted run may be requeued`;
+  }
+  return undefined;
+}
+
 export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
   target?: Readonly<{ delegationRefresh?: RunDelegationRefresh }>): string | undefined {
   if (canonicalJsonStringify(from) === canonicalJsonStringify(to)) return undefined;
@@ -138,16 +160,10 @@ export function runTransitionViolation(from: RunLifecycle, to: RunLifecycle,
   if (!allowed.includes(to.state)) {
     return `${from.state} cannot transition to ${to.state}; legal next states are ${allowed.join(", ")}`;
   }
-  if (from.state === "terminal") {
-    const requeues: Readonly<Record<keyof typeof TERMINAL_RUN_REQUEUES, readonly RunOutcome[]>> = TERMINAL_RUN_REQUEUES;
-    if (requeues["delegation-refresh-reopen"].includes(from.outcome)) {
-      if (target?.delegationRefresh?.phase !== "waiting") {
-        return `a ${from.outcome} run is final; only an interrupted run may be requeued, or a done or failed parent reopened with a waiting delegation refresh`;
-      }
-    } else if (!requeues["interrupted-requeue"].includes(from.outcome)) {
-      return `a ${from.outcome} run is final; only an interrupted run may be requeued`;
-    }
+  if (to.state === "terminal" && to.launchFailure !== undefined) {
+    return from.state === "queued" ? undefined : "only a queued run can fail before launch";
   }
+  if (from.state === "terminal") return terminalTransitionViolation(from, target?.delegationRefresh);
   if (from.state === "queued" && to.state === "terminal"
     && !["cancelled", "discarded", "superseded"].includes(to.outcome)) {
     return `a queued run cannot end as ${to.outcome} without being claimed first`;
