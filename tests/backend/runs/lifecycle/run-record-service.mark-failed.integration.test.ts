@@ -407,7 +407,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     const { harness, unchanged } = await damagedEnding(true);
     const result = runCommand(harness, "resume");
     assert.ok(result.state === "rejected");
-    assert.equal(result.message, `Could not resume the run: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+    assert.equal(result.message, `Could not resume the run. The save record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
     assert.throws(() => harness.database.authority.runs.listPage({ offset: 0, limit: 1 }), /run-search-index-rebuild-required/u);
     unchanged();
   });

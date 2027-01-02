@@ -243,7 +243,10 @@ export function shutdownAnswer(repositories: AuthorityRepositories, run: RunReco
   if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return undefined;
   const answers = repositories.commands.listRunWriteAnswers(run.envelope.runId);
   const answer = linkedShutdownAnswer(repositories, run, answers);
-  if (answer === undefined || holdsWriteAnswer(repositories, run) || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
+  if (answer === undefined) return undefined;
+  const held = checkWriteAnswer(repositories, run);
+  if (typeof held === "object") throw new ParkedWriteAuditMismatchError("shutdown-answer-damaged", { cause: held.error });
+  if (held || counts.get(answer.currentAttemptId) !== 1 || !latestAnswer(repositories, answer, answers)) return undefined;
   return hasShutdownTransition(repositories, answer) ? answer : undefined;
 }
 
