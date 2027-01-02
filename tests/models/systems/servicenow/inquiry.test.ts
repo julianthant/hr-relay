@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { inquiryExample, inquiryProofExample, sameInquiry, staffInquiry } from "../../../../src/models/systems/servicenow/inquiry.js";
+import { inquiryExample, inquiryProofExample, InquiryProofSchema, sameInquiry, staffInquiry } from "../../../../src/models/systems/servicenow/inquiry.js";
 import { SubmitInquiry } from "../../../../src/models/systems/servicenow/submit-inquiry.js";
 
 it("lets no found ticket settle a parked inquiry", () => {
@@ -20,6 +20,8 @@ it("records a staff check only with an HRC ticket number, a named person and the
   const proof = staffInquiry(inquiryExample, "Checked by staff · HRC0012345 · Sample staff", at);
   expect(proof).toMatchObject({ kind: "operator-attestation", status: "Checked by staff", checkedBy: "Sample staff", checkedAt: at, ticketNumber: "HRC0012345" });
   expect(sameInquiry(inquiryExample, proof)).toBe(true);
+  expect(staffInquiry(inquiryExample, "Checked by staff · HRC0012345 ·  Sample staff ", at)).toEqual(proof);
+  expect(() => InquiryProofSchema.parse({ ...proof, checkedBy: " Sample staff " })).toThrow();
   expect(() => staffInquiry(inquiryExample, "Checked by staff · HRC12345 · Sample staff", at)).toThrow();
   expect(() => staffInquiry(inquiryExample, "Checked by staff · HRC0012345 ·  ", at)).toThrow();
   expect(() => staffInquiry(inquiryExample, "Saved", at)).toThrow();

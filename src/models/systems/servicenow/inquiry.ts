@@ -16,7 +16,7 @@ const SavedDocumentSchema = InquiryTargetSchema.shape.document.omit({ id: true }
 export const InquiryProofSchema = z.strictObject({
   kind: z.literal("operator-attestation"),
   status: z.literal("Checked by staff"),
-  checkedBy: z.string().trim().min(1),
+  checkedBy: z.string().min(1).refine(name => name === name.trim()),
   checkedAt: IsoInstantSchema,
   ticketNumber: InquiryTicketSchema,
   attachment: SavedDocumentSchema.extend({ fileName: InquiryTargetSchema.shape.fileName, ticketNumber: InquiryTicketSchema }),
@@ -30,7 +30,7 @@ function savedInquiry({ document: { id: _id, ...document }, fileName }: InquiryT
 export function staffInquiry(input: unknown, reason: string, checkedAt: string) {
   const match = /^Checked by staff · (HRC\d{6,}) · (.+)$/u.exec(reason);
   const ticketNumber = InquiryTicketSchema.parse(match?.[1]);
-  return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: match?.[2], checkedAt,
+  return InquiryProofSchema.parse({ kind: "operator-attestation", status: "Checked by staff", checkedBy: match?.[2]?.trim(), checkedAt,
     ticketNumber, attachment: { ...savedInquiry(InquiryTargetSchema.parse(input)), ticketNumber } });
 }
 export const inquiryProofExample = staffInquiry(inquiryExample, "Checked by staff · HRC0000001 · Sample staff", "2026-01-01T00:00:00.000Z");
