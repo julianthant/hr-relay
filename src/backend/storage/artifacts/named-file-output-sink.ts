@@ -55,6 +55,7 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       if (request.lockPath !== target.lockPath) throw new Error("named-file-output-directory-changed");
       const conflict = () => new ArtifactSinkConflictError({ sinkId: request.row.sinkId, message: "named-file-output-destination-collision" });
       if (request.head !== undefined) throw conflict();
+      const publish = crmPublication(request);
       const custody = parentCustody(target, request);
       const { assertParents, orderedParents } = custody;
       await assertParents(false);
@@ -65,7 +66,6 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
       }
       const artifact = target.scoped === undefined ? target.output.artifact
         : await options.artifacts.put(Buffer.from(canonicalJsonStringify(target.scoped)), { mediaType: target.output.artifact.mediaType });
-      const publish = crmPublication(request, artifact);
       const staged = await stageFiles({ options, target, request, custody }, manifest);
       request.prepare(artifact);
       await options.fault?.("prepared");
@@ -75,11 +75,13 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
         await assertParents(false);
         await assertStage(file);
         request.assertPrepared(artifact);
-        await linkStage(file, conflict, publish);
-        await options.fault?.("published"); await assertParents(false);
+        await linkStage(file, conflict, publish, artifact);
+        await options.fault?.("published");
+        await assertParents(false);
       }
       await syncParents(orderedParents);
-      await options.fault?.("directory-synced"); await assertParents(false);
+      await options.fault?.("directory-synced");
+      await assertParents(false);
       await verifyPublished(staged, conflict);
       return { contentSha256: artifact.sha256, artifact };
     },
@@ -217,17 +219,19 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
   }
 }
 
-function crmPublication(request: ArtifactSinkProjectionRequest, artifact: ArtifactRef) {
+function crmPublication(request: ArtifactSinkProjectionRequest) {
   if (!isCrmArchive(request.row)) return undefined;
   const publish = request.publishPreparedFile;
   if (publish === undefined) throw new Error("named-file-output-publication-guard-unavailable");
-  return (linkFile: () => undefined) => publish(artifact, linkFile);
+  return publish;
 }
 
-async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError, publish: ReturnType<typeof crmPublication>) {
+async function linkStage(file: StagedFile, conflict: () => ArtifactSinkConflictError, publish: ReturnType<typeof crmPublication>, artifact: ArtifactRef) {
   try {
     if (publish === undefined) await link(file.stage, file.path);
-    else publish(() => { linkSync(file.stage, file.path); });
+    else publish(artifact, () => {
+      linkSync(file.stage, file.path);
+    });
   }
   catch (error) {
     if (error instanceof Error && "code" in error && error.code === "EEXIST") throw conflict();

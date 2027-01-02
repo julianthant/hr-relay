@@ -1,4 +1,5 @@
-import { CollectionArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import { CollectionArtifactOutputSchema, type ArtifactRef, type CollectionArtifactOutput } from "../../../models/artifacts/artifacts.js";
+import type { GeneratedArtifact } from "../../../models/artifacts/generated-artifact.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { crmArchiveManifest, isCrmArchive } from "../../storage/artifacts/artifact-sink.js";
@@ -173,16 +174,20 @@ export function observationRowOf(entry: ObservationScan, sequence: number) {
   return { kind: "observed" as const, ...spanRow(entry, sequence), points: entry.event.points };
 }
 
-function matchesManifest(artifact: ArtifactRef, files: unknown) {
+function matchesManifest(artifact: ArtifactRef, files: CollectionArtifactOutput["files"]) {
   const bytes = canonicalJsonStringify({ files });
   return artifact.sha256 === sha256Hex(bytes) && artifact.bytes === Buffer.byteLength(bytes);
+}
+
+function singlePublication(file: GeneratedArtifact) {
+  return file.state === "ready" && file.historyCoverage === "complete"
+    && file.prepared === null && file.updates.length === 1 && file.versions.length === 1;
 }
 
 function archivePublication(deps: RunDetailQueryDeps, runId: string) {
   const sinkId = `documents-file-${runId}`;
   const file = deps.canonical?.database.authority.generatedArtifacts.get(`sink:${sinkId}`);
-  if (file?.sinkId !== sinkId || file.state !== "ready" || file.historyCoverage !== "complete"
-    || file.prepared !== null || file.updates.length !== 1 || file.versions.length !== 1) return undefined;
+  if (file?.sinkId !== sinkId || !singlePublication(file)) return undefined;
   const update = file.updates[0]?.record;
   const version = file.versions[0];
   if (update?.sourceRunId !== runId || update.sourceNodeId !== "worksheet-archives" || !isCrmArchive(update)
@@ -218,6 +223,7 @@ export function archiveFields(deps: RunDetailQueryDeps, authority: RunRecord, ev
     || event.taskId !== "workflow:crm-doc-download/read-worksheet-archives") return fields;
   const { lifecycle, envelope } = authority;
   const done = lifecycle.state === "terminal" && lifecycle.outcome === "done" && !envelope.dryRun;
+  if (!fields.some(field => field.point.field === "worksheets.relativePath")) return fields;
   const paths = done && event.attempt === envelope.attempt ? publishedArchivePaths(deps, envelope.runId) : undefined;
   return fields.flatMap<ObservedOperatorField>(field => {
     if (field.point.field !== "worksheets.relativePath") return [field];
