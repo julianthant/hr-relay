@@ -1,5 +1,5 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { OcrApprovedSnapshotSchema, ocrSnapshotDigest } from "../../../models/ocr/review.js";
+import { OcrApprovedSnapshotSchema, ocrSnapshotDigest, type OcrReviewRevision } from "../../../models/ocr/review.js";
 import { findGateDecision } from "../../../models/trust/gate-decisions.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { deriveGateResultCheckpointFingerprint as deriveGateFingerprint } from "../../../models/workflow/gates.js";
@@ -8,8 +8,10 @@ import type { CommandRequest } from "../../../rules/commands/commands.js";
 import { checkGatePark, settleGate } from "../../../rules/runs/gate-settlement.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { type AnyWorkflowDescriptor, descriptorRuntimeNodes } from "../../../workflow-kit/workflow.js";
+import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { assertOcrReviewChildrenCurrent, assertOcrSelectionCurrent, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
+import { signerEvidenceMatchesCurrentDescriptor } from "../lifecycle/ocr-review-checkpoints.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -94,15 +96,24 @@ function gateResult(request: GateRequest, descriptor: AnyWorkflowDescriptor, sou
   return { node, expectedSchemaHash, parsedValue };
 }
 
+function requireCurrentReviewChildren(repositories: AuthorityRepositories, runId: string,
+  { descriptor, seed, resolver }: { descriptor: AnyWorkflowDescriptor; seed: OcrReviewRevision["seed"]; resolver: CommandKernelDependencies["descriptors"] }): void {
+  const lookupNodes = (["lookup-identities", "lookup-signers"] as const).filter(nodeId =>
+    descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === nodeId));
+  const signerEvidence = assertOcrReviewChildrenCurrent(repositories, runId, seed, lookupNodes);
+  if (signerEvidence !== undefined && !signerEvidenceMatchesCurrentDescriptor(signerEvidence, id => resolver.resolve(id))) {
+    throw new OcrReviewRefusedError();
+  }
+}
+
 function approveReview(dependencies: CommandKernelDependencies, repositories: AuthorityRepositories, request: GateRequest,
   { descriptor, now, parsedValue }: { descriptor: AnyWorkflowDescriptor; now: string; parsedValue: { data: unknown } }) {
   const approval = request.payload.ocrApproval;
   if (approval === undefined || request.requestedBy !== "local-operator" || request.source !== "dashboard") reject(request, "policy-refused", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   const review = readOcrReviewAuthority(repositories, dependencies.lifecycle, request.target.runId);
   if (review === undefined || review.revision.revision !== approval.expectedRevision || review.digest !== approval.reviewDigest) reject(request, "invalid-state", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
-  const lookupNodes = (["lookup-identities", "lookup-signers"] as const).filter(nodeId =>
-    descriptorRuntimeNodes(descriptor).some(node => node.kind === "child-run" && node.id === nodeId));
-  assertOcrReviewChildrenCurrent(repositories, request.target.runId, review.revision.seed, lookupNodes);
+  requireCurrentReviewChildren(repositories, request.target.runId, { descriptor, seed: review.revision.seed,
+    resolver: dependencies.readableDescriptors ?? dependencies.descriptors });
   const parsed = OcrApprovedSnapshotSchema.safeParse({ snapshotId: request.commandId, sourceRunId: request.target.runId,
     revision: review.revision.revision, reviewDigest: review.digest, selectedRecordIds: approval.selectedRecordIds,
     records: approval.selectedRecordIds.map(id => review.revision.records.find(record => record.recordId === id)),

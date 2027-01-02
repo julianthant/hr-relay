@@ -6,7 +6,7 @@ import { fakeI9Page, i9SearchRow } from "../../../../support/helpers/browser/fak
 
 const input = { lastName: "Example", firstName: "Person" };
 const record = { profileId: "900001", i9Id: "900002" };
-const auditUnverified = (error: unknown) => error instanceof I9LookupError && error.code === "I9_LOOKUP_FAILED"
+const auditUnverified = (error: unknown) => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
   && error.cause instanceof Error && error.cause.message === "i9-audit-completion-unverified";
 const driverFor = (options: Parameters<typeof fakeI9Page>[0] = {}) => {
   const fixture = fakeI9Page(options);
@@ -34,7 +34,7 @@ describe("I-9 employee search and summary", () => {
   it("refuses an unproved empty audit and distinguishes incomplete records and historical imports", async () => {
     await assert.rejects(driverFor({ signedRows: 0 }).driver.readSection2Signer(input), auditUnverified);
     const incomplete = driverFor({ rows: [i9SearchRow({ nextAction: " Complete   Section 2 ", i9Id: "" })] });
-    assert.deepEqual(await incomplete.driver.readSection2Signer(input), { i9Status: "unsigned", signerName: "" });
+    await assert.rejects(incomplete.driver.readSection2Signer(input), { code: "I9_SEARCH_INCOMPLETE_RECORD" });
     assert.equal(incomplete.actions.some(action => action.includes("/summary/")), false);
     const historical = driverFor({ summaryRoute: "https://wwwe.i9complete.com/form-I9-historical/900001/900002/0", missingAudit: true });
     assert.deepEqual(await historical.driver.readSection2Signer(input), { i9Status: "historical", signerName: "", ...record });
@@ -50,11 +50,21 @@ describe("I-9 employee search and summary", () => {
     ]) await assert.rejects(driverFor({ rows }).driver.readSection2Signer(input), error => error instanceof I9LookupError && error.code === "I9_LOOKUP_AMBIGUOUS");
   });
 
-  it("reads a blank next action from the summary and refuses a missing I-9 ID", async () => {
-    const { driver, actions } = driverFor({ rows: [i9SearchRow({ nextAction: "" })] });
-    await assert.rejects(driver.readSection2Signer(input), auditUnverified);
-    assert.ok(actions.includes("goto:https://wwwe.i9complete.com/form-I9/summary/900001/900002"));
-    await assert.rejects(driverFor({ rows: [i9SearchRow({ nextAction: "", i9Id: "" })] }).driver.readSection2Signer(input), I9LookupError);
+  it("skips a blank next action before selecting the Purge record for the same profile", async () => {
+    const { driver, actions } = driverFor({
+      rows: [i9SearchRow({ nextAction: " \t ", i9Id: "900004" }), i9SearchRow()],
+      summaryRoute: "https://wwwe.i9complete.com/form-I9-historical/900001/900002/0",
+    });
+    assert.deepEqual(await driver.readSection2Signer(input), { i9Status: "historical", signerName: "", ...record });
+    assert.deepEqual(actions.filter(action => action.startsWith("goto:")), [
+      "goto:https://wwwe.i9complete.com", "goto:https://wwwe.i9complete.com/form-I9/summary/900001/900002",
+    ]);
+  });
+
+  it("refuses an eligible row with a missing I-9 ID", async () => {
+    const { driver, actions } = driverFor({ rows: [i9SearchRow({ i9Id: "" }), i9SearchRow({ i9Id: "900004" })] });
+    await assert.rejects(driver.readSection2Signer(input), { code: "I9_LOOKUP_FAILED" });
+    assert.equal(actions.some(action => action.includes("/summary/")), false);
   });
 
   it("fails malformed rows, missing audit and mismatched summary routes", async () => {
@@ -74,6 +84,25 @@ describe("I-9 employee search and summary", () => {
     assert.equal(fields.get("Profile ID"), record.profileId);
     assert.equal(fields.get("Employee ID"), "I9-EMP-1");
     await assert.rejects(driver.searchEmployees({ firstName: "Person" }));
+  });
+
+  it.each([0, 1])("rejects an audit with %i rows before an additional row arrives", async initialRows => {
+    let rows = initialRows;
+    const samples: number[] = [];
+    const { driver } = driverFor({ signedRows: () => {
+      samples.push(rows);
+      if (samples.length === 1) queueMicrotask(() => { rows++; });
+      return rows;
+    } });
+    await assert.rejects(driver.readSection2Signer(input), auditUnverified);
+    assert.deepEqual(samples, [initialRows]);
+    assert.equal(rows, initialRows + 1);
+  });
+
+  it("distinguishes conflicting rows already visible at the first count", async () => {
+    await assert.rejects(driverFor({ signedRows: 2 }).driver.readSection2Signer(input),
+      error => error instanceof I9LookupError && error.code === "I9_AUDIT_INCONCLUSIVE"
+        && error.cause instanceof Error && error.cause.message === "i9-audit-conflicting-rows");
   });
 
   it("makes no further page reads when navigation revokes session authority", async () => {

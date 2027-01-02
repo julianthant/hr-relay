@@ -242,7 +242,7 @@ Paths in this table are relative to `src/backend/`.
 | `runs/lifecycle/startup-crash-recovery.ts` | Startup process-closure receipts, dead-worker run reconciliation, previous-day pristine queue cancellation before work admission, and closure of an interrupted cancelled-save answer. |
 | `runs/lifecycle/system-paused-runs.ts` | Applies Resume to eligible shutdown pauses after startup recovery. The run record service exposes the startup operation. |
 | `runs/` | Run commands enter through `commands/command-service.ts`, with lifecycle changes owned by `lifecycle/run-record-service.ts`. |
-| `runs/commands/` | `command-kernel.ts` coordinates operator command admission, dispatch, and settlement, and reads cancelled-save answer audits. `command-serialization.ts` sequences commands by key, and `command-assistant.ts` handles assistant availability, the action manifest and model preferences. `command-arms.ts` checks the command partition, `command-application.ts` and `command-refusal.ts` construct outcomes, and `command-replay.ts` authenticates replay and unsettled admission and owns the shared command audit lookup used by held Check claim and Stop proofs. `run-command-context.ts` handles run and workflow identity, the Resume refusal for a damaged Mark as failed record, application pauses, lifecycle results and the refusal of a start whose item ran after its plan was made. `start-workbooks.ts` checks captured workbook sources and `gate-evidence.ts` verifies checkpoint evidence. `start-command.ts`, `run-lifecycle-commands.ts`, `run-rename-command.ts`, `gate-command.ts`, `write-resolution-command.ts`, `notification-commands.ts`, `worker-pool-commands.ts`, and `settings-command.ts` apply their respective commands. |
+| `runs/commands/` | `command-kernel.ts` coordinates operator command admission, dispatch, and settlement, and reads cancelled-save answer audits. `command-serialization.ts` sequences commands by key, and `command-assistant.ts` handles assistant availability, the action manifest and model preferences. `command-arms.ts` checks the command partition, `command-application.ts` and `command-refusal.ts` construct outcomes, and `command-replay.ts` authenticates replay and unsettled admission and owns the shared command audit lookup used by held Check claim and Stop proofs. `run-command-context.ts` handles run and workflow identity, the Resume refusal for a damaged Mark as failed record, the Retry refusal for a superseded Onboarding lookup failure, application pauses, lifecycle results and the refusal of a start whose item ran after its plan was made. `start-workbooks.ts` checks captured workbook sources and `gate-evidence.ts` verifies checkpoint evidence. `start-command.ts`, `run-lifecycle-commands.ts`, `run-rename-command.ts`, `gate-command.ts`, `write-resolution-command.ts`, `notification-commands.ts`, `worker-pool-commands.ts`, and `settings-command.ts` apply their respective commands. |
 | `runs/commands/write-command-target.ts` | Projects opaque write occurrence tokens and resolves them through private intent authority at HTTP ingress. |
 | `runs/queries/start-command-result.ts` | Reads a local-operator Start outcome and checks all applied targets and revisions against the consumed plan and batched native lifecycle receipts. |
 | `runs/queries/explorer.ts` and `explorer-review-spec.ts` | Definition-derived Explorer catalog and operator review: run options, scoped session requirements, ordered page/source cards and declared outcomes. `registerExplorerCatalog` yields between batches of workflow nodes. `buildWorkflowExplorer` builds the same document in one call. |
@@ -398,6 +398,7 @@ The notification target and run destination use the same click signal. The share
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |
 | `src/models/events/` | `timeline.ts` combines `timeline-diagnostics.ts` and `span-wire.ts` with confirmation records. `timeline-recovery.ts` holds checkpoint and recovery settlement records. `span-fields.ts` shares identity fields with `note-wire.ts`. |
+| `src/models/failures/failure-labels.ts` | Holds the short failure labels. Private `failure-labels-session.ts` holds the labels for the session catalogue codes. |
 | `src/models/failures/error-catalog-task.ts` | Combines task messages with the workflow, runtime, session and dashboard catalogues in declaration order. |
 | `src/models/dashboard/assistant-usage.ts` | Pure per-call and turn token accounting shared by assistant replies, account transport and numeric debug events. |
 | `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-field.ts` defines the scope, path and classification schemas used by the dashboard and registry. `evidence-classification.ts` owns lookups and is the sole importer of the frozen domain row lists in `evidence-classification/`. `evidence-leaf.ts` names and sorts leaves. `observed-ocr.ts` masks SSNs in observations. `evidence-classification/support/contact-leaves.ts` classifies emergency contact fields. Shared builders live in `evidence-classification/support/` and use `ucpath-read-evidence.ts` for Person Org and Check in UCPath. `failure.ts` uses `sign-in-registry.ts` for sign-in pages and messages. `gate-decisions.ts` parses the declarations in `gate-decision-entries.ts`. |
@@ -541,6 +542,21 @@ the I-9 system store, then retains its typed result through `tasks/read-result.t
 store. Its one `lookup` timeline checkpoint groups both tasks. The registered harness at
 `steps/lookup/step.ts` reuses that exact group. Results contain `signerName`, `i9Status`, and record
 IDs when a summary was read.
+Current records fail with `I9_AUDIT_INCONCLUSIVE` when a visible audit lacks completion
+proof, including audits with conflicting rows. The requested URL, a visible header and the row
+count do not establish that the audit finished for that record. A transaction-free live read with
+an admitted subject is still needed to establish that signal. Confirming a signer or an unsigned
+current record remains on hold until then.
+
+Within one exact-name employee profile, the signer lookup opens the first row with a nonblank
+Next Action other than Complete Section 1 or Complete Section 2. A search that finds only records
+explicitly awaiting Section 1 or Section 2 reports `I9_SEARCH_INCOMPLETE_RECORD`. If no row is
+eligible and any action is blank, the lookup reports `I9_LOOKUP_FAILED` before opening a summary.
+Historical records, restricted access and empty searches retain
+their existing outcomes. Onboarding serves the reason from the authenticated failed lookup and
+offers retry on the parent. OCR serves the failed child on its record row and offers retry on that
+child while eligible.
+
 Its `index.ts` declares the store and the retained proof. `src/workflows/child-registry.ts` lists it in
 `CHILD_ONLY_WORKFLOWS`, separately from `PUBLIC_WORKFLOWS`. A caller must
 declare its delegation edge to resolve a child.
@@ -781,6 +797,7 @@ shared contact expansion. Its fixture-backed selectors are pending live read-onl
 
 `tests/support/helpers/dashboard/mock-world/` holds fixture servers and the sample dashboard composition.
 `tests/support/fixtures/dashboard/workflow-mocks/` holds the sample workflow runs, Queue, review and Records models.
+`tests/support/fixtures/dashboard/run-log-panel.ts` builds the Logs panel for the log-validation and signer-reason adapter tests.
 `tests/support/fixtures/dashboard/log-preview/log-decision-fixture.ts` assembles the ordered sample Logs catalog from fixture groups in the same folder.
 Fixture servers that serve built frontend files validate the regular dashboard bundle.
 In `tests/support/helpers/dashboard/`, `profiles/` wires seeded run services, log storage and HTTP serving.

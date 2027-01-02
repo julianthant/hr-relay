@@ -15,6 +15,7 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { hasUnreadableEnding, holdsWriteAnswer, SAVE_ANSWER_HOLD } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
+import { isSupersededOnboardingLookupFailure } from "../start/rerun.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 import { matchesRegisteredWorkflow } from "../workbook-sources.js";
@@ -81,6 +82,12 @@ export function requireReadableEnding(repositories: AuthorityRepositories, reque
   const { runId } = run.envelope;
   if (hasUnreadableEnding(repositories, run)) reject(request, "invalid-state", unreadableSaveMessage("resume the run", runId));
   if (holdsWriteAnswer(repositories, run)) reject(request, "invalid-state", SAVE_ANSWER_HOLD);
+}
+
+export function refuseSupersededLookupRetry(repositories: AuthorityRepositories, request: RunCommand, run: RunRecord): void {
+  if (run.version === request.target.expectedVersion && isSupersededOnboardingLookupFailure(repositories, run)) {
+    reject(request, "invalid-state", "A newer attempt replaced this failure. Open the latest attempt before retrying.");
+  }
 }
 
 export function requireRun(

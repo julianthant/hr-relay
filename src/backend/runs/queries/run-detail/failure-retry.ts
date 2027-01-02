@@ -11,12 +11,14 @@ import { OnboardingWritePlanSchema } from "../../../../models/workflows/onboardi
 import { ucpathHireKey } from "../../../../models/ui/ucpath-hire.js";
 import { earlierContact, subjectMatches, UnreadableWrite } from "../../../storage/sqlite/subject-writes.js";
 import { systemClock } from "../../../../rules/time/clock.js";
+import type { AuthorityRepositories } from "../../../storage/sqlite/authority-repositories.js";
 import { cancelledSave, pendingCancelledAnswer } from "../../../storage/sqlite/cancelled-save.js";
 import { checkEarlierSaves } from "../../../storage/sqlite/earlier-save.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
 import { manualFinish, PARKED_WRITE_RECORDS } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
+import { isSupersededOnboardingLookupFailure } from "../../start/rerun.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
@@ -245,12 +247,18 @@ export function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: 
       || source.state !== "present" || source.disposition !== "live"
       || run.input.parsed?.value === undefined || repositories.runs.admission().state !== "open"
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
+    if (isSupersededOnboardingLookupFailure(repositories, source.run)) return undefined;
     if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
       .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
-    if (run.envelope.parent !== undefined && !ocrChildRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId)) && !aggregateMemberRetryAvailable(repositories, canonical.reader, run,
-      workflowId => canonical.descriptors.resolve(workflowId))) return undefined;
+    if (!failureRetryAllowedByParent(repositories, canonical, run)) return undefined;
     return FailureRetryWireSchema.parse({ key: "retry-failed-step", label: "Retry step", kind: "command", command: "retry",
       expectedVersion: run.version, intent: "neutral", icon: "retry", placement: ["banner"] });
   });
+}
+
+function failureRetryAllowedByParent(repositories: AuthorityRepositories, canonical: NonNullable<RunDetailQueryDeps["canonical"]>, run: RunRecord) {
+  if (run.envelope.parent === undefined) return true;
+  const resolve = (workflowId: string) => canonical.descriptors.resolve(workflowId);
+  return ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
+    || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
 }

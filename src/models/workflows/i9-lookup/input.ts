@@ -7,10 +7,12 @@ export const I9LookupWorkflowInputSchema = I9LookupInputSchema.extend({
   verifiedEid: EidSchema.optional(),
 });
 
+export const ONBOARDING_WORKFLOW_ID = "onboarding";
+export const I9_LOOKUP_WORKFLOW_ID = "i9-lookup";
 export const ONBOARDING_I9_LOOKUP_EDGE_ID = "onboarding-i9-lookup";
 
 export function isOnboardingI9LookupDelegation(parentWorkflow: string, edgeId: string, childWorkflow: string): boolean {
-  return parentWorkflow === "onboarding" && edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID && childWorkflow === "i9-lookup";
+  return parentWorkflow === ONBOARDING_WORKFLOW_ID && edgeId === ONBOARDING_I9_LOOKUP_EDGE_ID && childWorkflow === I9_LOOKUP_WORKFLOW_ID;
 }
 
 export function onboardingI9CanaryNames(bindings: readonly ProtectedInputBinding[] = []) {

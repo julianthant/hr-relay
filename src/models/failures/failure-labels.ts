@@ -1,18 +1,18 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
+import { SESSION_FAILURE_LABELS } from "./failure-labels-session.js";
+
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
   "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT", "WORKBOOK_PROVIDER_UNAVAILABLE",
 ]);
 const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
+  ...SESSION_FAILURE_LABELS,
   ADDRESS_CHOICE_UNRESOLVED: "Contact address not chosen",
   AMBIGUOUS_ACTION_LIST_MATCH: "Several Action List matches",
-  AUTHENTICATED_LANDING_MISSING: "Sign-in did not finish",
   BLANK_ROW_UNAVAILABLE: "No blank contact row",
   BLANK_TERMINATION_TYPE: "Termination type blank",
   BROWSER_SCREENSHOT_CAPTURE_FAILED: "Screenshot not saved",
-  BROWSER_SESSION_ACQUISITION_TIMEOUT: "Sign-in took too long",
   BULK_CHILD_ERRORED: "Batch stopped at this person",
-  CAPABILITY_UNAVAILABLE: "Something it needs is unavailable",
   COMMENTS_CHANGED_SINCE_READ: "Kuali comments changed",
   CONCURRENT_ACTIVE_EMPLOYMENTS: "Several active jobs",
   CONTACT_APPROVED_FIELDS_INVALID: "Approved contact incomplete",
@@ -29,7 +29,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   CRM_DOCUMENT_PACKAGE_FAILED: "Packaging failed",
   CRM_DOCUMENT_REFERENCE_UNAVAILABLE: "Spreadsheet names not matched",
   CRM_DOCUMENT_SOURCE_UNAVAILABLE: "CRM records not verified",
-  CRM_SIGN_IN_FAILED: "CRM sign-in failed",
   DELEGATION_CONFIG_UNAVAILABLE: "Saved settings not checked",
   DELEGATION_OUTCOME_POLICY_UNSATISFIED: "A needed step did not finish",
   DELETE_REFUSED: "Clearing not confirmed",
@@ -54,9 +53,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   EMPTY_DOCUMENT: "PDF has no pages",
   FILING_NOT_CURRENT: "Filing not current",
   I9_CHECK_DATA_INVALID: "I-9 evidence invalid",
-  I9_LOOKUP_AMBIGUOUS: "No single I-9 profile",
-  I9_LOOKUP_FAILED: "I-9 record not read",
-  I9_SIGN_IN_FAILED: "I-9 sign-in failed",
   I9_WRITE_REFUSED: "I-9 save not proved",
   IDENTITY_APPROVAL_CHOICE_MISMATCH: "Approved identity differs",
   IDENTITY_APPROVAL_EID_NOT_SHOWN: "Employee ID not shown",
@@ -69,13 +65,10 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   INCOMPLETE_EXTRACTION: "Reading incomplete",
   INCONSISTENT_INPUTS: "UCPath and CRM disagree",
   INDETERMINATE_EMPLOYMENT_STATUS: "Status not classified",
-  KUALI_SIGN_IN_FAILED: "Kuali sign-in failed",
   KUALI_UNAVAILABLE: "Kuali unreachable",
-  LANDING_PROBE_UNAVAILABLE: "Sign-in did not finish",
   LAST_DATE_WORKED_NOT_VERIFIED: "Last day worked not confirmed",
   LAST_DAY_WORKED_ABSENT: "Last day worked missing",
   LEAVE_DATE_OUTSIDE_WINDOW: "Leave date out of range",
-  NEW_KRONOS_SIGN_IN_FAILED: "New Kronos sign-in failed",
   NEW_KRONOS_UNAVAILABLE: "Kronos unreachable",
   NOT_A_SEPARATION_DOCUMENT: "Not a separation document",
   NO_ACTIVE_EMPLOYMENT: "No active job",
@@ -93,10 +86,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   OATH_INQUIRY_UNPROVED: "Check HR inquiry",
   OCR_REVIEW_REFUSED: "Review changed",
   OCR_SOURCE_REFUSED: "PDF duplicate or unreadable",
-  OLD_KRONOS_SIGN_IN_FAILED: "Old Kronos sign-in failed",
-  ONBASE_IMPORT_UNPROVED: "Import not verified",
-  ONBASE_SESSION_HELD: "OnBase open in another session",
-  ONBASE_SIGN_IN_FAILED: "OnBase sign-in failed",
   ONBOARDING_CRM_READ_FAILED: "CRM data not verified",
   ONBOARDING_DATA_INVALID: "CRM data invalid",
   ONBOARDING_EXISTING_PERSON_REQUIRED: "Existing person needed",
@@ -150,11 +139,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   SELECTION_NOT_PERSISTED: "Selection not kept",
   SEPARATION_DATE_ABSENT: "Separation date missing",
   SEPARATION_DATE_IN_FUTURE: "Separation date too late",
-  SERVICENOW_SIGN_IN_FAILED: "ServiceNow sign-in failed",
   SHAREPOINT_DOWNLOAD_FAILED: "SharePoint download not verified",
-  SHAREPOINT_SIGN_IN_FAILED: "SharePoint sign-in failed",
-  SHIBBOLETH_STALE_REQUEST: "Sign-in expired partway",
-  SSO_FIRST_FACTOR_REJECTED: "UCSD sign-in rejected the password",
   STAGED_EFFECT_MISMATCH: "Staged fields not kept",
   STAGED_VALUE_MISMATCH: "Filled value not kept",
   STAGE_NOT_PERSISTED: "Staged changes not kept",
@@ -173,8 +158,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TOO_MANY_PAGES: "PDF too long",
   TRANSACTION_NOT_REVIEWED: "Transaction not reviewed",
   UCPATH_HIRE_REFUSED: "Hire not verified",
-  UCPATH_MAINTENANCE: "UCPath down for maintenance",
-  UCPATH_SIGN_IN_FAILED: "UCPath sign-in failed",
   UCPATH_UNAVAILABLE: "UCPath unreachable",
   UNEXPECTED_CONTACT_PAGE: "UCPath contact page not shown",
   UNEXPECTED_PAGE_STATE: "Expected page not shown",
@@ -190,6 +173,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   WRITE_BUILD_CHANGED: "Relay updated after approval",
   WRITE_NOT_STARTED: "New save not started",
 };
+
 export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);

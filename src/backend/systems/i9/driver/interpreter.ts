@@ -9,6 +9,7 @@ import type { Clock } from "../../../../rules/time/clock.js";
 
 const CONTROL_MS = 10_000;
 const NAVIGATION_MS = 20_000;
+const INCOMPLETE_SECTION_ACTION = /^complete\s+section\s+[12]$/iu;
 const normalize = (value: string): string => value.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
 
 function pageAccess(assertCurrent: () => void, page: Page) {
@@ -98,8 +99,8 @@ function recordSummary({ current, requireApp, page }: PageAccess): Pick<I9Driver
       assertRecordRoute();
       const signedCount = await current(() => ui.signedAuditRows(page).count());
       assertRecordRoute();
-      if (signedCount > 1) throw new I9LookupError("I9_LOOKUP_AMBIGUOUS");
-      throw new I9LookupError("I9_LOOKUP_FAILED", { cause: new Error("i9-audit-completion-unverified") });
+      if (signedCount > 1) throw new I9LookupError("I9_AUDIT_INCONCLUSIVE", { cause: new Error("i9-audit-conflicting-rows") });
+      throw new I9LookupError("I9_AUDIT_INCONCLUSIVE", { cause: new Error("i9-audit-completion-unverified") });
     },
   };
 }
@@ -119,8 +120,11 @@ export function createI9Driver(assertCurrent: () => void, page: Page, clock: Clo
       if (search.rows.length === 0) return { i9Status: search.restricted ? "unable-to-access" : "not-found", signerName: "" };
       const matches = search.rows.filter(row => normalize(row.lastName) === normalize(criteria.lastName) && normalize(row.firstName) === normalize(criteria.firstName));
       if (matches.length !== search.rows.length || new Set(matches.map(row => row.profileId)).size !== 1) throw new I9LookupError("I9_LOOKUP_AMBIGUOUS");
-      const hit = matches.find(row => !/^complete\s+section\s+[12]$/iu.test(row.nextAction.trim()));
-      if (hit === undefined) return { i9Status: "unsigned", signerName: "" };
+      const hit = matches.find(row => row.nextAction.length > 0 && !INCOMPLETE_SECTION_ACTION.test(row.nextAction));
+      if (hit === undefined) {
+        if (matches.every(row => INCOMPLETE_SECTION_ACTION.test(row.nextAction))) throw new I9LookupError("I9_SEARCH_INCOMPLETE_RECORD");
+        throw new I9LookupError("I9_LOOKUP_FAILED", { cause: new Error("i9-search-no-eligible-next-action") });
+      }
       if (hit.i9Id === "") throw new I9LookupError();
       return driver.readRecordSummary({ profileId: hit.profileId, i9Id: hit.i9Id });
     },

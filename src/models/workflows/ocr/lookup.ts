@@ -9,6 +9,10 @@ import { I9LookupInputSchema, i9LookupMatchKey } from "../../systems/i9/read-sec
 export const OcrPersonLookupRequestSchema = z.strictObject({ recordIds: z.array(StableRecordIdSchema).min(1), input: PersonLookupCanonicalInput });
 export const OcrSignerLookupRequestSchema = z.strictObject({ recordIds: z.array(StableRecordIdSchema).min(1), input: I9LookupInputSchema });
 
+export function isOcrSignerLookupDelegation(parentWorkflow: string, edgeId: string): boolean {
+  return parentWorkflow === "ocr" && edgeId === "ocr-signers";
+}
+
 export function ocrLookupItemId(input: z.output<typeof PersonLookupInput> | z.output<typeof I9LookupInputSchema>) {
   if (!("mode" in input)) return deriveItemId("i9-lookup", i9LookupMatchKey(input));
   if (input.mode !== "search") throw new Error("OCR only delegates identity search.");

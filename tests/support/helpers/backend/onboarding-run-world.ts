@@ -2,16 +2,21 @@ import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/check
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import { type Eid } from "../../../../src/rules/identity/ids.js";
 import { defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
-import { syntheticI9Store } from "../../fixtures/onboarding-module.js";
+import { createSyntheticOnboarding, syntheticI9Store } from "../../fixtures/onboarding-module.js";
 import { i9Store } from "../../../../src/backend/systems/i9/task-registry.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { childWorkflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { createOperatorProjection, createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/operator.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { healthyCrmDriver, healthyUcpathDriver, ManualScheduler, recordingLogger, recordingTimelineEmitter, sessionFactoryHarness, sessionManagerFor } from "../phase1f-executor-harness.js";
 import { duoCeremonyGatesOver } from "../duo-ceremony-fixtures.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
 import type { I9LookupInput } from "../../../../src/models/systems/i9/read-section2-signer.js";
+import type { I9Driver } from "../../../../src/models/ui/i9.js";
+import type { RunBrowserScreenshotCapture } from "../../../../src/workflow-kit/diagnostics.js";
+import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -50,6 +55,9 @@ type ExecutionOptions = {
   hire?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">;
   newHireReceiptEid?: Eid;
   i9?: Partial<Omit<Parameters<typeof createDeterministicI9Driver>[0], "now">>;
+  readSigner?: I9Driver["readSection2Signer"];
+  i9LookupDescriptor?: AnyWorkflowDescriptor;
+  screenshotCapture?: RunBrowserScreenshotCapture;
 };
 function onboardingSessions(f: Fixture, options: ExecutionOptions) {
   const i9 = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, ...options.i9, now: f.clock.now().toISOString() });
@@ -81,7 +89,8 @@ function onboardingSessions(f: Fixture, options: ExecutionOptions) {
         } };
     },
     i9: () => ({ ...i9, readSection2Signer: async (input: I9LookupInput) => {
-      calls.push({ system: "i9", input }); return i9.readSection2Signer(input);
+      calls.push({ system: "i9", input });
+      return options.readSigner === undefined ? i9.readSection2Signer(input) : options.readSigner(input);
     } }),
   });
   return { i9, hire, calls, sessions };
@@ -91,7 +100,8 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
   const stores = defineTaskStoreRegistry(taskStoreRegistry.stores.map(store => store === i9Store ? syntheticI9Store : store), taskStoreRegistry.corpus);
   const drivers = onboardingSessions(f, options);
   const { sessions } = drivers;
-  const manager = await sessionManagerFor(sessions, f.clock, undefined, { duoCeremony: duoCeremonyGatesOver(f.database, f.clock) });
+  const manager = await sessionManagerFor(sessions, f.clock, undefined,
+    { duoCeremony: duoCeremonyGatesOver(f.database, f.clock), screenshotCapture: options.screenshotCapture });
   managers.push(manager);
   const lifecycle = testRunLifecycle(f.database, f.clock), emitter = recordingTimelineEmitter(f.database, f.clock).emitter;
   const scheduler = new ManualScheduler(f.clock), ids = { uuid: randomUUID }, log = recordingLogger().log;
@@ -119,7 +129,9 @@ async function executionFor(f: Fixture, { descriptor, managers }: World, options
     taskNotes: createNoteTimelineWriter({ repository: f.database.authority.timelineEvents, clock: f.clock }),
     clock: f.clock, ids: { uuid: randomUUID }, scheduler: new ManualScheduler(f.clock), taskDeadlineMs: 60_000,
     log: recordingLogger().log }, f.database, f.profilePath,
-    id => id === descriptor.id ? descriptor : id === "i9-lookup" ? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined);
+    { resolve: id => id === descriptor.id ? descriptor : id === "i9-lookup"
+      ? options.i9LookupDescriptor ?? childWorkflowModuleOf("onboarding", "i9-lookup").descriptor : undefined,
+    options: { workbooks: { createReferenceCapture: () => f.library.createReferenceCapture() } } });
   return { ...drivers, rawExecution };
 }
 
@@ -202,17 +214,39 @@ function injectFaults(f: Fixture, corruptAssertedSubject: boolean) {
     setRepositoryView: (value: typeof repositoryView) => { repositoryView = value; } };
 }
 
+export function operatorRunDetail(h: Fixture & Pick<World, "descriptor">, timeline = h.database.authority.timelineEvents) {
+  const reader = testRunService(h.database, h.clock);
+  const descriptors = { resolve: (id: string) => id === h.descriptor.id ? h.descriptor
+    : id === "i9-lookup" ? childWorkflowModuleOf("onboarding", id).descriptor : undefined };
+  const projection = createOperatorProjection({ database: h.database, timeline, stateRoot: h.stateRoot, clock: h.clock, reader,
+    appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority), descriptors });
+  projection.ingestFromTimeline();
+  return createOperatorRunDetail({ database: h.database, timeline, stateRoot: h.stateRoot, projection, runReader: reader,
+    canonical: { database: h.database, reader, descriptors }, trust: {
+      getFailure: id => h.database.authority.failures.get(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => assert.fail("failure projection requires no receipt"),
+    } });
+}
+
 export function createOnboardingRunWorld() {
   const state = createWorld();
-  const { descriptor, managers, fixtureProfiles, world } = state;
+  const { managers, fixtureProfiles, world } = state;
   const fixture = openOnboarding.bind(undefined, state);
+  function executionWorld(lookup: AnyWorkflowDescriptor | undefined): World {
+    return lookup === undefined ? state : { ...state, descriptor: createSyntheticOnboarding(lookup).descriptor };
+  }
   async function executionFixture(corruptAssertedSubject = false, options: ExecutionOptions = {}) {
-    const f = await fixture(options.match, options);
-    const drivers = await executionFor(f, state, options, corruptAssertedSubject);
+    const initial = executionWorld(options.i9LookupDescriptor);
+    const f = await openOnboarding(initial, options.match, options);
+    const drivers = await executionFor(f, initial, options, corruptAssertedSubject);
     const review = reviewExecution(f, drivers.rawExecution);
     const faults = injectFaults(f, corruptAssertedSubject);
-    const restart = () => executionFor(f, state, options, false);
-    return { ...f, descriptor, ...drivers, ...review, ...faults, restart };
+    const restart = async (overrides: Pick<ExecutionOptions, "i9LookupDescriptor" | "readSigner"> = {}) => {
+      const nextOptions = { ...options, ...overrides };
+      const next = nextOptions.i9LookupDescriptor === options.i9LookupDescriptor ? initial : executionWorld(nextOptions.i9LookupDescriptor);
+      return { descriptor: next.descriptor, ...await executionFor(f, next, nextOptions, false) };
+    };
+    return { ...f, descriptor: initial.descriptor, ...drivers, ...review, ...faults, restart };
   }
 
   return { fixture, executionFixture, nextCommandId: world.nextCommandId, close: () => fixtureProfiles.close(), cleanup: async () => {
