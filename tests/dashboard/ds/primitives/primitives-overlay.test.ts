@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act,createElement,useState } from "react";
 import { createRoot } from "react-dom/client";
 import { it,vi } from "vitest";
-import { OverlayLayerPresence } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
+import { Dialog, DialogContent, OverlayLayerPresence } from "../../../../src/dashboard/ds/primitives/primitives-overlay.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/primitives/primitives-toast.js";
 import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 import { Select,SelectContent,SelectItem,SelectTrigger,SelectValue } from "../../../../src/dashboard/ds/primitives/base-select.js";
@@ -11,6 +11,24 @@ import { dsLayer } from "../../../../src/dashboard/ds/theme/tokens.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
+
+it("opens a dialog without scheduling an entry frame", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const request = vi.spyOn(window, "requestAnimationFrame");
+  try {
+    await act(async () => root.render(createElement(Dialog, {
+      defaultOpen: true,
+      children: createElement(DialogContent, { title: "Run options", children: "Review" }),
+    })));
+    assert.ok(document.querySelector('[role="dialog"]'));
+    assert.equal(request.mock.calls.length, 0);
+  } finally {
+    request.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
 
 it("keeps error cards until acknowledgment and makes the toast inert during overlays", async () => {
   vi.useFakeTimers();
