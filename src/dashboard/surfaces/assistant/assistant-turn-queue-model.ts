@@ -1,5 +1,4 @@
-import type { AssistantM1ConversationWire, AssistantTurnOperation, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
-import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantTurnOperation, type AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import { AssistantTurnDeliveryUnknown, readBackChange, readbackSettled } from './assistant-queue-readback.js';
 import { CatalogedError } from '../../../models/failures/cataloged-error.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
@@ -23,8 +22,7 @@ type QueueTracking = Readonly<{
   unresolved: { current: Unresolved | undefined };
 }>;
 
-function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>,
-  reconcile = false): void {
+function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>, reconcile = false): void {
   const restored = restoredState(view, origins);
   if (restored === undefined && !reconcile) return;
   const { draft, turn, sequence } = ctx.state, activeId = view.turnQueue?.activeId;
@@ -125,11 +123,15 @@ function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWi
   current.onReceived();
 }
 type QueueRead = { view: AssistantM1ConversationWire; shown: boolean } | undefined;
-async function followQueue(
-  ctx: ControllerContext,
-  read: (signal: AbortSignal, owner: Binding, paused: () => boolean) => Promise<QueueRead>,
-  signal: AbortSignal,
-): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
+function startObserving({ retired, history }: ControllerContext): ((view: AssistantM1ConversationWire) => boolean) | undefined {
+  if (retired || history?.observe === undefined) return undefined;
+  const started = history.detailVersion?.(), reconciled = history.reconciled?.();
+  return view => reconciled === history.reconciled?.() && history.observe?.(view, started) === true;
+}
+const readSuperseded = (ctx: ControllerContext, signal: AbortSignal, owner: Binding, view: AssistantM1ConversationWire) =>
+  ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined;
+async function followQueue(ctx: ControllerContext, read: (signal: AbortSignal, owner: Binding, paused: () => boolean) => Promise<QueueRead>,
+  signal: AbortSignal): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
   const opened = ctx.progressOpen;
   const paused = () => globalThis.document?.visibilityState === 'hidden' || opened && !ctx.progressOpen || ctx.outstanding !== undefined;
   const result = await read(signal, ctx.binding, paused);
@@ -164,17 +166,17 @@ export function createTurnQueue(ctx: ControllerContext) {
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
   const revised = (messageId: string, expectedQueueRevision: number) => ({ ...target(messageId), expectedQueueRevision });
   async function readQueue(signal: AbortSignal, owner: Binding, paused?: () => boolean): Promise<QueueRead> {
-    if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
-    const started = history.detailVersion?.(), reconciled = history.reconciled?.();
+    const observed = startObserving(ctx);
+    if (observed === undefined || client.assistantConversation === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
-    if (ctx.retired || signal.aborted || owner !== ctx.binding || view.turnQueue === undefined) return undefined;
+    if (readSuperseded(ctx, signal, owner, view)) return undefined;
     if (paused?.()) return { view, shown: false };
-    if (reconciled !== history.reconciled?.() || !history.observe(view, started)) return undefined;
+    if (!observed(view)) return undefined;
     if (ctx.outstanding !== undefined) return { view, shown: false };
     if (queueViewChanged(shown, view)) {
       restoreQueueView(ctx, view, tracking.origins);
       shown = view;
-      history.displayedTurn?.(view, tracking.origins);
+      history?.displayedTurn?.(view, tracking.origins);
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
     settleRefusals(tracking, view, owner);

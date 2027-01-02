@@ -8,6 +8,7 @@ import { readWithDeadline } from '../../client/read-deadline.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { DraftEntry } from './assistant-history-drafts.js';
 import { rememberDetail, rememberSummaries, type ShownEdit } from './assistant-history-edit-evidence.js';
+import { latestSummaries, selectionAfter } from './assistant-history-summaries.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -79,12 +80,15 @@ export async function write(
   return result;
 }
 
+function olderDetail(known: AssistantM1ConversationWire, incoming: AssistantM1ConversationWire): boolean {
+  return known.revision > incoming.revision || (known.turnQueue?.revision ?? 0) > (incoming.turnQueue?.revision ?? 0);
+}
+
 export function observe(store: HistoryStore, conversation: AssistantM1ConversationWire, started = store.detailVersion): boolean {
-  const { conversations } = store;
-  const { id, revision } = conversation;
+  const { conversations } = store, { id } = conversation;
   const known = conversations.get(id);
   if (known === undefined && !store.view.chats.some(chat => chat.id === id)) return false;
-  if (known !== undefined && (known.revision > revision || (known.turnQueue?.revision ?? 0) > (conversation.turnQueue?.revision ?? 0))) return false;
+  if (known !== undefined && olderDetail(known, conversation)) return false;
   const draft = store.drafts.get(id);
   const text = draft?.state === 'saving' || draft?.state === 'failed' ? draft.latest
     : started < (store.detailVersions.get(id) ?? 0) ? known : undefined;
@@ -109,16 +113,6 @@ export function inTurn<Value>(store: HistoryStore, work: () => Promise<Value>, q
 
 export const reload = (store: HistoryStore, all = false, signal = store.signal): Promise<void> => inTurn(store, () => readChats(store, all, signal));
 
-function selectionAfter({ readOnlyReason, view: { selectedId } }: HistoryStore, list: AssistantHistoryView, before: string | null): string | null {
-  const kept = readOnlyReason !== undefined || selectedId !== before;
-  return kept && list.chats.some(chat => chat.id === selectedId) ? selectedId : list.selectedId;
-}
-
-function newestOf({ chats }: AssistantHistoryView, listed: AssistantHistoryView['chats'][number]): AssistantHistoryView['chats'][number] {
-  const shown = chats.find(chat => chat.id === listed.id);
-  return shown !== undefined && shown.revision > listed.revision ? shown : listed;
-}
-
 export function pruneChats(store: HistoryStore, chats: AssistantHistoryView['chats']): void {
   let removedFailure = false;
   for (const id of new Set([...store.conversations.keys(), ...store.shownEdits.keys()])) {
@@ -140,7 +134,7 @@ export function pruneChats(store: HistoryStore, chats: AssistantHistoryView['cha
 async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal): Promise<void> {
   const { conversations } = store;
   signal.throwIfAborted();
-  const list = await readServedList(store, signal);
+  let list = await readServedList(store, signal);
   signal.throwIfAborted();
   const { chats } = list, before = store.view.selectedId;
   const open = selectionAfter(store, list, before) ?? chats[0]?.id;
@@ -151,11 +145,18 @@ async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal)
   if (loaded.some(({ id, revision }, index) => id !== wanted[index].id || revision < wanted[index].revision)) {
     throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   }
-  store.view = { ...list, chats: chats.map(chat => newestOf(store.view, chat)), selectedId: selectionAfter(store, list, before) };
-  pruneChats(store, chats);
+  let rows = latestSummaries(store, list, loaded);
+  if (rows === undefined) {
+    list = await readServedList(store, signal);
+    signal.throwIfAborted();
+    rows = latestSummaries(store, list, loaded);
+    if (rows === undefined) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
+  store.view = { ...list, chats: rows, selectedId: selectionAfter(store, list, before) };
+  pruneChats(store, list.chats);
   rememberSummaries(store);
   for (const conversation of loaded) {
-    const row = chats.find(chat => chat.id === conversation.id);
+    const row = list.chats.find(chat => chat.id === conversation.id);
     if (observe(store, conversation, started) && conversations.get(conversation.id) === conversation
       && row !== undefined && store.view.chats.includes(row)) {
       rememberDetail(store, row, conversation, { started });

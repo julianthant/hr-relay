@@ -50,6 +50,15 @@ function currentChatOf(model: ReturnType<typeof useShellChats>[0]) {
   return model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
 }
 
+function historyPendingOf({ readOnlyReason, pending, blocked, store }: ShellHistory): boolean {
+  return readOnlyReason !== undefined || pending || blocked || store === undefined;
+}
+
+function editSurfaceOf(hidden: boolean, writable: boolean, list: boolean, tab: string): string | undefined {
+  if (hidden || !writable) return undefined;
+  return list ? tab : "panel";
+}
+
 function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void): void {
   leave();
   if (runAside?.active) {
@@ -76,8 +85,8 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
     [panel, model.currentId, list, afterCommit]);
   const writable = history.readOnlyReason === undefined;
-  const [editor, edit, announcement, setAnnouncement] = useChatEditing(model, hidden || !writable ? undefined : list ? filter[0] : "panel");
-  const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
+  const [editor, edit, announcement, setAnnouncement] = useChatEditing(model, editSurfaceOf(hidden, writable, list, filter[0]));
+  const historyPending = historyPendingOf(history);
   const served = historyPending ? { ...controller, canCompose: false } : controller;
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;

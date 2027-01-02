@@ -116,7 +116,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
   const whileChosen = (chosen = store.signal) => AbortSignal.any([store.signal, chosen]);
   const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
-    source: 'local', prepareEdit: consent.prepareEdit,
+    source: 'local', prepareEdit: (chat, automatic) => consent.prepareEdit(chat, automatic),
     read: () => {
       const now = systemClock.nowMs();
       return store.view.chats.filter(({ id, expiresAt }) => id === selectedId() || Date.parse(expiresAt) > now).map(chat => {

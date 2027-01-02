@@ -3,12 +3,49 @@ import type { DraftEntry } from './assistant-history-drafts.js';
 import type { HistoryStore } from './assistant-history-store.js';
 
 type Summary = AssistantHistoryView['chats'][number];
+type DraftText = Pick<AssistantM1ConversationWire, 'draft' | 'composer'>;
 export type ShownEdit = Readonly<{ row: Summary; detail?: AssistantM1ConversationWire; turn?: AssistantM1ConversationWire }>;
+export type EditScope = Readonly<{
+  selected: string | null;
+  original: Summary;
+  fresh: Summary;
+  draft: DraftEntry | undefined;
+  latest: DraftEntry['latest'] | undefined;
+  cached: AssistantM1ConversationWire | undefined;
+  shown: ShownEdit | undefined;
+}>;
+
+export const summaryOf = (store: HistoryStore, id: string) => store.view.chats.find(row => row.id === id);
+
+export const isUnsettled = (draft: DraftEntry | undefined) => draft?.state === 'saving' || draft?.state === 'failed';
+
+const hasText = (text: DraftText | undefined, wanted: DraftText) => text?.draft === wanted.draft && text.composer === wanted.composer;
+
+export function draftUnchanged(store: HistoryStore, id: string, draft: DraftEntry | undefined, latest: EditScope['latest']): boolean {
+  return store.drafts.get(id) === draft && draft?.latest === latest;
+}
+
+export function expectedRevision(original: Summary, shown: ShownEdit | undefined, cached: AssistantM1ConversationWire | undefined): number {
+  const reviewed = shown?.turn?.revision ?? shown?.detail?.revision ?? original.revision;
+  return Math.max(original.revision, reviewed, cached?.title === original.title ? cached.revision : 0);
+}
+
+export function scopeHolds(store: HistoryStore, { selected, original, fresh, draft, latest, cached, shown }: EditScope): boolean {
+  const id = original.id, token = summaryOf(store, id)?.editToken, detail = store.conversations.get(id);
+  return store.view.selectedId === selected && (token === original.editToken || token === fresh.editToken)
+    && store.shownEdits.get(id) === shown && draftUnchanged(store, id, draft, latest) && draft?.state !== 'saving'
+    && (latest === undefined || hasText(cached, latest)) && (cached === detail || sameConversation(cached, detail));
+}
+
+export function isReviewedChange(reviewed: ShownEdit, { fresh, cached }: EditScope, detail: AssistantM1ConversationWire): boolean {
+  return matchesSummary(fresh, detail) && canAdvance(reviewed, fresh, detail)
+    && (cached?.revision !== fresh.revision || sameConversation(cached, detail));
+}
 
 export function withAcknowledgedDraft(shown: ShownEdit, draft: DraftEntry | undefined, revision: number): ShownEdit {
   const saved = draft?.state === 'saved' ? draft.acknowledged : undefined;
   if (shown.detail === undefined || saved === undefined || saved.revision < shown.row.revision || saved.revision > revision) return shown;
-  if (shown.detail.draft === saved.draft && shown.detail.composer === saved.composer) return shown;
+  if (hasText(shown.detail, saved)) return shown;
   return { row: shown.row, detail: { ...shown.detail, draft: saved.draft, composer: saved.composer } };
 }
 
@@ -17,10 +54,15 @@ export function matchesSummary(row: Summary | undefined, detail: AssistantM1Conv
 }
 
 function sameContent(before: AssistantM1ConversationWire | undefined, after: AssistantM1ConversationWire): boolean {
-  return (before?.draft ?? '') === after.draft && (before?.composer ?? '') === after.composer
-    && (before?.importTotal ?? 0) === after.importTotal && (before?.importNotice ?? null) === after.importNotice
-    && (before === undefined ? emptyQueue(after.turnQueue) : JSON.stringify(before.turnQueue) === JSON.stringify(after.turnQueue))
-    && JSON.stringify(before?.messages ?? []) === JSON.stringify(after.messages);
+  if (before === undefined) return isBlank(after);
+  return hasText(before, after) && before.importTotal === after.importTotal && before.importNotice === after.importNotice
+    && JSON.stringify(before.turnQueue) === JSON.stringify(after.turnQueue)
+    && JSON.stringify(before.messages) === JSON.stringify(after.messages);
+}
+
+function isBlank(view: AssistantM1ConversationWire): boolean {
+  return hasText({ draft: '', composer: '' }, view) && view.importTotal === 0 && view.importNotice === null
+    && emptyQueue(view.turnQueue) && view.messages.length === 0;
 }
 
 function emptyQueue(queue: AssistantM1ConversationWire['turnQueue']): boolean {
@@ -50,7 +92,7 @@ function extendsLocalTranscript(
 }
 
 function hasKnownText(before: AssistantM1ConversationWire, draft: DraftEntry | undefined, view: AssistantM1ConversationWire): boolean {
-  return [before, draft?.previous, draft?.latest].some(text => text?.draft === view.draft && text.composer === view.composer);
+  return [before, draft?.previous, draft?.latest].some(text => hasText(text, view));
 }
 
 export function rememberTurn(store: HistoryStore, view: AssistantM1ConversationWire, local: LocalMessages): void {
@@ -91,21 +133,25 @@ export function rememberDetail(
 ): void {
   if (!matchesSummary(row, detail) || started < (store.detailVersions.get(row.id) ?? 0)) return;
   const prior = store.shownEdits.get(row.id), draft = store.drafts.get(row.id);
-  if (draft?.state === 'saving' || draft?.state === 'failed') return;
+  if (isUnsettled(draft)) return;
   if (prior?.row.editToken === row.editToken) {
     if (prior.detail === undefined && matchesSummary(prior.row, detail)) store.shownEdits.set(row.id, { row: prior.row, detail });
     return;
   }
-  const firstSelection = selected === true && prior?.detail === undefined && draft === undefined;
-  if (prior !== undefined) {
-    const turn = prior.turn;
-    const displayed = turn !== undefined && turn.revision < row.revision ? { row: prior.row, detail: turn } : prior;
-    if (!canAdvance(withAcknowledgedDraft(displayed, draft, row.revision), row, detail, firstSelection)) return;
-  }
+  if (prior !== undefined && !canReplace(prior, draft, { row, detail }, selected === true)) return;
   store.shownEdits.set(row.id, { row, detail });
 }
 
-export function canAdvance(prior: ShownEdit, row: Summary, detail: AssistantM1ConversationWire, firstSelection = false): boolean {
+function canReplace(
+  prior: ShownEdit, draft: DraftEntry | undefined, { row, detail }: Required<Pick<ShownEdit, 'row' | 'detail'>>, selected: boolean,
+): boolean {
+  const turn = prior.turn;
+  const displayed = turn !== undefined && turn.revision < row.revision ? { row: prior.row, detail: turn } : prior;
+  const firstSelection = selected && prior.detail === undefined && draft === undefined;
+  return canAdvance(withAcknowledgedDraft(displayed, draft, row.revision), row, detail, firstSelection);
+}
+
+function canAdvance(prior: ShownEdit, row: Summary, detail: AssistantM1ConversationWire, firstSelection = false): boolean {
   return prior.row.createdAt === row.createdAt && prior.row.expiresAt === row.expiresAt
     && row.revision > prior.row.revision && (firstSelection || sameContent(prior.detail, detail));
 }

@@ -48,6 +48,7 @@ async function settleShell(): Promise<void> {
   });
 }
 
+type HistoryServer = ReturnType<typeof assistantHistoryServer>;
 type ShellOptions = Readonly<{
   sample?: boolean;
   answerSend?: boolean;
@@ -70,41 +71,50 @@ function answerQueued(server: ReturnType<typeof assistantHistoryServer>, { reque
   }, now()));
 }
 
+async function writeHistory(server: HistoryServer, body: RequestInit["body"], options?: ShellOptions): Promise<Response> {
+  assert.ok(typeof body === "string");
+  const operation = AssistantHistoryOperationSchema.parse(JSON.parse(body));
+  const write = async () => Response.json(await server.client.assistantHistoryWrite(operation));
+  if ((operation.operation === "rename" || operation.operation === "clear") && options?.editReceipt) {
+    return options.editReceipt(operation, await write());
+  }
+  return operation.operation === "draft" && options?.draft ? options.draft(operation, write) : write();
+}
+
+function changeTurn(server: HistoryServer, body: RequestInit["body"], options?: ShellOptions): Response {
+  assert.ok(typeof body === "string");
+  const operation = AssistantTurnOperationSchema.parse(JSON.parse(body));
+  if (operation.operation === "enqueue" && (options?.answerSend || options?.title === "New chat")) {
+    const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
+    assert.equal(server.repository.changeQueue(operation, server.now(), preference), true);
+    answerQueued(server, operation);
+  } else {
+    assert.equal(operation.operation, "edit");
+    assert.equal(server.repository.changeQueue(operation, server.now()), true);
+  }
+  return Response.json({ state: "updated" });
+}
+
+async function readConversation(server: HistoryServer, id: string, options?: ShellOptions): Promise<Response> {
+  const response = Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
+  return options?.detail ? options.detail(id, response) : response;
+}
+
 function historyClient(
-  server: ReturnType<typeof assistantHistoryServer>, app: ReturnType<typeof createFixtureBff>["app"],
+  server: HistoryServer, app: ReturnType<typeof createFixtureBff>["app"],
   opened: Promise<void>, options?: ShellOptions,
 ) {
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/api/v1/assistant/", "");
-    if (path === "history" && init?.method === "POST") {
-      assert.ok(typeof init.body === "string");
-      const operation = AssistantHistoryOperationSchema.parse(JSON.parse(init.body));
-      const write = async () => Response.json(await server.client.assistantHistoryWrite(operation));
-      if ((operation.operation === "rename" || operation.operation === "clear") && options?.editReceipt) {
-        return options.editReceipt(operation, await write());
-      }
-      return operation.operation === "draft" && options?.draft ? options.draft(operation, write) : write();
-    }
-    if (path === "turns" && init?.method === "POST") {
-      assert.ok(typeof init.body === "string");
-      const operation = AssistantTurnOperationSchema.parse(JSON.parse(init.body));
-      if (operation.operation === "enqueue" && (options?.answerSend || options?.title === "New chat")) {
-        const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
-        assert.equal(server.repository.changeQueue(operation, server.now(), preference), true);
-        answerQueued(server, operation);
-      } else {
-        assert.equal(operation.operation, "edit");
-        assert.equal(server.repository.changeQueue(operation, server.now()), true);
-      }
-      return Response.json({ state: "updated" });
+    if (init?.method === "POST") {
+      if (path === "history") return writeHistory(server, init.body, options);
+      if (path === "turns") return changeTurn(server, init.body, options);
     }
     if ((init?.method ?? "GET") !== "GET" || path.startsWith("/")) return app.request(url, init);
     await opened;
     if (path === "history") return Response.json(await server.client.assistantHistory());
     const id = path.split("/")[1];
-    if (id === undefined) return app.request(url, init);
-    const response = Response.json({ ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) });
-    return options?.detail ? options.detail(id, response) : response;
+    return id === undefined ? app.request(url, init) : readConversation(server, id, options);
   } });
 }
 

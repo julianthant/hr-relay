@@ -352,7 +352,8 @@ it('keeps a newer title and choice that arrive while a reload waits for a conver
   const { server } = world(), { client } = server, other = randomUUID(), open = randomUUID();
   for (const conversationId of [other, open]) await client.assistantHistoryWrite({ operation: 'create', conversationId, title: 'New chat' });
   const assistantConversation = vi.fn(client.assistantConversation.bind(client));
-  const store = createHistoryStore({ ...client, assistantConversation }, server.profileId, new AbortController().signal);
+  const assistantHistory = vi.fn(client.assistantHistory.bind(client));
+  const store = createHistoryStore({ ...client, assistantConversation, assistantHistory }, server.profileId, new AbortController().signal);
   await reload(store);
   const rename = async (title: string) => {
     await client.assistantHistoryWrite({ operation: 'rename', conversationId: open, ...await editEvidence(client, open), title });
@@ -360,6 +361,7 @@ it('keeps a newer title and choice that arrive while a reload waits for a conver
   };
   const older = await rename('Older title'), arrival = Promise.withResolvers<typeof older>();
   assistantConversation.mockClear();
+  assistantHistory.mockClear();
   assistantConversation.mockReturnValueOnce(arrival.promise);
   const reloading = reload(store);
   await vi.waitFor(() => assert.equal(assistantConversation.mock.calls.length, 1));
@@ -370,6 +372,10 @@ it('keeps a newer title and choice that arrive while a reload waits for a conver
   assert.equal(store.conversations.get(open)?.title, 'Newest title');
   assert.equal(store.view.chats.find(chat => chat.id === open)?.title, 'Newest title');
   assert.equal(store.view.selectedId, other);
+  assert.equal(assistantHistory.mock.calls.length, 2);
+  assert.equal(assistantConversation.mock.calls.length, 1);
+  const served = await client.assistantHistory();
+  assert.deepEqual(store.view.chats.find(chat => chat.id === open), served.chats.find(chat => chat.id === open));
 });
 
 it('saves the new composer and controller text together on the first edit', async () => {

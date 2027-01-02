@@ -9,7 +9,7 @@ export interface HubChat {
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
-  prepareEdit?(chat: HubChat, automatic?: boolean): Promise<AssistantEditPrecondition>;
+  prepareEdit?(this: void, chat: HubChat, automatic?: boolean): Promise<AssistantEditPrecondition>;
   rename(id: string, title: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   remove(id: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   create(signal?: AbortSignal): Promise<HubChat>;
