@@ -17,7 +17,7 @@ describe("development task push", () => {
     const prefixes = ["task", "feat", "fix", "chore", "ci", "docs", "refactor", "perf", "test", "deps", "revert", "dependabot"];
     expect(development.split("\npermissions:\n")[0]).toContain("on:\n  push:\n    branches: [" + prefixes.map(prefix => "'" + prefix + "/**'").join(", ") + "]");
     expect(development).not.toMatch(/pull_request:|schedule:|workflow_dispatch:|ci-runners|workflow_call:|inputs\.kind|uses: \.\/\.github\/workflows\//u);
-    expect(jobNames(development)).toEqual(["changes", "docs", "checks", "red-on-base", "ubuntu", "smoke", "mac-package", "mac-update-pair", "windows", "development"]);
+    expect(jobNames(development)).toEqual(["changes", "docs", "checks", "red-on-base", "ubuntu", "smoke", "mac-package", "mac-update-pair", "windows", "windows-setup", "development"]);
     const workflows = readdirSync(new URL("../../../.github/workflows/", import.meta.url)).filter(file => file.endsWith(".yml"));
     const gates = workflows.flatMap(file => {
       const source = load(file.slice(0, -4));
@@ -26,7 +26,7 @@ describe("development task push", () => {
     expect(gates).toEqual(["development.yml"]);
     const gate = job(development, "development");
     expect(gate).toContain("name: development");
-    expect(gate).toContain("needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows]");
+    expect(gate).toContain("needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows, windows-setup]");
     expect(gate).toContain("if: ${{ !cancelled() }}");
     expect(gate).toContain('scripts/test/ci-plan.ts verify "$PLAN" "$RESULTS"');
     expect(gate).toContain("RESULTS: ${{ toJSON(needs) }}");
@@ -40,7 +40,7 @@ describe("development task push", () => {
   });
 
   it("runs Ubuntu alongside checks and requires checks before extra proofs", () => {
-    for (const name of ["red-on-base", "smoke", "windows", "mac-package", "mac-update-pair"]) {
+    for (const name of ["red-on-base", "smoke", "windows", "windows-setup", "mac-package", "mac-update-pair"]) {
       const body = job(development, name);
       expect(body).toContain("needs: [changes, checks]");
       expect(body.match(/^ {4}if: (.+)$/mu)?.[1]).not.toMatch(/always\(|cancelled\(|failure\(/u);
@@ -158,7 +158,7 @@ describe("development task push", () => {
 
   it.each([true, false])("selects exactly the fast jobs for markdown=%s", markdown => {
     const plan = selectUsingAdapter("fast", "push", { head: "docs/guide" }, { ...filters, shared: markdown ? "false" : "true" });
-    const needs = { changes: { outputs: { plan: JSON.stringify(plan), changed: "false", windows: "false" } } };
+    const needs = { changes: { outputs: { plan: JSON.stringify(plan), changed: "false", windows: "false", windows_setup: "false" } } };
     const started = jobNames(development).filter(name => {
       const condition = job(development, name).match(/^ {4}if: (.+)$/mu)?.[1];
       return !condition || expression(condition, needs, { event_name: "push", ref_name: "docs/guide" }, "fast");
@@ -366,7 +366,7 @@ describe("local CI actions", () => {
     ["production", "setup-node", "changes lint static privacy ubuntu macos coverage unit-proofs perf smoke unit"],
     ["production", "browser-environment", "ubuntu macos perf smoke"],
     ["production", "test-shard", "ubuntu macos"],
-    ["development", "setup-node", "changes docs checks red-on-base ubuntu smoke mac-package mac-update-pair windows development"],
+    ["development", "setup-node", "changes docs checks red-on-base ubuntu smoke mac-package mac-update-pair windows windows-setup development"],
     ["development", "browser-environment", "ubuntu smoke"],
     ["development", "test-shard", "ubuntu"],
     ["release", "setup-node", "package"],

@@ -86,7 +86,7 @@ byte counts.
 
 `npm run app:package:win` packages these resources with the pinned Electron version. The
 one-click NSIS target keeps `app`, `node` and `relay` together in the resources directory.
-Only the hosted Windows job on Development task pushes permits an unsigned build. Publishing
+Only the hosted `windows-setup` job on Development task pushes permits an unsigned build. Publishing
 is disabled. The native Setup proof builds into `dist/windows-package/` on a disposable
 hosted runner. It checks the manifest, installs silently as a new standard user,
 checks per-user registration and starts the installed app to verify the backend and workspace.
@@ -342,9 +342,12 @@ Staging and Production keep the four files in their architecture shards.
 
 On Task pushes, the [Development workflow](../../.github/workflows/development.yml) compares the merged
 Windows inputs with the development commit pinned by the plan job. Changes to the launcher,
-storage, native picker, Windows fixtures or runner inputs select one Windows job. It runs the registered `.windows-native.integration.test.ts` files from
-`NATIVE_FILES` and `SERIAL_FILES` one at a time. Selection fails if a listed Windows proof has no
-registration or a registered proof is missing from Vitest. The gate requires success for matching
+storage, native picker, Windows fixtures or runner inputs select the `windows` job. It runs the
+registered Windows native and serial proofs one at a time except for the Setup proof.
+Changes to Windows packaging inputs or its proof select `windows-setup` separately. That job
+runs only the Setup proof and retains the unsigned executable for three days.
+Selection fails if a listed Windows proof has no registration or a registered proof is missing
+from Vitest. The gate checks each job against its own filter and requires success for matching
 changes and a skipped job otherwise.
 
 A full staging run uses three Ubuntu unit shards, two architecture shards and thirty integration shards, plus lint, static, privacy, perf and smoke. Ubuntu unit and integration use three workers. macOS native unit and integration use two. Serial and storage use one. Ubuntu jobs other than unit put test temp on tmpfs and have 20-minute

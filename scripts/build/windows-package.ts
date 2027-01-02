@@ -9,7 +9,7 @@ import { prepareWindowsRuntime } from "./windows-runtime.js";
 const output = resolve(import.meta.dirname, "../../dist/windows-package");
 const setup = `Relay-${project.version}-win-x64-Setup.exe`;
 const proof = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted"
-  && process.env.GITHUB_JOB === "windows"
+  && process.env.GITHUB_JOB === "windows-setup"
   && process.env.GITHUB_EVENT_NAME === "push" && process.env.GITHUB_REF?.startsWith("refs/heads/task/") === true
   && process.env.GITHUB_WORKFLOW_REF === `julianthant/hr-relay/.github/workflows/development.yml@${process.env.GITHUB_REF}`;
 

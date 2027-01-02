@@ -31,6 +31,13 @@ it("selects the macOS package proof only for packaging paths on task pushes", ()
   }
 });
 
+const macOnly = [
+  "scripts/build/mac-package.ts", "scripts/build/mac-update-pair.ts", "electron/update/mac-updater.ts",
+  "electron/update/mac-installer.ts", "electron/release/release-signing.ts", "tests/electron/mac-package-proof.mjs",
+  "tests/electron/update/mac-updater.test.ts", "src/dashboard/surfaces/shell/mac-window.tsx",
+  "src/dashboard/surfaces/shell/baton-app-icon-macos.svg", "tests/backend/storage/private-path.macos-native.integration.test.ts",
+];
+
 it("runs Windows proofs only for Windows inputs on task pushes", () => {
   const paths = job(workflow, "changes");
   expect(paths).toContain("windows: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows }}");
@@ -53,25 +60,60 @@ it("runs Windows proofs only for Windows inputs on task pushes", () => {
     "src/backend/transports/http/native-path-picker.ts", "tests/scripts/dev/relay.windows-native.integration.test.ts",
     "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts", "scripts/test/ci-files.ts",
     ".github/workflows/development.yml"]) expect(starts(file), file).toBe(true);
-  for (const file of ["README.md", "src/dashboard/app/main.tsx", "scripts/build/mac-package.ts",
-    "tests/backend/storage/private-path.macos-native.integration.test.ts"]) expect(starts(file), file).toBe(false);
+  for (const file of ["README.md", "src/dashboard/app/main.tsx", ...macOnly]) expect(starts(file), file).toBe(false);
+});
+
+it("runs only the Setup proof on task pushes that change Windows packaging inputs", () => {
+  const paths = job(workflow, "changes");
+  expect(paths).toContain("windows_setup: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows_setup }}");
+  const filter = paths.match(/^ {12}windows_setup:\n((?: {14}- '[^'\n]+'\n)+)/mu)?.[1];
+  assert.ok(filter);
+  const patterns = [...filter.matchAll(/- '([^']+)'/gu)].map(([, pattern]) => pattern);
+  const setup = job(workflow, "windows-setup", false);
+  expect(setup).toContain("if: needs.changes.outputs.windows_setup == 'true'");
+  expect(setup).toContain("runs-on: windows-latest");
+  expect(setup).toContain("timeout-minutes: 30");
+  expect(setup.match(/^ {4}permissions:\n((?: {6}[^\n]+\n)+)/mu)?.[1]).toBe("      contents: read\n");
+  expect(setup).not.toMatch(/secrets\.|secrets\[|gh release/u);
+  expect(setup).toContain("persist-credentials: false");
+  expect(setup).toContain("- *task-merge");
+  expect(setup).toContain("scripts/test/ci-run.sh integration windows-setup 1/1 --maxWorkers=1 --no-file-parallelism");
+  expect(setup).toContain("uses: actions/upload-artifact@v7");
+  expect(setup).toContain("name: relay-windows-x64-unsigned-proof");
+  expect(setup).toContain("path: dist/windows-package/Relay-*-win-x64-Setup.exe");
+  expect(setup).toContain("retention-days: 3");
+  expect(setup).toContain("compression-level: 0");
+  expect(setup).toContain("if-no-files-found: error");
+  const starts = (file: string) => patterns.some(pattern => matchesGlob(file, pattern));
+  for (const file of ["electron/main.ts", "electron/electron-builder.json", "scripts/build/windows-package.ts",
+    "scripts/build/windows-runtime.ts", "scripts/build/package-runtime.ts", "scripts/ci/npm-command.ts",
+    "fast-duo/src/service.js", "fast-duo/relay-manifest.json", "src/dashboard/app/main.tsx", "src/backend/app/host/backend-entry.ts",
+    "tests/support/helpers/owned-child.ts", "tests/support/helpers/windows-package.ps1",
+    "tests/scripts/build/windows-package.windows-native.integration.test.ts", ".github/workflows/development.yml",
+    ".node-version", "package.json", "package-lock.json"]) expect(starts(file), file).toBe(true);
+  for (const file of [...macOnly, "README.md", "relay.cmd", "fast-duo/test/service.test.mjs"]) expect(starts(file), file).toBe(false);
 });
 
 it.each([
   ["true", "success", 0], ["false", "skipped", 0], ["true", "skipped", 1], ["true", "failure", 1],
   ["true", "cancelled", 1], ["true", "", 1], ["false", "success", 1], ["", "skipped", 1],
 ] as const)("checks Windows filter %s and proof %s", (changed, result, status) => {
-  const step = job(workflow, "development").split("      - name: Require the Windows proof\n")[1];
-  assert.ok(step);
-  expect(step).toContain("WINDOWS_CHANGED: ${{ needs.changes.outputs.windows }}");
-  expect(step).toContain("WINDOWS_RESULT: ${{ needs.windows.result }}");
-  const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
-  assert.ok(script);
-  const execution = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
-    env: { ...process.env, WINDOWS_CHANGED: changed, WINDOWS_RESULT: result }, encoding: "utf8",
-  });
-  expect(execution.error).toBeUndefined();
-  expect(execution.status, execution.stderr).toBe(status);
+  for (const [title, prefix, output, runner] of [
+    ["Windows", "WINDOWS", "windows", "windows"],
+    ["Windows Setup", "WINDOWS_SETUP", "windows_setup", "windows-setup"],
+  ]) {
+    const step = job(workflow, "development").split(`      - name: Require the ${title} proof\n`)[1];
+    assert.ok(step);
+    expect(step).toContain(prefix + "_CHANGED: ${{ needs.changes.outputs." + output + " }}");
+    expect(step).toContain(prefix + "_RESULT: ${{ needs." + runner + ".result }}");
+    const script = step.match(/^ {8}run: \|\n((?: {10}[^\n]*\n)+)/mu)?.[1];
+    assert.ok(script);
+    const execution = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+      env: { ...process.env, [prefix + "_CHANGED"]: changed, [prefix + "_RESULT"]: result }, encoding: "utf8",
+    });
+    expect(execution.error).toBeUndefined();
+    expect(execution.status, execution.stderr).toBe(status);
+  }
 });
 
 it("uploads one arm64 update pair built on a native macOS runner", () => {

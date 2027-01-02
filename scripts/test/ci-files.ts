@@ -3,6 +3,8 @@ import { isAbsolute, join, relative } from "node:path";
 import { z } from "zod";
 import { isDirectExecution } from "./scope-files.js";
 
+const WINDOWS_SETUP = "tests/scripts/build/windows-package.windows-native.integration.test.ts";
+
 export const NATIVE_FILES: readonly string[] = [
   "tests/electron/forced-stop.integration.test.ts",
   "tests/electron/main.integration.test.ts",
@@ -18,7 +20,7 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
   "tests/scripts/build/windows-browser.windows-native.integration.test.ts",
   "tests/electron/forced-stop.windows-native.integration.test.ts",
-  "tests/scripts/build/windows-package.windows-native.integration.test.ts",
+  WINDOWS_SETUP,
   "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
   "tests/scripts/dev/relay.windows-native.integration.test.ts",
   "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",
@@ -129,7 +131,7 @@ const linuxNativeBackendFiles: readonly string[] = [
 export const LINUX_NATIVE_FILES: readonly string[] = [...linuxNativeBackendFiles, "tests/electron/forced-stop.integration.test.ts"];
 
 const ciProjectSchema = z.enum(["unit", "integration", "architecture"]);
-const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage", "windows"]);
+const ciRunnerSchema = z.enum(["ubuntu", "native", "serial", "storage", "windows", "windows-setup"]);
 export type CiProject = z.infer<typeof ciProjectSchema>;
 export type CiRunner = z.infer<typeof ciRunnerSchema>;
 export type CiDurations = Readonly<Record<string, number>>;
@@ -154,14 +156,15 @@ export function balance(files: readonly string[], jobs: number, weight: (file: s
   return bins.map(bin => bin.files.sort());
 }
 
-function windowsFiles(listed: string[], native: string[], project: CiProject, jobs: number): string[] {
+function windowsFiles(listed: string[], native: string[], project: CiProject, jobs: number, runner: "windows" | "windows-setup"): string[] {
   if (project !== "integration" || jobs !== 1) throw new Error("Windows proofs require one integration job.");
   const files = listed.filter(file => file.endsWith(".windows-native.integration.test.ts"));
   for (const file of files) {
     if (!native.includes(file)) throw new Error(`No eligible Windows runner for ${file}`);
   }
-  if (!files.length) throw new Error("No Windows native proofs listed.");
-  return files;
+  const selected = files.filter(file => runner === "windows-setup" ? file === WINDOWS_SETUP : file !== WINDOWS_SETUP);
+  if (!selected.length) throw new Error("No Windows native proofs listed.");
+  return selected;
 }
 
 type CiSlice = Readonly<{ job: number; jobs: number; durations: CiDurations }>;
@@ -174,7 +177,7 @@ export function selectCiFiles(listing: readonly string[], project: CiProject, ru
   const native = [...NATIVE_FILES, ...SERIAL_FILES];
   const missing = native.filter(file => projectOf(file) === project && !listed.includes(file));
   if (missing.length > 0) throw new Error(`CI file lists name files Vitest does not list: ${missing.join(", ")}`);
-  if (runner === "windows") return windowsFiles(listed, native, project, jobs);
+  if (runner === "windows" || runner === "windows-setup") return windowsFiles(listed, native, project, jobs, runner);
   const known = Object.values(durations).filter(seconds => seconds > 0).sort((a, b) => a - b);
   const seconds = (file: string) => Math.max(0.1, durations[file] ?? known[Math.floor(known.length / 2)] ?? 1);
   if (runner === "ubuntu") return balance(listed.filter(file => !native.includes(file) || LINUX_NATIVE_FILES.includes(file)), jobs, seconds)[job - 1];

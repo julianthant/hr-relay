@@ -55,6 +55,9 @@ describe("CI file selection", () => {
 
   it("selects the Windows native and serial proofs together on Windows", () => {
     const listed = integration.map(file => file.replaceAll("/", "\\"));
+    expect(selectCiFiles(listed, "integration", "windows-setup", { job: 1, jobs: 1, durations })).toEqual([
+      "tests/scripts/build/windows-package.windows-native.integration.test.ts",
+    ]);
     expect(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort()).toEqual([
       "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
       "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
@@ -68,7 +71,6 @@ describe("CI file selection", () => {
       "tests/electron/backend-launch.windows-native.integration.test.ts",
       "tests/electron/forced-stop.windows-native.integration.test.ts",
       "tests/scripts/build/windows-browser.windows-native.integration.test.ts",
-      "tests/scripts/build/windows-package.windows-native.integration.test.ts",
       "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
       "tests/scripts/dev/relay.windows-native.integration.test.ts",
       "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",

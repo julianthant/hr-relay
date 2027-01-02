@@ -236,7 +236,7 @@ describe("separate event and admitted proof workflows", () => {
     for (const checks of [development, staging, production]) expect(checks.match(/- &test-settings\n {8}name: Load the test settings\n {8}shell: bash\n {8}run: (.+)\n/u)?.[1]).toBe(loader);
     expect(job(staging, "static")).toContain(loader);
     const loads = [
-      ...["checks", "red-on-base", "ubuntu", "smoke"].map(name => [name, job(development, name), "test-settings"] as const),
+      ...["checks", "red-on-base", "ubuntu", "smoke", "windows-setup"].map(name => [name, job(development, name), "test-settings"] as const),
       ...["static", "ubuntu", "perf", "smoke"].map(name => [name, job(staging, name), "test-settings"] as const),
       ...["static", "ubuntu", "macos", "perf", "smoke"].map(name => [name, job(production, name), "test-settings"] as const),
       ["windows", job(development, "windows"), loader] as const,
