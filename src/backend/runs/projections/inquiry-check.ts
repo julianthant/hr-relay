@@ -1,0 +1,22 @@
+import { z } from "zod";
+import type { RunRecord } from "../../../models/run/record.js";
+import type { RunResultRecord } from "../../../models/run/result.js";
+import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
+import { InquiryProofSchema } from "../../../models/systems/servicenow/inquiry.js";
+import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
+
+const checkedResult = z.strictObject({ disposition: z.enum(["committed", "already-present"]), proof: InquiryProofSchema });
+
+export function inquiryCheck(run: RunRecord, receipt: RunEvidenceReceipt | undefined, read: () => RunResultRecord | undefined) {
+  const { envelope, completion } = run;
+  if (envelope.workflow !== "oath-upload" || envelope.dryRun || completion?.kind !== "done" || hasProtectedTransactionInput(run)
+    || !receipt?.actions.some(action => action.taskId === "servicenow/submit-inquiry" && action.proved?.proofSource === "operator-attestation")) return;
+  const result = read();
+  if (result === undefined) return;
+  if (result.runId !== envelope.runId || result.workflowId !== envelope.workflow || result.attempt !== envelope.attempt
+    || result.contractFingerprint !== envelope.contractFingerprint || result.resultDigest !== completion.resultDigest
+    || receipt.runId !== envelope.runId || receipt.attempt !== envelope.attempt || receipt.traceId !== envelope.traceId
+    || receipt.descriptorFingerprint !== envelope.contractFingerprint) throw new Error("OATH_INQUIRY_UNPROVED");
+  const { proof } = checkedResult.parse(result.result.value);
+  return { label: `Checked by staff · ${proof.ticketNumber} · ${proof.checkedBy} · ${proof.checkedAt}`, at: proof.checkedAt };
+}

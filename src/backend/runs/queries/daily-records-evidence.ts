@@ -1,3 +1,4 @@
+import { inquiryCheck } from "../projections/inquiry-check.js";
 import type { DailyRecord } from "../../../models/dashboard/daily-records.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { readRunPreviewResult, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
@@ -127,7 +128,9 @@ export function dailyRecordRows(run: RunRecord, evidence: Evidence): DailyRecord
   const outcome = lifecycle === "completed" && receipt?.result === "partial" ? "unknown" : lifecycle;
   const { records } = evidence;
   const declaration = records.of(run.envelope.workflow);
-  const actions = recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
+  const checked = inquiryCheck(run, receipt, () => evidence.result);
+  const actions: ActionFact[] = checked !== undefined ? [{ suffix: "staff-check", outcome: "checked-by-staff",
+    action: { system: "servicenow", completion: "upload-verify", at: checked.at, staffCheck: checked.label } }] : recordActions(receipt, outcome, { run, uploads: { own: declaration?.upload, declared: records.uploads } });
   const subject = dailyRecordSubject(run, admittedResult(run, evidence.result), evidence.checkpoints, evidence);
   const base = { workflowId: evidence.workflow, day: evidence.day, runId, itemId, attempt,
     parentRunId: parent?.runId ?? null, ...(retryOf === undefined ? {} : { retryOfRunId: retryOf }),

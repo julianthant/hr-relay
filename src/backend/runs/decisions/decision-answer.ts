@@ -58,12 +58,16 @@ function answeredWrite(repositories: SavedDecisionReads, intent: Extract<WriteIn
   if (publication === undefined) throw new Error("SAVE_DECISION_PUBLICATION_MISSING");
   const event = timelineEvents.get(publication.timeline.eventId, intent.runId);
   if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
-  const { title, option } = savedDecisionText(taskId, exact);
+  const staff = taskId === "servicenow/submit-inquiry" && command.reason?.startsWith("Checked by staff · ") ? command.reason : undefined;
+  const { title, option } = staff === undefined ? savedDecisionText(taskId, exact) : {
+    title: "ServiceNow ticket and PDF", option: { id: "saved", label: staff, hint: audit.completedAt,
+      send: { via: "command", family: "run", type: "recheck-write" } } as const,
+  };
   const decision: RunDecisionWire = {
     type: audit.writeResolution.parkedCode === "unknown" ? "write-unknown" : "write-parked",
     title,
     options: [option],
-    answer: decisionAnswerer(commands, operatorName)(command.commandId, option, resolution.resolvedAt),
+    answer: decisionAnswerer(commands, operatorName)(command.commandId, option, staff === undefined ? resolution.resolvedAt : audit.completedAt),
   };
   return [{ id: publication.timeline.eventId, order: event.cursor, decision }];
 }

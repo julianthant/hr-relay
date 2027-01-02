@@ -1,3 +1,4 @@
+import { inquiryCheck } from "../inquiry-check.js";
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
 import { DAMAGED_ENDING, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
@@ -258,9 +259,11 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+function cardLine({ lifecycle, envelope }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
   if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
+  if (envelope.workflow === "oath-upload" && lifecycle.state === "parked-write") return "Check the ticket and PDF in ServiceNow";
+  if (envelope.workflow === "oath-upload" && failure?.code === "RUN_READ_BACK_FAILED") return "File the ServiceNow inquiry by hand";
   if (lifecycle.state === "parked-write") return "Confirm the save";
   if (lifecycle.state === "parked-gate") {
     return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
@@ -299,7 +302,8 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = damageCardLine(row.damageMessage) ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
+  const check = inquiryCheck(run, receipt?.value, () => input.deps.authority.readRunResult?.(run.envelope.runId));
+  const line = damageCardLine(row.damageMessage) ?? check?.label ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
   return {
     title: read.title(run, receipt),
     displayName,

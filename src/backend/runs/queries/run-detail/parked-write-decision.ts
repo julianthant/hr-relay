@@ -14,13 +14,21 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
 }
 
 export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
-  message?: string; cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
+  fileName?: string; message?: string; cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
     : [{ id, send: { via: "action" as const, actionKey: action.key }, ...text, ...(input === undefined ? {} : { input }),
       ...(action.kind === "command" && action.confirm !== undefined ? { confirm: action.confirm } : {}) }];
   const saved = actions.find(action => action.key === SAVED_ANSWER_KEY);
+  if (parked.taskId === "servicenow/submit-inquiry") {
+    return projectDecision(parked.parkedCode === "unknown" ? "write-unknown" : "write-parked", [
+      ...sending("saved", saved, { label: "The ticket and PDF are there", hint: "Records your check. Relay cannot verify the ticket." },
+        { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: "^HRC\\d{6,}$" }),
+      ...sending("mark-as-failed", find("fail-read-back"), { label: "The ticket or PDF is missing or wrong", hint: "Ends the run. File the inquiry by hand." }),
+    ], { title: "Check the ticket in ServiceNow", recommend: null,
+      context: `Find HDH New Hire Oaths and open ${parked.fileName ?? "the reviewed PDF"}. Check that it matches the approved document. Relay will not submit again.` });
+  }
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const details = (readBack: boolean) => {
     const text: { title?: string; context?: string } = record === undefined ? {} : parkedWriteText(record, readBack, parked.recordId);

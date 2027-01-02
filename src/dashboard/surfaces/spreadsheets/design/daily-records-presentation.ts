@@ -13,7 +13,7 @@ const FIRST_RECORD_DATE = "2000-01-01";
 
 export const RESULT_STATUS: Readonly<Record<DailyRecord["outcome"], DsStatus>> = Object.freeze({
   pending: "queued", completed: "verifiedDone", failed: "failed", cancelled: "cancelled", rejected: "cancelled", preview: "queued",
-  "observed-existing": "verifiedDone", "verified-submission": "verifiedDone", "verified-recovery": "verifiedDone", unknown: "parked",
+  "checked-by-staff": "verifiedDone", "observed-existing": "verifiedDone", "verified-submission": "verifiedDone", "verified-recovery": "verifiedDone", unknown: "parked",
 });
 
 export function workflowOptions({ query, metadata, listed }: DailyRecordsViewModel) {
@@ -120,7 +120,7 @@ export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire |
 export function recordEvidence(row: DailyRecord): { key: string; value: string }[] {
   const time = (value: string) => formatDayTime(value, PACIFIC_TIME_ZONE);
   const { action, finishedAt } = row;
-  const act = action ? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${time(action.at)}` : undefined;
+  const act = action ? action.staffCheck ?? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${time(action.at)}` : undefined;
   return [
     { key: "Job", value: recordJobLabel(row) },
     { key: "Queued", value: time(row.queuedAt) },

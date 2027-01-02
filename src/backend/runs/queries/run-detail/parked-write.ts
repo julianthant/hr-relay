@@ -1,9 +1,10 @@
+import { InquiryTargetSchema } from "../../../../models/systems/servicenow/inquiry.js";
 import { cancelledLogsIntent } from "./availability.js";
 import { publicWriteTarget } from "../../commands/write-command-target.js";
 import { currentBuildId } from "../../../runtime/build-id.js";
 import { isFailedReadBack } from "../../../../rules/write-safety/write-authority-reason.js";
 import { evaluateWriteResolutionBinding, requireParkedWriteCheckTarget } from "../../../runtime/writes/write-resolution-binding.js";
-import { acceptsRecheckTransactionId, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
+import { manualUpload, acceptsRecheckTransactionId, savedAnswerFenceRefusal } from "../../../../rules/write-safety/parked-resolution.js";
 import { retainedUcpathFindings } from "./ucpath-findings.js";
 import { LogIdentityRefusedError } from "../../commands/refusals.js";
 import { ParkedWriteCheckTargetSchema, type ParkedWriteCheckTarget } from "../../../../rules/commands/commands.js";
@@ -124,7 +125,7 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
   const acceptsTransactionId = descriptor !== undefined
     && descriptor.version === authority.envelope.descriptorVersion
     && descriptor.contractFingerprint === authority.envelope.contractFingerprint
-    && contracts.some(contract => acceptsRecheckTransactionId(contract.completion));
+    && contracts.some(contract => acceptsRecheckTransactionId(contract.completion) || manualUpload(contract.completion) !== undefined);
   const absence = contracts.map(contract => contract.idempotency.recoveryAbsence).find(policy => policy.kind === "unprovable");
   const absenceStaysParked = transactions.some(node => preparedBy(authority, intent, node) && node.onAbsence === "stay-parked");
   const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
@@ -233,6 +234,8 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     decision: cancelledSaveQuestion(deps, authority, intent, parkedWriteDecision({
       taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, message: intent.message,
       cancelled: authority.lifecycle.state === "terminal", batchStopped: context.batchStopped, earlierSave: context.earlierSave,
+      ...(intent.taskId === "servicenow/submit-inquiry" && workflowAvailable && !hasProtectedTransactionInput(authority)
+        ? { fileName: InquiryTargetSchema.pick({ fileName: true }).strip().parse(authority.input.parsed.value).fileName } : {}),
       ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions)),
   });
 }
