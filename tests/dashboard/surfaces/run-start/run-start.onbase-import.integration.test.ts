@@ -10,7 +10,6 @@ import { systemClock } from "../../../../src/rules/time/clock.js";
 import { sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 
-
 const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 

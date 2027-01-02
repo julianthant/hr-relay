@@ -113,7 +113,12 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
     ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
   ]),
-  ...[workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
+  ...["onbase-import", "onbase-import-members"].flatMap(id => [
+    ...ocrArtifactLeaves(workflowInput(id), "document."), ...open(workflowInput(id), "reading.kind", "extractWithOcr"),
+    ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
+  ]),
+  ...[workflowResult("onbase-import"), workflowResult("onbase-import-members"), taskOutput("workflow:onbase-import/read-result"),
+    workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
     ...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members"),
   ]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),

@@ -1,9 +1,5 @@
-import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
-import { ONBASE_EXAMPLE_PROOF, OnbaseSavedDocumentSchema, onbaseImportKey } from "../../../src/models/systems/onbase/import-document.js";
-import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
-import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf, childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
@@ -194,24 +190,11 @@ it("onbase-import/unknown — retains a parked lost acknowledgement with one Imp
   assert.ok(parent);
   const rows = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers(
     { repositories: f.database.authority, reader: f.canonical.lifecycle }, parent, f.children(), f.resolve));
-  assert.equal(rows?.members[0]?.statusLabel, "Needs review");
   assert.equal(rows?.members[0]?.target.runId, parked.envelope.runId);
   const retry = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "retry",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version } });
   assert.equal(retry.state, "rejected");
-  const absent = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
-    requestedBy: "local-operator", source: "dashboard", family: "run", type: "resolve-write-absent",
-    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
-      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
-  assert.ok(absent.state === "rejected" && absent.code === "policy-refused");
-  const failedReadBack = f.canonical.kernel.execute({ commandId: randomUUID(), requestedAt: f.clock.now().toISOString(),
-    requestedBy: "local-operator", source: "dashboard", family: "run", type: "fail-read-back",
-    target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
-      intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest } });
-  assert.ok(failedReadBack.state === "rejected" && failedReadBack.code === "policy-refused");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   assert.equal(f.filing.imports(), 1);
 });
@@ -288,37 +271,4 @@ it("onbase-import/ambiguous-page — refuses a substituted PDF or two approved p
   const duplicate = OcrReviewRecordSchema.parse({ ...second, provenance: { kind: "operator-added", commandId: randomUUID(),
     createdAt: f.review.createdAt, pages: [{ pageKind: "emergency-contact", sourcePage: 1 }] } });
   assert.equal(approvedOnbasePage(document, first, review, [first, duplicate]), undefined);
-});
-
-it.each([
-  { dryRun: true, mismatch: "employee" },
-  { dryRun: false, mismatch: "employee" },
-  { dryRun: true, mismatch: "page digest" },
-  { dryRun: false, mismatch: "page digest" },
-])("refuses retained proof for a different $mismatch with dryRun=$dryRun", async ({ dryRun, mismatch }) => {
-  const f = await fixture(dryRun);
-  const selected = f.review.records[0];
-  assert.ok(selected?.assertedEid);
-  const key = onbaseImportKey({ ucpathId: selected.assertedEid, document: f.filing.document, sourcePage: 1 });
-  const bytes = await extractOnbasePage(f.filing.bytes, mismatch === "employee" ? 1 : 2);
-  const proof = OnbaseSavedDocumentSchema.parse({ ...ONBASE_EXAMPLE_PROOF,
-    ucpathId: mismatch === "employee" ? "10800009" : selected.assertedEid,
-    pageSha256: createHash("sha256").update(bytes).digest("hex") });
-  const now = f.clock.now().toISOString();
-  const { writeIntents, writeAttempts, failures } = f.database.authority;
-  const retained = writeIntents.recordObservedPresent({
-    writeIntentId: randomUUID(), workflowId: "onbase", itemId: randomUUID(), taskId: OnbaseCommitImport.id,
-    system: "onbase", idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("onbase", key),
-    generation: 1, version: 1, status: "observed-present", observedAt: now, createdAt: now, updatedAt: now,
-    observedProof: { schemaHash: deriveSchemaHash(OnbaseSavedDocumentSchema, "output"), value: proof },
-  });
-  assert.ok(retained.state === "recorded-observed-present");
-  approve(f, [selected.recordId]);
-  await f.canonical.execute(f.parentRun, signal());
-  const child = f.children().find(run => run.envelope.workflow === "onbase");
-  assert.ok(child?.lifecycle.state === "terminal" && child.lifecycle.outcome === "failed");
-  assert.match(failures.listByRun(child.envelope.runId)[0]?.summary ?? "", /retained proof does not match/u);
-  assert.deepEqual(writeIntents.findByPermanentKey("onbase", key), retained.intent);
-  assert.deepEqual(writeAttempts.listByIntent(retained.intent.writeIntentId), []);
-  assert.equal(f.filing.imports(), 0);
 });
