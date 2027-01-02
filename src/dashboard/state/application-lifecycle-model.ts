@@ -23,8 +23,9 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let close = () => {};
+    const controller = new AbortController();
     const poll = () => {
-      close = observeAsyncResource(() => client.applicationLifecycle(), value => {
+      close = observeAsyncResource(() => client.applicationLifecycle(controller.signal), value => {
         const previous = shown.current;
         if (!previous || previous.request !== request || !sameResource(previous.value, value)) {
           shown.current = { request, value };
@@ -43,6 +44,7 @@ export function useApplicationLifecycle(client: DashboardClient, authority: obje
       document.removeEventListener("visibilitychange", onVisibility);
       close();
       clearTimeout(timer);
+      controller.abort();
     };
   }, [client, request, revision, refresh]);
   const readQuit = useCallback((signal: AbortSignal) => client.quitCheck(signal), [client]);

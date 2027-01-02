@@ -45,10 +45,8 @@ export function runCheckRows(wire: PreflightReadinessWire, ocrAvailable = true):
 }
 export const runChecksBlocked = (state: RunChecksState): boolean =>
   state.state !== "ready" || state.rows.some(row => row.verdict === "fail");
-
 type RunChecksClient = PreflightQueries & Pick<SettingsQueries, "launchSettings"> & Pick<ChatGptAccountQueries, "checkChatGptAccount">;
 type Selection = Parameters<PreflightQueries["readPreflight"]>[0];
-
 interface RunChecksScope {
   readonly duoNotSetUp?: boolean | undefined;
   readonly duoKeys?: Pick<DuoKeysPort, "read"> | undefined;
@@ -58,7 +56,6 @@ interface RunChecksScope {
   readonly open: boolean;
   readonly requiresOcr: boolean;
 }
-
 interface ReadInput {
   readonly client: RunChecksClient;
   readonly workflowId: string;
@@ -77,8 +74,11 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
   const { client, workflowId, actorId } = input;
   if (actorId === undefined) return scopeUnavailable();
   failure.message = ERROR_CATALOG.PREFLIGHT_SCOPE_UNAVAILABLE.text;
-  const [settings, workflows] = await readWithDeadline(() => Promise.all([client.launchSettings({ retry: true }), client.preflightScopes()]),
-    "PREFLIGHT_SCOPE_UNAVAILABLE", BOUNDED_READ_BUDGET_MS);
+  const setup = new AbortController();
+  const [settings, workflows] = await readWithDeadline(abort => {
+    const either = AbortSignal.any([abort, setup.signal]);
+    return Promise.all([client.launchSettings({ retry: true, signal: either }), client.preflightScopes(either)]);
+  }, "PREFLIGHT_SCOPE_UNAVAILABLE", BOUNDED_READ_BUDGET_MS, signal).finally(() => setup.abort());
   if (signal.aborted || !input.writable.current) return;
   const workflow = workflows.find(candidate => candidate.id === workflowId);
   if (workflow === undefined) return scopeUnavailable();
@@ -95,7 +95,7 @@ async function prepareAndReread(input: ReadInput, selection: Selection, failure:
   }), "PREFLIGHT_RERUN_UNAVAILABLE", PREFLIGHT_RERUN_DEADLINE_MS);
   if (signal.aborted) return;
   failure.message = ERROR_CATALOG.PREFLIGHT_READ_FAILED.text;
-  return client.readPreflight(selection);
+  return client.readPreflight(selection, signal);
 }
 
 function checkReadiness(input: ReadInput, failure: { message: string }, signal: AbortSignal, wire: PreflightReadinessWire) {
@@ -118,7 +118,7 @@ function readOcrAvailability(input: ReadInput, signal: AbortSignal): Promise<boo
 async function readRunChecks(input: ReadInput, signal: AbortSignal): Promise<RunChecksState | undefined> {
   const failure: { message: string } = { message: ERROR_CATALOG.PREFLIGHT_READ_FAILED.text };
   try {
-    const initial = await input.client.readPreflight(PreflightSelectionSchema.parse({ workflowId: input.workflowId }));
+    const initial = await input.client.readPreflight(PreflightSelectionSchema.parse({ workflowId: input.workflowId }), signal);
     if (signal.aborted) return;
     if (!input.writable.current || (initial.state === "unavailable" && initial.code === "PREFLIGHT_SAMPLE_READ_ONLY")) return runCheckRows(initial);
     const readiness = checkReadiness(input, failure, signal, initial);

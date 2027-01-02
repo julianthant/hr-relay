@@ -1,44 +1,41 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import type { DashboardCommandBinding } from "../../../app/dashboard-app-model.js";
-import { readWithDeadline } from "../../../client/read-deadline.js";
 import { settingsRowAt } from "../../../client/subscriptions/row-store.js";
 import { DashboardAccessContext, useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { SettingsReadSuperseded } from "../../../state/settings-read-model.js";
 import { useProtectedSettings } from "../providers/settings-protected-model.js";
 import { routePresentation } from "../routes/settings-routes-model.js";
 import { settingTitle } from "../settings-presentation.js";
-import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener, type SettingsSaveState } from "./settings-attempt-model.js";
+import { keepNewerProtected, settingsSaveFailure, settingsSaveNotice, type OrdinarySettingsAttempt, type SettingsSaveListener, type SettingsSaveProblemListener,
+  type SettingsSaveState } from "./settings-attempt-model.js";
 import { blurredSettingsPath, type SettingsBlurEvent } from "./settings-autosave-model.js";
 import { useSettingsClient } from "./settings-client.js";
-import { useSettingsDrafts } from "./settings-editor-drafts.js";
+import { useDiscardChecking, useSettingsDrafts } from "./settings-editor-drafts.js";
 import { ordinaryCommand, orderedSave, runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
-import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
+import { editorShowing, failureText, INITIAL_READ_UNAVAILABLE, readEditorDocument,
+  startEditorRead, supersededRead, useEditorObservation, type EditorVisit, visibleEditor, type EditableSettingsState } from "./settings-editor-reads.js";
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
-
 type EditorInput = Readonly<{ actorId: string; descriptorFingerprint: string; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener }>;
 type Binding = DashboardCommandBinding | undefined;
-
 const IDLE_SAVE: SettingsSaveState = Object.freeze({ state: "idle" });
 const CONFLICT: SettingsSaveState = { state: "conflict", message: "Settings changed, your draft is kept" };
-const noRows = (): (() => void) => () => undefined;
 function useRequestLifecycle(client: ReturnType<typeof useSettingsClient>, binding: Binding, { actorId, descriptorFingerprint }: EditorInput) {
   const scope = binding?.scope;
   const request = useMemo<object>(() => [client, scope, actorId, descriptorFingerprint], [client, scope, actorId, descriptorFingerprint]);
   const generation = useRef<object | undefined>(undefined);
   generation.current = request;
-  const visitRead = useRef<AbortController | undefined>(undefined);
   useEffect(() => {
     generation.current = request;
-    const controller = visitRead.current = new AbortController();
     return () => {
       if (generation.current === request) generation.current = undefined;
-      controller.abort();
     };
   }, [request]);
-  return [request, generation, visitRead] as const;
+  const isLive = useCallback(() => generation.current === request, [request]);
+  return [request, isLive] as const;
 }
+const noRows = (): (() => void) => () => undefined;
 function useStreamedRows(binding: Binding) {
   const dayState = binding?.authority.dayState;
   const rowStore = dayState?.rows;
@@ -46,15 +43,17 @@ function useStreamedRows(binding: Binding) {
   const subscribeRows = useCallback((listener: () => void) => rowStore?.subscribe(listener) ?? noRows(), [rowStore]);
   const readRows = useCallback(() => rowStore?.settings(), [rowStore]);
   const streamed = useSyncExternalStore(subscribeRows, readRows, readRows);
-  const stream = useRef([rowStore, streamStopped] as const);
-  stream.current = [rowStore, streamStopped];
+  const stream = useRef(dayState);
+  stream.current = dayState;
   const rowWaiters = useRef(new Set<() => void>());
-  useEffect(() => { for (const check of [...rowWaiters.current]) check(); }, [rowStore, streamStopped]);
+  useEffect(() => {
+    for (const check of [...rowWaiters.current]) check();
+  }, [rowStore, streamStopped]);
   const rowAt = (revision: number) => {
-    const [rows] = stream.current;
-    return settingsRowAt(rows, revision, () => stream.current[0] !== rows || stream.current[1], rowWaiters.current);
+    const rows = stream.current?.rows;
+    return settingsRowAt(rows, revision, () => stream.current?.rows !== rows || stream.current?.connection.state === "stopped", rowWaiters.current);
   };
-  return [streamed, rowAt, () => stream.current[0]?.settings()?.document] as const;
+  return [streamed, rowAt, () => stream.current?.rows.settings()?.document, stream] as const;
 }
 function withStreamFailure(unavailable: boolean, editor: EditableSettingsState): EditableSettingsState {
   return unavailable && editor.state === "loading" ? { state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) } : editor;
@@ -64,39 +63,39 @@ function acceptNewer(row: EditableSettingsWire | undefined, shown: EditableSetti
 }
 function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUncertain: (uncertain: boolean) => void) {
   const client = useSettingsClient();
-  const [request, generation, visitRead] = useRequestLifecycle(client, binding, input);
-  const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request);
+  const [request, isLive] = useRequestLifecycle(client, binding, input);
+  const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request, isLive);
   const [reportedProblem, setReadProblem] = useState<string>();
   const acceptedRequest = useRef<object | undefined>(undefined);
-  const [streamed, rowAt, heldRow] = useStreamedRows(binding);
+  const [streamed, rowAt, heldRow, stream] = useStreamedRows(binding);
   const streamUnavailable = streamed?.unavailable === true;
   const editor = useMemo(() => withStreamFailure(streamUnavailable, shownEditor), [streamUnavailable, shownEditor]);
-  const isLive = useCallback(() => generation.current === request, [generation, request]);
-  const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
-    acceptedRequest.current = generation.current;
-    document = keepNewerProtected(document, resource.snapshot().value);
-    resource.accept(document);
+  const show = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
+    acceptedRequest.current = request;
     setEditor(editorShowing(document));
     if (clearProblem) setReadProblem(undefined);
-  }, [generation, resource, setEditor]);
-  const refresh = useCallback(async (publish = true, signal?: AbortSignal): Promise<EditableSettingsWire> => {
-    const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
+  }, [request, setEditor]);
+  const accept = useCallback((document: EditableSettingsWire, clearProblem = true): void => {
+    const latest = keepNewerProtected(document, resource.snapshot().value);
+    resource.accept(latest);
+    show(latest, clearProblem);
+  }, [resource, show]);
+  const refresh = useCallback(async (publish = true, signal?: AbortSignal, reset?: number): Promise<EditableSettingsWire> => {
+    if (publish && !isLive()) throw new SettingsReadSuperseded();
     try {
-      const document = await (publish ? resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, visitRead.current?.signal) : readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal));
+      const document = await readEditorDocument(client, resource, { publish, signal, reset });
+      if (publish && (!isLive() || resource.snapshot().value !== document)) throw new SettingsReadSuperseded();
       if (isLive() && document.protectedSettings.state === "available") setCredentialsUncertain(false);
-      if (publish && isLive()) accept(document);
+      if (publish) show(document);
       return document;
     } catch (error) {
-      if (error instanceof SettingsReadSuperseded) throw error;
+      if (supersededRead(resource, error, publish)) throw error;
       if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
-  }, [client, resource, visitRead, isLive, accept, setCredentialsUncertain]);
-  useEffect(() => {
-    let active = true;
-    void refresh().catch(() => { if (active && resource.snapshot().value === undefined) setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) }); });
-    return () => { active = false; };
-  }, [refresh, resource, setEditor, stale]);
+  }, [client, resource, isLive, show, setCredentialsUncertain]);
+  const previous = useRef<EditorVisit | undefined>(undefined);
+  useEffect(() => startEditorRead(resource, { refresh, stale, stream, isLive, show }, previous, setEditor), [resource, stale, refresh, stream, isLive, show, setEditor]);
   const keepProtected = useCallback((document: EditableSettingsWire) => keepNewerProtected(document, resource.snapshot().value), [resource]);
   useEffect(() => {
     const document = streamed?.document;
@@ -140,7 +139,11 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
         if (conflict(document)) return;
         setSavingPaths(Object.keys(draft));
         let command: OrdinarySettingsAttempt;
-        try { command = ordinaryCommand(binding, document, leaves, draft); } catch { return failed(); }
+        try {
+          command = ordinaryCommand(binding, document, leaves, draft);
+        } catch {
+          return failed();
+        }
         await runOrdinarySave(binding, command, ports, [served => settle(draft, served), saved(command), failed, () => setUncertain(document)]);
         await refreshing;
       });
@@ -151,7 +154,6 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
   };
   return [savingPaths, busy, save, uncertain] as const;
 }
-
 export function useEditableSettings(input: EditorInput) {
   const binding = useDashboardCommandBinding();
   const installed = useContext(DashboardAccessContext) === "installed";
@@ -160,13 +162,8 @@ export function useEditableSettings(input: EditorInput) {
   const [isLive, accept, refresh] = ports;
   const document = editor.state === "loaded" ? editor.document : undefined;
   const editable = installed && verified && readProblem === undefined;
-  const [discardPending, setDiscardPending] = useState(false);
-  const discardPendingRef = useRef(false);
-  const setDiscardChecking = useCallback((checking: boolean) => {
-    discardPendingRef.current = checking;
-    setDiscardPending(checking);
-  }, []);
-  const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
+  const [discard, setDiscardChecking] = useDiscardChecking();
+  const { pending: discardPending, ref: discardPendingRef } = discard;
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, valid }, saveAtOnce] = drafts;
   const [savingPaths, busy, save, uncertain] = useOrdinarySave(binding, input, ports, drafts);
@@ -182,7 +179,10 @@ export function useEditableSettings(input: EditorInput) {
   const autosave = useEffectEvent(submit);
   useEffect(() => {
     if (discardPending || !ready || savingPaths.length > 0 || saveAtOnce.current === "when-left") return;
-    if (saveAtOnce.current) { autosave(); return; }
+    if (saveAtOnce.current) {
+      autosave();
+      return;
+    }
     const timer = window.setTimeout(() => autosave(), 700);
     return () => window.clearTimeout(timer);
   }, [discardPending, ready, draft, editor, saveAtOnce, savingPaths]);

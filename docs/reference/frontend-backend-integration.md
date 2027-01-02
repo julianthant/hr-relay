@@ -21,12 +21,25 @@ authenticates the retained work and refuses uncertain writes. Readback verifies 
 The command journal can still read recorded Recover outcomes. Host updater installation has no
 production dispatch; its absence remains explicit in the lifecycle query.
 
+The dashboard cancels an old application status request when a newer one replaces it, such as when
+the operator returns to the window, and when the dashboard closes. Hiding the window stops the next
+scheduled request but lets a request already sent finish. While the window is visible and a run is
+paused, the dashboard keeps requesting status every second after each answer, so the operator sees
+when the run resumes or changes. Quit sends its own request, which also checks for a damaged save
+record. Replacing a status request does not cancel that check.
+
+When the dashboard opens, it reads Preflight once to show a notice about checks that need attention.
+Closing the dashboard cancels that read and any retry still waiting. Run and Rerun request their
+own checks for the selected workflow. Cancelling the startup read leaves those requests alone.
+
 ## Client facade and boundaries
 
 `src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
 `profile-client.ts`, `duo-setup-client.ts`, `resource-client.ts` and `subscriptions/subscription.ts`. `profile-session.ts`
-owns the profile authority and its stored credentials. `transport.ts` builds the transport: `transport-requests.ts` owns JSON/binary
-requests, read deadlines and failure reports, and `transport-stream.ts` owns event streams. `errors.ts` owns
+owns the profile authority and its stored credentials. `transport.ts` builds the transport.
+`transport-requests.ts` sends JSON and binary requests, selects read deadlines and reports failures.
+`read-deadline.ts` starts and clears timers for those deadlines and the wait between attempts.
+`transport-stream.ts` owns event streams. `errors.ts` owns
 `DashboardClientError`. `subscriptions/day-stream-session.ts` runs the day stream's connection phases and
 `subscriptions/day-stream-envelopes.ts` applies its envelopes. `subscriptions/day-stream-prestart.ts` opens the day stream for the
 window's predicted day alongside the first bootstrap read. The first matching day subscription receives the
@@ -144,9 +157,9 @@ Preflight and storage use typed clients. Fixtures provide data in the design har
 | Sessions and workers | `sessionsFromDay` and `createSessionPreviewPort` consume the shared Day/client; explicit mock composition uses `sessionsSample` and `createFixtureSessionPort` | Six actual phases, exact member/lifetime and physical sessions come from `workerAuthority`/`workerCards`. The worker command-result route reads immutable command, application and audit evidence. Check reads the original operation without dispatch. Authority failure shows unavailable. Workflow source switches remain independent of Sessions. |
 | Notifications and shell search | `inbox-wiring-adapter.ts` reads the canonical inbox/status and consumes committed publications; `search-wiring-adapter.ts` materializes signed cross-date search pages. Explicit mock composition retains local previews. | Canonical target resolution precedes shared navigation. Historical run/failure targets validate fresh exact identity and open the generic served run panel, independently of the workflow preview source; storage opens Settings, while missing, archive and refused targets show catalog notices. Commands confirm exact actor/notification/version readback. Search preserves query, facets and snapshot identity and displays only authority `totalMatches`. Workflow-specific wiring remains separate. |
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
-| Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
+| Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the active AP1 populations, Assistant summary and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
-| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Settings passes its mounted view cancellation through list, catalog, compatibility, types and open requests. Command confirmation and download keep their own authority. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
+| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Settings passes its mounted view cancellation through list, catalog, compatibility, types and open requests. Command confirmation and download keep their own authority. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses `GET /api/v1/records/daily` for single or unfiltered reads and `POST /api/v1/records/daily/search` for grouped filters or search. It sends the calendar month, dates, filters and sort, with the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
 In Spreadsheets, local Save refuses a header change that moves a row with an owned cell or a
 recorded key witness outside the worksheet’s data range.
@@ -225,7 +238,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Bootstrap | `queries/shell-queries.ts`, `queries/bootstrap-parse.ts` | `shell.ts`: `GET /api/v1/bootstrap` |
 | Calendar | `queries/shell-queries.ts` | `shell.ts`: `GET /api/v1/calendar` |
 | Cross-date search and exports | `queries/shell-queries.ts`, `commands/export-commands.ts` | `shell.ts`: `GET /api/v1/search`, `POST /api/v1/exports/search`, `POST /api/v1/exports/xlsx` |
-| Day snapshot | `queries/queue-queries.ts` | `queue.ts`: `GET /api/v1/dashboard?day=`. A notice click cancels the request and waits for visibility before a busy-day retry. |
+| Day snapshot | `queries/queue-queries.ts` | `queue.ts` serves `GET /api/v1/dashboard?day=`. Opening a notice waits for a visible window before retrying a busy day read. Closing the notification panel cancels that wait. |
 | Start and rerun planning | `commands/start-commands.ts` | `queue.ts`: `POST /api/v1/start-plans`, `POST /api/v1/rerun-warnings` |
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
@@ -258,6 +271,24 @@ backend paths are connected to that preview.
 
 ### Analytics
 
+Runs and Workflows each keep one population active and share it for equal dates. Assistant
+reuses a matching population. For distinct dates, Assistant reads only the summary and
+refreshes it when Analytics reopens. Runs and Logs drilldowns keep only the originating
+population and its selected browse active. On reopen, Analytics shows retained totals only
+when the owner, run revision, invalidation counter and snapshot lifetime still match.
+The server serves a cached tokenless population only with more than half its lifetime left.
+The dashboard counts half the signed lifetime from the monotonic request start to allow for
+cache age and clock skew. Gallery and sample reports follow each section’s selected dates.
+A cancelled refresh or a failed replacement keeps stale figures and actions hidden.
+During startup, an interval covering the requested day or the inbox fallback day waits for
+the first day comparison when there is no kept frame. Other intervals can read immediately.
+A stream refusal or a startup deadline that closes an unanswered stream releases the
+overlapping read. That read has its own deadline, and the loader stays up until Analytics
+shows the report or its failure notice.
+Date checks, visibility and run changes apply to each requested interval. A refused interval clears its
+own results. Retry refreshes the affected interval. CSV uses the Runs population token and
+its exact bounds.
+
 `POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
 The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
 The client makes one attempt with a 10-second deadline.
@@ -284,8 +315,9 @@ workflow sorting uses the served workflow label, result sorting uses the shared 
 and time sorting compares enqueue instants. The default orders Pacific days and then enqueue
 instants newest first. Other sorts break ties by newest enqueue instant and then ascending opaque
 row ID. Sorting happens before pagination. Read requests, echoed selections and export digests
-use the same normalized filters and sort. The current Records controls still choose one workflow
-and one result at a time. The navigation field `workflows` includes every declared Records workbook with
+use the same normalized filters and sort. The Records menus send a singular filter for one checked
+value and a group for several. The dashboard shows the sort arrow only with the matching rows.
+The navigation field `workflows` includes every declared Records workbook with
 its label each month. Workbooks with no runs that month have empty `days` lists. Label worksheet
 day counts as **retained source runs**. The navigation field
 `workflows[].days[].records` counts indexed runs by their displayed workflow and their own
@@ -421,6 +453,10 @@ last read after every wait is `unavailable`. Start with the same reviewed plan t
 command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
 again: if that start ran, the dialog closes with its result and sends nothing. The browser keeps nothing
 of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
+
+After a reload, the operator can plan Rehire again in a fresh session. If the first run is still
+queued, the planner returns `active-run-exists` for the same canonical email. The dialog shows
+that the item already has a run in progress and offers **Go to queue**.
 
 In a workflow that allows one active run per item, a Start is refused with `RUN_START_ITEM_RAN_AGAIN`
 when a run of its item was created after the plan and has ended. An active run of the item refuses the
@@ -562,10 +598,24 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
+The queue checks the originating workbook visit, write access and exact draft before dispatch.
+If a list refresh is pending, it waits for that read and checks the visit again. A list that
+omits the workbook or disagrees with its creation time, version or save time holds the write.
+Relay retains that evidence by library ID across delayed opens and save readbacks. A confirmed
+save advances a matching list revision only if no list request intervened. Reload columns
+and queued recovery use the list generation from the original dispatch. A later list must
+match the successor before another write can start. A typed version conflict invalidates
+the open revision for mapping saves and copies. Closing that workbook starts a fresh list
+read and supersedes any pending list. The next edit checks the reopened revision against
+that list. A successful save and ordinary close need no extra list read.
+After a lost reply, a queued edit can
+check the earlier intent by reading it back. Even an exact match leaves later edits unsaved.
 For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
-with an exact pending-content match confirms the save. A version above the original expected
-version prevents the earlier save from applying there. Exact confirmation of an earlier write
+with an exact pending-content match confirms the saved content. Save requests and replies
+carry no operation ID, so Relay cannot tell which request wrote an identical mapping. A version
+above the original expected version prevents the earlier save from applying there. If that request arrives later, Relay refuses
+it with a version conflict and records a separate refused receipt. Exact confirmation of an earlier write
 retains subsequent draft edits as unsaved against the confirmed version. If the newly read
 content differs from the earlier write and later edits are pending, Relay keeps the draft held.
 Relay accepts the read only while the draft, write access, and read authority still apply.
@@ -634,9 +684,9 @@ Queue and Logs retain all loaded records in the DOM. Offscreen layout deferral a
 reduce layout work without bounding memory. Backend cursor pages must preserve complete
 search/copy/jump behavior and distinguish loaded rows from authoritative total counts. Analytics
 serves snapshot-bound filtering and sorting before slicing 20-row pages; the browser consumes that page without slicing it again. The Spreadsheets grid searches the selected worksheet. Archive is unmounted.
-Served shell search reads the backend cross-date index through every signed `sc1` page before
-publishing results. Pages must share query, facets, snapshot and authority total; the footer uses
-`totalMatches`. Stale responses cannot replace a newer query. Historical evidence and stored
+Served shell search reads the backend cross-date index one signed `sc1` page at a time. Pages must
+share query, facets, snapshot and authority total; the count of all runs uses `totalMatches`. A failed
+page adds no rows, and its Retry sends the same cursor. Stale responses cannot replace a newer query. Historical evidence and stored
 reports keep their identity and migration authority.
 
 `useDashboardDay` opens one day subscription only when its composition needs served data. The
@@ -689,7 +739,9 @@ with visible error, except a retryable 503 such as `STORAGE_SNAPSHOT_CHANGED`, w
 `GET /api/v1/dashboard` makes three attempts in total on the same refusal: the first and up to two retries, 250 ms apart.
 `GET /api/v1/preflight`, `GET /api/v1/workbooks/**`, and the Start run checks' `GET /api/v1/settings/editable?view=launch` and
 `GET /api/v1/bootstrap` make the same three attempts after a read deadline, a network failure (including a body cut off in delivery) or a retryable
-503; a reported failure names its cause (`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
+503. Cancelling one of these reads between attempts clears the wait immediately. The cancellation
+starts no further request and adds no failure report. A reported failure names its cause
+(`read-deadline`, `network-failed`, `response-json-invalid`). A preflight 200
 outside the readiness contract reports `response-contract-invalid`, `readiness-code-missing` or `readiness-report-missing`.
 In the read-only sample dashboard, a registered workflow or dashboard readiness request returns
 `unavailable` with `PREFLIGHT_SAMPLE_READ_ONLY`. This expected result blocks execution without
@@ -728,8 +780,21 @@ their payload. The ordinary day subscription supplies month counts in its first 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
 `change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
-after a refused proof. Run-data freshness reads counts only while the state is `ready`. No surface renders
-month counts, so the pending state has no visible placeholder.
+after a refused proof. The startup deadline client forwards that state unchanged, including on a stream
+opened during startup that stays open afterwards. Run-data freshness reads counts only while the state is
+`ready`. Counts cover only the month of the subscribed day, so `run-data-changes.ts` compares them with the
+last ready counts of that same month. Moving the Queue to another month leaves reports on the first month fresh. An empty ready month still
+reports its removed runs. The client keeps the last 12 months it served. If the first frame of a session
+already carries its counts, they become the baseline and refresh no other day. If its counts were pending, the
+first ready frame checks them against reports already loaded, including days that lost all runs. After that,
+a first visit to another month checks days with runs in the frame or a retained report. Both checks include
+the daily totals of a separate Assistant period while it is displayed. A report still being
+read at that check is compared when it arrives, and only its days with different totals change. A cancelled or
+superseded read is never compared. A refused read waits for Retry. An evicted baseline makes every day in the month count as changed.
+If a report that includes a visited month is read while the Queue is on another month,
+or its read is still open when the Queue leaves, the client drops that month's counts. The next ready frame
+for the month then marks every day in it as changed. No surface renders month counts, so the pending state
+has no visible placeholder.
 
 Every `snapshot` and `change` also carries `rows`: whole read-model values for the connection's
 topics, never patched. A Settings or notification list read still pending when the first day
@@ -1100,5 +1165,7 @@ The product client reports handled HTTP, network, binary, stream, schema and pro
 In a staging or development checkout, `npm run backend` starts the BFF and `npm run web` starts Vite. `npm run dashboard` owns both and waits for BFF readiness without a time limit before starting Vite. Development launches set `RELAY_DEV_DEBUG_MIRROR=1` for backend descendants, including pool workers, so mirroring survives a fresh Node argument list. Production worker environments omit that flag; production entrypoints and Electron suppress mirroring.
 
 `src/backend/storage/sqlite/assistant-history.ts` stores accepted-turn metadata, structured replies and per-call usage. It binds live settlement to the accepted-turn identity and database profile. After-commit hooks publish capability changes only after the authority transaction commits. Interrupted delivery remains unknown. Imported text remains display-only.
+
+Creating or selecting a chat advances the profile's private selection timestamp past every retained selection, including expired chats. The history list opens the most recently selected unexpired chat and lists chats in creation order. Chat creation and expiry use wall time.
 
 `src/backend/storage/sqlite/assistant-proposals.ts` stores rendered proposal bindings, answer claims, row results and session claims. It binds a typed answer to the rendered message and digest, holds each effect to one claim, and preserves unknown settlement. The conversation read derives its `proposals` marks from these records: the reply, the first part that belongs to the proposal, and whether it is open, answered or superseded. An answered mark also names the answering message and its time. The mark of a start, rerun, pause, resume or cancel proposal also carries its plan: for each step the title, the values it runs with as label and value, and the message sentence each value replaces. The plan carries a short request only when the message ends with Relay's own request; otherwise the message keeps its last sentence. The values are stored with the proposal and are part of its digest. A proposal stored without values keeps all its sentences on screen. A worksheet check has no proposal record, so `src/backend/assistant/worksheet-check-plan.ts` derives its mark from the saved request and reply; it is open only while the running service still holds it. The dashboard frames a proposal only from that mark, never from wording. The current schema registers the history and proposal stores and their conversions under `src/backend/storage/sqlite/migrations.ts`.

@@ -160,11 +160,20 @@ function currentOwner(repositories: Repositories, readiness: Exclude<DelegationR
   return confirmed ? owner : undefined;
 }
 
-function stepFold(row: NonNullable<DetailFacts["row"]>, { lifecycle, delegationRefresh, envelope }: DetailFacts["authority"]) {
-  if (delegationRefresh === undefined || lifecycle.state === "terminal") return row;
-  const openGates = row.openGates.filter(gate => lifecycle.state === "parked-gate" && row.attempt === envelope.attempt
-    && gate.gate === lifecycle.gateId && gate.openedAt === lifecycle.parkedAt);
-  return { ...row, openGates };
+type CurrentGates = ReturnType<typeof projectDetailEvents>["currentGates"];
+
+function stepFold(row: NonNullable<DetailFacts["row"]>, { lifecycle, delegationRefresh, envelope }: DetailFacts["authority"], current: CurrentGates) {
+  const openGates = row.openGates.filter(gate => {
+    const event = current.get(gate.gate);
+    return event?.state === "blocked" && event.at === gate.openedAt;
+  });
+  const resolvedGates = row.resolvedGates.filter(gate => {
+    const event = current.get(gate.gate);
+    return event?.state === "done" && event.at === gate.resolvedAt;
+  });
+  if (delegationRefresh === undefined || lifecycle.state === "terminal") return { ...row, openGates, resolvedGates };
+  return { ...row, resolvedGates, openGates: openGates.filter(gate => lifecycle.state === "parked-gate" && row.attempt === envelope.attempt
+    && gate.gate === lifecycle.gateId && gate.openedAt === lifecycle.parkedAt) };
 }
 
 export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof projectDetailEvents>) {
@@ -175,7 +184,7 @@ export function detailTimeline(facts: DetailFacts, events: ReturnType<typeof pro
     events: timelineWire,
     ...(facts.timeline === undefined || row === undefined ? {} : {
       steps: buildTimelineSteps({
-        timeline: facts.timeline, row: stepFold(row, authority),
+        timeline: facts.timeline, row: stepFold(row, authority, events.currentGates),
         attempt: authority.envelope.attempt,
         runTerminal: authority.lifecycle.state === "terminal",
         runCancelled: authority.lifecycle.state === "terminal" && authority.lifecycle.outcome === "cancelled",

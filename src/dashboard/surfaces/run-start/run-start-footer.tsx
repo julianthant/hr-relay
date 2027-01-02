@@ -30,8 +30,11 @@ function refusal({ name, sentence, prefix, queue }: { name?: string; sentence: s
     action={queue && <Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />;
 }
 
-function planDifference({ sentOmittedSteps, planOmittedSteps }: RunDialogView): string {
-  const named = (steps: readonly string[]) => steps.length === 0 ? "no steps" : steps.join(", ");
+function planDifference({ steps, stepsView, sentOmittedSteps, planOmittedSteps }: RunDialogView): string {
+  const label = (key: string) => stepsView.rows.find(row => row.stepKey === key)?.label
+    ?? steps.find(step => step.key === key)?.label
+    ?? "an unavailable step";
+  const named = (keys: readonly string[]) => keys.length === 0 ? "no steps" : keys.map(label).join(", ");
   return `You omitted ${named(sentOmittedSteps)}, but the plan omits ${named(planOmittedSteps)}.`;
 }
 

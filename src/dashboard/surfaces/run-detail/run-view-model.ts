@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ClipboardList, ScrollText } from "lucide-react";
 import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
 import type { LogDecision } from "./logs/log-decision-model.js";
@@ -42,12 +42,22 @@ function nextView(state: ViewState, waiting: ReturnType<typeof waitingDecisions>
   return { ...state, seen, linked, view: "logs", arrival: moves ? { stepId: arrived.stepId, count: (state.arrival?.count ?? 0) + 1 } : state.arrival };
 }
 
-export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined, previewOnly: boolean) {
-  const [held, setHeld] = useState(FIRST_VIEW);
+export function useRunViewState(epoch: object, identity: string | undefined) {
+  const owner = useRef({ epoch, identity, key: 0, current: FIRST_VIEW });
+  const previous = owner.current;
+  if (previous.epoch !== epoch || identity !== undefined && previous.identity !== identity) {
+    owner.current = { epoch, identity, key: previous.key + 1, current: FIRST_VIEW };
+  }
+  return owner.current;
+}
+
+export function useRunView(steps: readonly LogStep[], linkedStepId: string | undefined, previewOnly: boolean, shared?: ReturnType<typeof useRunViewState>) {
+  const [held, setHeld] = useState(() => shared?.current ?? FIRST_VIEW);
   const waiting = waitingDecisions(steps);
   const opened: ViewState = previewOnly && !held.previewed ? { ...held, previewed: true, view: "logs" } : held;
   const state = nextView(opened, waiting, linkedStepId);
   if (state !== held) setHeld(state);
+  if (shared !== undefined) shared.current = { view: state.view, seen: state.seen, previewed: state.previewed, linked: state.linked };
   return {
     view: state.view, arrival: state.arrival, waitingStepId: waiting.at(-1)?.stepId,
     show: (view: RunView) => setHeld(current => ({ ...current, view })),

@@ -32,9 +32,29 @@ export async function verifyParkedCheck(client: DashboardClient, request: Parked
     && canonicalJsonStringify(observed.target) === canonicalJsonStringify(target) ? { state: "matched", evidence: observed } : mismatch(section);
 }
 
+function saveAnswerOption(request: DashboardCommandRequest): "saved" | "not-saved" | undefined {
+  if (request.family !== "run") return undefined;
+  if (request.type === "answer-parked-write") return request.payload.choice;
+  if (request.type === "resolve-write-absent") return "not-saved";
+  return undefined;
+}
+
+export function cancelledSaveSettlementFor(request: DashboardCommandRequest, detail: RunDetailWire | undefined) {
+  const settlement = detail?.cancelledSaveSettlement;
+  if (settlement === undefined || detail?.cancellation === undefined || request.family !== "run" || !("writeAttemptId" in request.target)) return undefined;
+  const { runId, expectedVersion, writeAttemptId } = request.target;
+  return detail.runId === runId && detail.rowRevision >= expectedVersion && settlement.runId === runId
+    && settlement.commandId === request.commandId && settlement.requestedBy === request.requestedBy
+    && settlement.writeAttemptId === writeAttemptId && settlement.optionId === saveAnswerOption(request) ? settlement : undefined;
+}
+
 export async function verifyWriteDecision(client: DashboardClient, request: RunRequest, reply: CommandReply): Promise<CommandReadbackVerification> {
   const { runId, expectedVersion } = request.target;
   if (!onlyRunAffected(reply, runId)) return mismatch(reply);
   const detail = await client.runDetail(runId);
+  if (saveAnswerOption(request) !== undefined && detail.header?.status === "cancelled") {
+    const settlement = cancelledSaveSettlementFor(request, detail);
+    return settlement === undefined ? mismatch(detail) : { state: "matched", evidence: settlement };
+  }
   return matchedWhen(detail.runId === runId && detail.rowRevision > expectedVersion, detail);
 }

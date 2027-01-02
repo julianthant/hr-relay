@@ -8,7 +8,18 @@ export type NavbarSearchResult = Readonly<{
   id: string; subject: string; workflow: string; day: string; state: string; status: ProposedStatus;
   paused?: boolean; unopenable?: boolean; publicId?: string; destination?: NotificationDestination;
 }>;
-export type NavbarData = Readonly<{ today: string; counts: Readonly<Record<string, number>>; results: readonly NavbarSearchResult[]; totalMatches?: number; more?: () => void; unavailable?: string; loading?: boolean; sheets?: readonly PaletteSheet[]; sheetsUnavailable?: string }>;
+export type NavbarData = Readonly<{
+  today: string;
+  counts: Readonly<Record<string, number>>;
+  results: readonly NavbarSearchResult[];
+  totalMatches?: number;
+  more?: () => void;
+  retryMore?: () => void;
+  unavailable?: string;
+  loading?: boolean;
+  sheets?: readonly PaletteSheet[];
+  sheetsUnavailable?: string;
+}>;
 
 function dateValue(day: string): Date {
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(day)) throw new Error("navbar-day-invalid");

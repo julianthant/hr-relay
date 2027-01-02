@@ -4,7 +4,7 @@ import { analyticsPeriodLabel, shiftDate } from "../../src/dashboard/surfaces/ac
 import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { holdDashboardSkeletonRead, openWithColdSettingsHold } from "../support/helpers/dashboard/smoke/hold-dashboard-skeleton-read.js";
 import { seedWorkbook } from "../support/helpers/dashboard/smoke/seed-workbook.js";
-import { measure, OPEN_RUNS, REPORT_TOOLBAR, RUNS_SECTION } from "./skeleton-measurements.js";
+import { measure, OPEN_RUNS, WORKFLOWS_SECTION, RUNS_SECTION } from "./skeleton-measurements.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 test.use({ scenario: "live-lifecycle" });
 
@@ -88,41 +88,54 @@ function reportReads() {
 }
 
 function rangeChange() {
-  test("switching to an uncached 90-day report keeps the previous Analytics report visible", async ({ dashboard, page, seeded }) => {
-    await dashboard.openDataPage("Analytics");
-    const exportButton = page.getByRole("button", { name: "Export", exact: true });
-    const to = seeded.day;
-    const from = shiftDate(to, -89);
-    const priorPeriod = analyticsPeriodLabel({ from: shiftDate(to, -6), to });
-    await expect(page.locator(REPORT_TOOLBAR).getByText(priorPeriod, { exact: true })).toBeVisible();
-    await expect(exportButton).toBeEnabled();
-    await page.getByRole("button", { name: "Show Person Lookup details" }).click();
-    const openRuns = page.getByRole("button", { name: "Open runs", exact: true });
-    const drillIn = page.getByRole("region", { name: "Analytics runs" });
-    await expect(openRuns).toBeVisible();
-    await expect(openRuns).toBeEnabled();
-    await page.getByRole("button", { name: / Dates$/u }).click();
-    const selectRange = page.getByRole("menuitemradio", { name: "Last 90 days", exact: true });
-    const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population", query: { from, to } });
-    await measure(page, selectRange, { act: async () => {
-      await selectRange.click();
-      await expect(openRuns).toBeDisabled({ timeout: 1_500 });
-      const attempt = await tryDisabledLink(openRuns);
-      const { requestedAt, releasedAt } = await hold.evaluate(read => read.timing);
-      expect.soft(requestedAt, "read began before the disabled click").toBeLessThanOrEqual(attempt.clickedAt);
-      expect.soft(releasedAt, "read still pending after the disabled click").toBeUndefined();
-      expect.soft(attempt.stayedOnReport, "disabled click leaves the report URL intact").toBe(true);
-      await expect.soft(drillIn).toBeHidden();
-      return attempt;
-    }, settled: async () => {
-      await expect(page.locator(REPORT_TOOLBAR).getByText(analyticsPeriodLabel({ from, to }), { exact: true })).toBeVisible();
+  for (const section of ["Runs history", "Workflows"] as const) {
+    test(`switching ${section} to an uncached 90-day report keeps the previous Analytics report visible`, async ({ dashboard, page, seeded }) => {
+      await dashboard.openDataPage("Analytics");
+      const workflows = page.locator(WORKFLOWS_SECTION);
+      const runs = page.getByRole("region", { name: "Runs history", exact: true });
+      const exportButton = page.getByRole("button", { name: "Export", exact: true });
+      const to = seeded.day;
+      const from = shiftDate(to, -89);
+      const priorPeriod = analyticsPeriodLabel({ from: shiftDate(to, -6), to });
+      await expect(workflows.getByText(priorPeriod, { exact: true })).toBeVisible();
       await expect(exportButton).toBeEnabled();
+      await workflows.getByRole("button", { name: "Show Person Lookup details" }).click();
+      const openRuns = workflows.getByRole("button", { name: "Open runs", exact: true });
+      const drillIn = page.getByRole("region", { name: "Analytics runs" });
+      await expect(openRuns).toBeVisible();
       await expect(openRuns).toBeEnabled();
-      expect(await openRuns.evaluate(link => link.tabIndex), "restored link is keyboard reachable").toBe(0);
-    }, scene: { analyticsPeriod: priorPeriod, keep: OPEN_RUNS }, hold });
-    await openRuns.click();
-    await expect(drillIn).toBeVisible();
-  });
+      await expect(runs.getByText(priorPeriod, { exact: true })).toBeVisible();
+      await (section === "Workflows" ? workflows : runs).getByRole("button", { name: / Dates$/u }).click();
+      const selectRange = page.getByRole("menuitemradio", { name: "Last 90 days", exact: true });
+      const hold = await holdDashboardSkeletonRead(page, { pathname: "/api/v1/reports/activity/population", query: { from, to } });
+      await measure(page, selectRange, { act: async () => {
+        await selectRange.click();
+        if (section === "Runs history") {
+          await expect(exportButton).toBeDisabled({ timeout: 1_500 });
+          await expect(openRuns).toBeEnabled();
+          return;
+        }
+        await expect(openRuns).toBeDisabled({ timeout: 1_500 });
+        await expect(exportButton).toBeEnabled();
+        const attempt = await tryDisabledLink(openRuns);
+        const { requestedAt, releasedAt } = await hold.evaluate(read => read.timing);
+        expect.soft(requestedAt, "read began before the disabled click").toBeLessThanOrEqual(attempt.clickedAt);
+        expect.soft(releasedAt, "read still pending after the disabled click").toBeUndefined();
+        expect.soft(attempt.stayedOnReport, "disabled click leaves the report URL intact").toBe(true);
+        await expect.soft(drillIn).toBeHidden();
+        return attempt;
+      }, settled: async () => {
+        const nextPeriod = analyticsPeriodLabel({ from, to });
+        await expect(workflows.getByText(section === "Workflows" ? nextPeriod : priorPeriod, { exact: true })).toBeVisible();
+        await expect(runs.getByText(section === "Runs history" ? nextPeriod : priorPeriod, { exact: true })).toBeVisible();
+        await expect(exportButton).toBeEnabled();
+        await expect(openRuns).toBeEnabled();
+        expect(await openRuns.evaluate(link => link.tabIndex), "restored link is keyboard reachable").toBe(0);
+      }, scene: { analyticsPeriod: { section, priorPeriod }, keep: OPEN_RUNS }, hold });
+      await openRuns.press("Enter");
+      await expect(drillIn).toBeVisible();
+    });
+  }
 }
 
 function sheetReads() {
@@ -172,9 +185,21 @@ function runReads() {
     const runId = dashboard.runId("doneRun");
     const open = seededQueueCard(dashboard, runId).locator("button[data-queue-open]");
     const hold = await holdDashboardSkeletonRead(page, { run: runId });
+    const loading = `${RUN_PANEL} div.log-strip .log-cell > .group`;
+    const recorded = `${RUN_PANEL} nav .log-cell > .group:has(.log-meta)`;
     await measure(page, open, { act: () => open.press("Enter"), settled: () => expect(dashboard.runPanel.getByRole("region", { name: /^Run (?:data|logs)$/u })).toBeVisible(), scene: {
       pendingRegion: RUN_PANEL, bounds: { pending: RUN_LOADING, settled: RUN_SETTLED },
+      rows: [
+        { name: "timeline label", pending: `${loading} > :first-child`, settled: `${recorded} > .log-word` },
+        { name: "timeline progress", pending: `${loading} > [data-slot="skeleton"]`, settled: `${recorded} > .log-word + span` },
+        { name: "timeline status", pending: `${loading} > :last-child`, settled: `${recorded} > .log-meta` },
+      ],
     }, hold });
+    const timeline = dashboard.runPanel.getByRole("navigation", { name: "Run timeline" });
+    await expect(timeline.locator(".log-cell")).toHaveCount(4);
+    await expect(timeline.locator(".log-meta")).toHaveText(["Partly recorded", "Partly recorded", "Partly recorded"]);
+    await expect(timeline.locator('[data-stage="pending"]')).toHaveCount(1);
+    await expect(timeline.locator('[data-stage="pending"] .log-meta')).toHaveCount(0);
   });
 
   test("a held day snapshot confines the skeleton to the queue", async ({ dashboard, page, seeded }) => {

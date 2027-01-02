@@ -1,3 +1,4 @@
+import { logoutBlockingWrites } from "../storage/maintenance/profile-custody.js";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { LogoutOperationSchema, type LogoutOperation } from "../../models/profiles/profile.js";
@@ -41,7 +42,7 @@ function logDrainRefusal(stateRoot: string, reason: () => string, clock: Clock):
 
 export function profileResourceCustodyHolds(before: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>): ProfileBusyCounts {
   return { runs: before.runs.filter(run => run.lifecycle.state !== "terminal" && run.pause?.state !== "paused").length,
-    writes: before.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present").length,
+    writes: logoutBlockingWrites(before).length,
     duo: before.duoLeases.filter(lease => lease.state === "held").length, artifacts: before.pendingArtifacts.length, children: 0, commands: 0 };
 }
 

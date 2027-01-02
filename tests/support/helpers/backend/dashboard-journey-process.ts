@@ -14,6 +14,7 @@ import { scaledMs } from "../../time-scale.js";
 import { createBoundProfileFixture } from "../admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
+import { beforeDeadline } from "../owned-child-deadline.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
 import { editStoredProof } from "./stored-proof-edit.js";
@@ -71,6 +72,8 @@ function storedRows(path: string) {
     runCommands: (runId: string, type: string) => read(`SELECT command_id, json_extract(payload_json,'$.result.state') AS state
       FROM command_audits WHERE json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.type')=?
       AND json_extract(payload_json,'$.request.family')='run'`, runId, type).map(row => ({ commandId: String(row.command_id), state: row.state })),
+    startReceipts: () => read("SELECT command_id, payload_json FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'")
+      .map(row => ({ commandId: String(row.command_id), payload: String(row.payload_json) })),
     startOutcomes: () => read(`SELECT json_extract(payload_json,'$.request.target.workflowId') AS workflow,
       json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
       FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
@@ -115,15 +118,49 @@ function assistantCatalogControls(controls: string, enabled: boolean) {
   return { assistantArgs, setAssistantCatalog };
 }
 
-export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void;
+export type PrepareJourney = (profile: Awaited<ReturnType<typeof createBoundProfileFixture>>) => void | Promise<void>;
 
 async function prepareJourneyProfile(cleanups: (() => Promise<void> | void)[], prepare: PrepareJourney | undefined) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
-  prepare?.(profile);
+  await prepare?.(profile);
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
   await profile.closeController();
   return profile;
+}
+
+async function launchDashboard(cleanups: (() => Promise<void> | void)[], nodeArgs: string[], dashboardArgs: string[], env: NodeJS.ProcessEnv) {
+  const output: string[] = [];
+  const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
+  let origin = "";
+  const { child, stop } = await startOwnedChild({
+    command: process.execPath,
+    args: [...nodeArgs, DASHBOARD_CHILD, ...dashboardArgs],
+    env,
+    readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
+    async ready(started) {
+      started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
+      origin = await listeningOrigin(started, output);
+    },
+  }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
+  const shutdown = async () => {
+    try {
+      child.kill("SIGINT");
+      const expired = new Error("The dashboard did not close after SIGINT");
+      await beforeDeadline(performance.now() + 30_000, expired, new AbortController(), async () => {
+        assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
+      });
+    } finally {
+      await stop();
+    }
+  };
+  let closing: Promise<void> | undefined;
+  function close() {
+    closing ??= shutdown();
+    return closing;
+  }
+  cleanups.push(close);
+  return { session: { origin, output: () => output.join("") }, close };
 }
 
 export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[],
@@ -137,25 +174,18 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const { assistantArgs, setAssistantCatalog } = assistantCatalogControls(controls, fault === "assistant-models");
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
-  const output: string[] = [];
-  const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
-  let origin = "";
-  const { child, stop } = await startOwnedChild({
-    command: process.execPath,
-    args: ["--conditions=development", "--import", loader, ...assistantArgs, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
-    env: credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }),
-    readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
-    async ready(started) {
-      started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
-      origin = await listeningOrigin(started, output);
-    },
-  }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
-  cleanups.push(stop, async () => {
-    child.kill("SIGINT");
-    assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
-  });
+  const launch = () => launchDashboard(cleanups,
+    ["--conditions=development", "--import", loader, ...assistantArgs],
+    [profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
+    credentialKeychainTestEnvironment(workflowFixture === undefined ? process.env : { ...process.env, RELAY_TEST_PROCESS_IMPORT: loader }));
+  let running = await launch();
   const failure = join(controls, "fail-ucpath");
-  return { origin, setAssistantCatalog, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { ...running.session, setAssistantCatalog, contact: contactControls(controls), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+    restart: async () => {
+      await running.close();
+      running = await launch();
+      return running.session;
+    },
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);

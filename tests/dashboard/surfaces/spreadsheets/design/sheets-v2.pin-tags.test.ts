@@ -26,7 +26,12 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   wiring.changeLibrary = vi.fn(async () => ({ state: 'confirmed' }));
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, tags: ['Fall'] }), make('keys', 'Keys.xlsx', { pinned: false, tags: [] })];
-  wiring.adapter = { get changeLibrary() { return wiring.changeLibrary; }, snapshot: () => ({ catalog: wiring.catalog, pendingLibraries: [] }) };
+  const authority = {};
+  wiring.adapter = {
+    readAuthority: () => authority,
+    get changeLibrary() { return wiring.changeLibrary; },
+    snapshot: () => ({ catalog: wiring.catalog, pendingLibraries: [] }),
+  };
   host = document.createElement('div'); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; host.remove(); document.body.innerHTML = ''; vi.unstubAllGlobals(); });

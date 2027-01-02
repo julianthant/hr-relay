@@ -43,7 +43,6 @@ function spreadsheetDataRow(sheet: EditableSheet, rowId: string): SheetRow {
   if (rows.length !== 1) throw new Error('SPREADSHEET_DATA_ROW_UNAVAILABLE');
   return rows[0];
 }
-/** Read and write by stable fields, independently of column order or edited header text. */
 export function readSpreadsheetField(sheet: EditableSheet, rowId: string, fieldId: string): SheetCell['value'] {
   return spreadsheetDataRow(sheet, rowId).cells[spreadsheetFieldColumn(sheet, fieldId)].value;
 }
@@ -76,7 +75,6 @@ export function sortSpreadsheet(sheet: EditableSheet, column: number, direction:
     return (direction === 'asc' ? order : -order) || a.index - b.index;
   }).map(entry => entry.row)] };
 }
-/** A canonical field issue; original library values remain editable. */
 export function spreadsheetCellProblem(sheet: EditableSheet, column: number, value: string): string | undefined {
   const fieldId = sheet.columnBindings?.[column]?.fieldId;
   if (!fieldId || spreadsheetValueMatches(fieldId, value)) return undefined;
@@ -86,7 +84,7 @@ export function spreadsheetCellProblem(sheet: EditableSheet, column: number, val
 
 export type SpreadsheetSaveResult =
   | { state: 'confirmed'; version: number; readback: EditableWorkbook }
-  | { state: 'refused' | 'conflict' | 'uncertain'; reason: string };
+  | { state: 'refused' | 'conflict' | 'uncertain'; reason: string; sent?: true };
 
 function sameSpreadsheetValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;

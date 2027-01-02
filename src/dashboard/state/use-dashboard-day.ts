@@ -6,7 +6,7 @@ import { createRowStore, type DashboardClient, type RowStore, type RowStoreWrite
 import { protocolError } from "../client/errors.js";
 import { createKeptResults, dropKeptResults, failed, loaded, loadingWith, type AsyncResource, type KeptResult } from "./async-resource.js";
 import { useDashboardClient } from "./client-context-model.js";
-import { noteRunData } from "./run-data-changes.js";
+import { followRunMonth, noteRunData } from "./run-data-changes.js";
 
 export type QueueRowSignal = "row" | "retired";
 
@@ -162,6 +162,7 @@ export function useDashboardDay(day: string | undefined, authorityEpoch?: object
     queueRows.hold();
     const stream = createDayStream(request, owns, value => setResult({ request, value }), onLive);
     stream.open();
+    if (day !== undefined) followRunMonth(client, day);
     if (day !== undefined) queueMicrotask(() => {
       if (!active) return;
       subscription = subscriptionRef.current = client.subscribeDay({

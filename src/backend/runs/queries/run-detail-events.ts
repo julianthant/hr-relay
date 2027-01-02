@@ -142,6 +142,8 @@ function taskRecord(nativeById: ReadonlyMap<string, TimelineEventRecord>, span: 
   return record;
 }
 
+type CurrentGate = Readonly<{ state: "blocked" | "done"; at: string }>;
+
 export function projectDetailEvents(input: EventInput) {
   const { nativeRecords, runId, workflowAvailable } = input;
   const identity = eventIdentity(input);
@@ -153,6 +155,7 @@ export function projectDetailEvents(input: EventInput) {
   } as const;
   const nativeById = new Map(nativeRecords.map(record => [record.eventId, record]));
   const referenceReviews = taskEvents(input, identity, timelineEntries, nativeById);
+  const currentGates = new Map<string, CurrentGate>();
   const gateNotRun = { state: "absent", reason: "a gate is not a workflow step" } as const;
   for (const record of nativeRecords) {
     if (record.payload.kind !== "span") continue;
@@ -161,9 +164,13 @@ export function projectDetailEvents(input: EventInput) {
     if (omitUnownedReference(event.gate)) continue;
     const opened = event.t === "gate.opened";
     const gateNode = workflowAvailable ? event.gate : undefined;
+    const native = nativeOf(record, gateNode);
+    const state = opened ? "blocked" : "done";
+    if (gateNode !== undefined && native.attempt === input.authority.envelope.attempt) {
+      currentGates.set(gateNode, { state, at: event.ts });
+    }
     timelineEntries.push({ at: event.ts, label: gateNode !== undefined ? `gate:${gateNode}` : opened ? "Gate opened" : "Gate resolved",
-      state: opened ? "blocked" : "done", notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId,
-      native: nativeOf(record, gateNode), categoryKey: categoryOf(gateNode) });
+      state, notRun: gateNotRun, durationMs: gateDuration, seed: record.eventId, native, categoryKey: categoryOf(gateNode) });
   }
   timelineEntries.sort((a, b) => a.native.order - b.native.order);
   const timelineWire = timelineEntries.map(event => ({
@@ -177,5 +184,5 @@ export function projectDetailEvents(input: EventInput) {
     notRun: event.notRun,
     durationMs: event.durationMs,
   }));
-  return { timelineWire, referenceReviews, nativeById };
+  return { timelineWire, referenceReviews, nativeById, currentGates };
 }

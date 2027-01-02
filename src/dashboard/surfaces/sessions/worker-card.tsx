@@ -109,8 +109,13 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
   </article>;
 }
 
+function revealStartingCard(card: HTMLUListElement | null) {
+  const strip = card?.parentElement;
+  if (strip) strip.scrollLeft = 0;
+}
+
 export function StartingCard({ workflow, count }: { workflow: string; count: number }) {
-  return <ul aria-label="Workers being added" className="row-span-4 m-0 grid grid-rows-subgrid list-none p-0"><li aria-busy className={cn(CARD, "w-[25rem]")}>
+  return <ul ref={revealStartingCard} aria-label="Workers being added" className="row-span-4 m-0 grid grid-rows-subgrid list-none p-0"><li aria-busy className={cn(CARD, "w-[25rem]")}>
     <WorkerHeading workflow={workflow} count={count} />
     <p className={EMPTY_BROWSERS}>No browser sessions open</p>
     <footer className="border-t border-ui-stroke pt-2"><span className="flex h-7" /></footer>

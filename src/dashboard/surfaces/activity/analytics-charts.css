@@ -1,4 +1,11 @@
-/* Analytics charts: the Runs bars take the status marks; the hover card and guide share one edge. */
+.analytics-sections { container-type: inline-size; }
+.analytics-sections header .analytics-controls { margin-inline-start: auto; justify-content: flex-end; }
+.analytics-controls .date-range-fields { padding-top: 18px; }
+.analytics-sections .analytics-controls > .ds-menu-trigger { align-self: flex-end; }
+.analytics-period { outline: 1px solid var(--ui-stroke); outline-offset: -1px; }
+.analytics-period fieldset { display: flex; }
+.analytics-period .ds-segment { --ds-segment-fg: var(--ui-secondary); }
+.analytics-period .ds-segment-thumb { border-radius: 6px; }
 .ds-chart {
   --chart-tip-edge: var(--ui-stroke);
   --chart-lift: brightness(0.92);

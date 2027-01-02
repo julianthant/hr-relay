@@ -10,6 +10,8 @@ const world = createRunJourneyWorld();
 afterEach(world.cleanup, 60_000);
 
 const logs = () => document.querySelector<HTMLElement>('[aria-label="Selected run logs"]');
+const feed = () => logs()?.querySelector('[aria-label="Run logs"]');
+const spinningNotes = () => feed()?.querySelectorAll("svg.lucide-loader-circle.animate-spin");
 const step = (state: string) => logs()?.querySelector(`nav[aria-label="Run timeline"] [aria-label^="${SEARCH} · ${state}"]`);
 const queueRow = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"]`);
 const duoWait = () => /Duo · (?:\d+m )?\d+s/u.exec(logs()?.textContent ?? "")?.[0];
@@ -22,11 +24,14 @@ describe("a run that has not finished", () => {
     await relay.waitFor(() => relay.worker.searchHeld() ? true : undefined, "the worker to reach the search");
     await relay.show(runId);
     await relay.waitFor(() => step("In progress"), "the search to be in progress");
+    const note = await relay.waitFor(() => spinningNotes()?.[0], "the running search note to spin");
+    assert.equal(note.nextElementSibling?.textContent, `${SEARCH} · Running`);
     assert.doesNotMatch(logs()?.textContent ?? "", /Paused|will restart/u);
     assert.equal((await relay.queueRow(runId)).facts.state, "absent");
 
     await relay.press(() => queueRow(runId), /^Pause$/u);
     await relay.waitFor(() => step("Paused"), "the search to show as paused");
+    assert.equal(spinningNotes()?.length, 0);
     assert.deepEqual(relay.stored.runs(), [{ runId, state: "queued", outcome: null }], "the paused run waits in the queue");
     relay.worker.releaseSearch();
 
@@ -39,6 +44,10 @@ describe("a run that has not finished", () => {
     assert.deepEqual(facts.value[0], { label: "EID", value: EXECUTOR_EID });
     assert.deepEqual(facts.value[1], { label: "HR status", value: "Active", groupable: true });
     assert.equal(relay.stored.runs().length, 1, "Resume continues the same run");
+    await relay.show(runId);
+    await relay.waitFor(() => step("Done"), "the completed search in the reopened logs");
+    assert.ok(feed()?.textContent?.includes(`${SEARCH} · Done`));
+    assert.equal(spinningNotes()?.length, 0);
     assert.deepEqual(relay.stored.failures(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
@@ -52,6 +61,7 @@ describe("a run that has not finished", () => {
     const text = logs()?.textContent ?? "";
     assert.match(text, /Approve the Duo push on your phone to sign in to UCPath\./u);
     assert.doesNotMatch(text, /· Running/u);
+    assert.equal(spinningNotes()?.length, 0);
     const first = await relay.waitFor(duoWait, "the time spent waiting");
     await relay.waitFor(() => duoWait() !== first ? true : undefined, "the wait to count up");
     assert.deepEqual(relay.stored.runs().map(run => run.outcome), [null]);

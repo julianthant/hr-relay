@@ -73,6 +73,17 @@ function useNavigationContext({ catalog: { dataSources, workflows }, dayView: { 
   return context;
 }
 
+function focusMainNextFrame(): void {
+  const main = document.getElementById(DASHBOARD_MAIN_REGION_ID), previous = document.activeElement;
+  const openBell = document.querySelector('.notice-bell[aria-expanded="true"]');
+  requestAnimationFrame(() => {
+    const focused = document.activeElement;
+    if (!main?.isConnected) return;
+    if (focused?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
+    if (openBell === null || [null, document.body, previous, openBell].includes(focused)) main.focus({ preventScroll: true });
+  });
+}
+
 function useRunDestination(input: NotificationInput, context: ReturnType<typeof useNavigationContext>) {
   const { onFilter, routeRef, setRoute, launch: { controller: { setOpen: setLaunchOpen } }, navigation: { leaveSettings } } = input;
   const { client, scope, currentScope } = input.commandScope, resolveRun = input.catalog.harness?.resolveRun;
@@ -106,11 +117,11 @@ function useRunDestination(input: NotificationInput, context: ReturnType<typeof 
           refused(result.message);
           return false;
         }
+        focusMainNextFrame();
         setLaunchOpen(false);
         onFilter(["all"]);
         setRoute({ ...result.route, view: { ...result.route.view, queueFilter: ["all"] } });
         opened();
-        requestAnimationFrame(() => document.getElementById(DASHBOARD_MAIN_REGION_ID)?.focus({ preventScroll: true }));
         return true;
       },
       leaveSettings: (proceed, _cancel, current, prepare) => leaveSettings(proceed, cancel, current, prepare),

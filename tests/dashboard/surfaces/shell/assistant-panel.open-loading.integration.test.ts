@@ -11,7 +11,8 @@ import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistan
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
-import { ASSISTANT_FAILURES, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, AssistantModelPreferenceViewSchema, type AssistantReplyPart } from "../../../../src/models/dashboard/assistant.js";
+import { createRunJourneyWorld } from "../../../support/helpers/dashboard/run-journey-world.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { READ_ONLY_REASONS } from "../../../../src/dashboard/state/dashboard-access-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
@@ -56,6 +57,228 @@ function servedShell(reads: { history: unknown; conversation?: unknown; failing?
   return { host, render, close: async () => { await act(async () => root.unmount()); host.remove(); } };
 }
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+
+function holdSelections(changeOther: () => Promise<void>) {
+  const send = globalThis.fetch;
+  const sends: string[] = [];
+  const refusal = Promise.withResolvers<void>(), readback = Promise.withResolvers<void>(), late = Promise.withResolvers<void>();
+  const held = { refusal: false, readback: false, late: false };
+  let verify: string | undefined;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    if (pathname === "/api/v1/assistant/respond" || pathname === "/api/v1/assistant/turns") {
+      sends.push(pathname);
+      throw Error("Unexpected Assistant send");
+    }
+    if (pathname === verify) {
+      const response = await send(input, init);
+      held.readback = true;
+      await readback.promise;
+      return response;
+    }
+    if (pathname !== "/api/v1/assistant/history" || init?.method !== "POST") return send(input, init);
+    assert.ok(typeof init.body === "string");
+    const operation = AssistantHistoryOperationSchema.parse(JSON.parse(init.body));
+    if (operation.operation !== "select") return send(input, init);
+    if (!held.refusal) await changeOther();
+    if (operation.conversationId === CHAT) {
+      held.late = true;
+      await late.promise;
+    }
+    const response = await send(input, init);
+    const result = AssistantHistoryResultSchema.parse(await response.clone().json());
+    if (result.state === "refused") {
+      assert.equal(result.code, "ASSISTANT_CONVERSATION_STALE");
+      held.refusal = true;
+      await refusal.promise;
+    } else if (operation.conversationId !== CHAT) {
+      verify = `/api/v1/assistant/conversations/${operation.conversationId}`;
+    }
+    return response;
+  });
+  return { held, sends, refusal, readback, late };
+}
+
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
+it("keeps History through a refused selection and recovery, then saves New chat after the selection it replaced", async () => {
+  const relay = await world.open("assistant-models");
+  const { client, waitFor, press } = relay;
+  assert.equal((await client.readProfileSession()).state, "active");
+  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantHistoryWrite === "function"
+    && typeof client.assistantConversation === "function");
+  const assistantHistory = client.assistantHistory.bind(client);
+  const assistantHistoryWrite = client.assistantHistoryWrite.bind(client);
+  const assistantConversation = client.assistantConversation.bind(client);
+  const other = randomUUID();
+  const addMessage = async (conversationId: string, expectedRevision: number, text: string) => {
+    const added = await assistantHistoryWrite({ operation: "local", conversationId, expectedRevision, messageId: randomUUID(), text });
+    assert.equal(added.state, "saved");
+  };
+  for (const [conversationId, title] of [[other, "Travel forms"], [CHAT, "Filed forms"]] as const) {
+    const saved = await client.assistantHistoryWrite({ operation: "create", conversationId, title });
+    assert.ok(saved.state === "saved");
+    await addMessage(conversationId, saved.revision, title);
+  }
+  const original = await assistantConversation(CHAT);
+  const panel = () => document.querySelector("#hub-shell-assistant:not([hidden])");
+  const history = () => panel()?.querySelector(".hub-history") ?? null;
+  const visible = () => panel()?.querySelector("[data-hub-assistant-slot]:not([hidden])") ?? null;
+  const show = async (title: string, transcript = title) => {
+    await waitFor(() => visible()?.querySelector(".hub-chat-title")?.textContent === title ? visible()?.querySelector('textarea[name="message"]') : undefined, title);
+    assert.equal(visible()?.querySelector('[role="log"]')?.textContent, transcript);
+  };
+  const checkHistory = async (selected: string) => {
+    assert.ok(history());
+    assert.ok(visible() === null);
+    assert.equal((await assistantHistory()).selectedId, selected);
+  };
+  const traffic = holdSelections(async () => {
+    const { revision } = await assistantConversation(other);
+    await addMessage(other, revision, "Updated");
+  });
+  try {
+    await relay.show();
+    await press(() => document.querySelector("[data-startup-loading]") ? null : document, /^Assistant$/u);
+    await show("Filed forms");
+    await press(panel, /^History$/u);
+    await press(history, /^Travel forms/u);
+    await waitFor(() => traffic.held.refusal || undefined, "the held refusal");
+    await checkHistory(CHAT);
+    await act(async () => traffic.refusal.resolve());
+    await waitFor(() => history()?.textContent?.includes(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE) || undefined, "the selection refusal");
+    await checkHistory(CHAT);
+    await press(history, /^Travel forms/u);
+    await waitFor(() => traffic.held.readback || undefined, "the held conversation readback");
+    await checkHistory(other);
+    await act(async () => traffic.readback.resolve());
+    await show("Travel forms", "Travel formsUpdated");
+    await press(panel, /^History$/u);
+    await press(history, /^Filed forms/u);
+    await waitFor(() => traffic.held.late || undefined, "the held selection of Filed forms");
+    await checkHistory(other);
+    await press(panel, /^New chat$/u);
+    await settle();
+    const waiting = await assistantHistory();
+    assert.equal(waiting.selectedId, other);
+    assert.equal(waiting.chats.length, 2);
+    await act(async () => traffic.late.resolve());
+    await show("New chat", "How can I help?");
+    const { selectedId } = await assistantHistory();
+    assert.ok(selectedId && selectedId !== CHAT && selectedId !== other);
+    assert.ok((await assistantConversation(CHAT)).revision > original.revision);
+    await settle();
+    assert.equal(visible()?.querySelector(".hub-chat-title")?.textContent, "New chat");
+    assert.equal(visible()?.querySelector('[role="log"]')?.textContent, "How can I help?");
+    assert.equal((await assistantHistory()).selectedId, selectedId);
+    assert.deepEqual((await assistantConversation(CHAT)).messages, original.messages);
+    assert.deepEqual(traffic.sends, []);
+  } finally {
+    await act(async () => {
+      traffic.refusal.resolve();
+      traffic.readback.resolve();
+      traffic.late.resolve();
+    });
+  }
+});
+
+function holdPreferenceAnswer() {
+  const send = globalThis.fetch;
+  const submits: string[] = [];
+  const decoded: { ok: boolean; valid: boolean }[] = [];
+  const answer = Promise.withResolvers<void>();
+  const gate = { armed: false, asked: 0, held: false };
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname } = new URL(input instanceof Request ? input.url : input);
+    if (init?.method === "POST" && /^\/api\/v1\/(?:commands|start-plans|assistant\/(?!history$))/u.test(pathname)) {
+      submits.push(pathname);
+      throw Error("Unexpected submit");
+    }
+    const expected = gate.armed && pathname === "/api/v1/assistant/model-preference" && ++gate.asked === 1;
+    const response = await send(input, init);
+    if (!expected) return response;
+    const body: unknown = await response.json();
+    response.json = async () => {
+      await answer.promise;
+      decoded.push({ ok: response.ok, valid: AssistantModelPreferenceViewSchema.safeParse(body).success });
+      return body;
+    };
+    gate.held = true;
+    return response;
+  });
+  return { gate, submits, decoded, answer };
+}
+
+it("shows no completion on the launcher after leaving a chat that still waits for its answer", async () => {
+  const relay = await world.open("assistant-models");
+  const { client, waitFor, press } = relay;
+  assert.equal((await client.readProfileSession()).state, "active");
+  assert.ok(typeof client.assistantHistory === "function" && typeof client.assistantHistoryWrite === "function");
+  const assistantHistory = client.assistantHistory.bind(client);
+  const other = randomUUID();
+  for (const [conversationId, title] of [[other, "Travel forms"], [CHAT, "Filed forms"]] as const) {
+    assert.equal((await client.assistantHistoryWrite({ operation: "create", conversationId, title })).state, "saved");
+  }
+  const panel = () => document.querySelector("#hub-shell-assistant:not([hidden])");
+  const ready = (title: string) => waitFor(() => {
+    const chat = panel()?.querySelector("[data-hub-assistant-slot]:not([hidden])");
+    return chat?.querySelector(".hub-chat-title")?.textContent === title ? chat.querySelector("#hub-model-trigger:enabled") : undefined;
+  }, `${title} with an enabled composer`);
+  const launcher = () => document.querySelector("[data-assistant-launcher]");
+  const mark = () => {
+    const icon = launcher()?.querySelector("svg");
+    return icon ? icon.getAttribute("data-state") ?? "idle" : "missing";
+  };
+  const marks = ["thinking"];
+  const observer = new MutationObserver(() => {
+    const next = mark();
+    if (next !== marks.at(-1)) marks.push(next);
+  });
+  const traffic = holdPreferenceAnswer();
+  try {
+    await relay.show();
+    await press(() => document.querySelector("[data-startup-loading]") ? null : document, /^Assistant$/u);
+    await ready("Filed forms");
+    const button = launcher(), field = panel()?.querySelector<HTMLTextAreaElement>('textarea[name="message"]');
+    assert.ok(button && field);
+    assert.equal(mark(), "idle");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, ASSISTANT_MODEL_COMMAND);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    traffic.gate.armed = true;
+    await press(panel, /^Send message$/u);
+    await waitFor(() => traffic.gate.held || undefined, "the held model preference answer");
+    assert.equal(mark(), "thinking");
+    observer.observe(button, { attributes: true, attributeFilter: ["data-state"], childList: true, subtree: true });
+
+    await press(panel, /^History$/u);
+    await press(() => panel()?.querySelector(".hub-history") ?? null, /^Travel forms/u);
+    await ready("Travel forms");
+    await press(panel, /^Close assistant$/u);
+    assert.equal(button.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(marks, ["thinking", "idle"], "the launcher goes from thinking straight to idle for the other chat");
+
+    assert.deepEqual(traffic.decoded, []);
+    await act(async () => traffic.answer.resolve());
+    await waitFor(() => traffic.decoded.length > 0 || undefined, "the late model preference answer to be read");
+    await act(async () => undefined);
+    assert.deepEqual(traffic.decoded, [{ ok: true, valid: true }]);
+    assert.equal(traffic.gate.asked, 1);
+    assert.ok(launcher() === button, "the observed launcher is still the one on screen");
+    assert.equal(mark(), "idle");
+    assert.deepEqual(marks, ["thinking", "idle"], "the late answer leaves the launcher idle");
+    assert.equal((await assistantHistory()).selectedId, other);
+    assert.deepEqual(traffic.submits, []);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    observer.disconnect();
+    await act(async () => traffic.answer.resolve());
+  }
+});
 
 it("opens an empty New chat panel with a header, empty state and composer when no chat is stored", async () => {
   const shell = servedShell({ history: { chats: [], selectedId: null, needsYou: 0 } });

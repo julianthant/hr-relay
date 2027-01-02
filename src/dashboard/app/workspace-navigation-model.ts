@@ -21,6 +21,7 @@ const ASIDE_RUN_NOTICE = {
 };
 
 export function sectionView({ settings, view }: AppRouteState, next: string): AppRouteState["view"] {
+  if (next === "activity" && view) return { ...view, activityPeriods: undefined, activityOrigin: undefined, activityBrowse: undefined, activityFilters: undefined };
   if (settings === next) return view;
   if (next === "records" && view?.dailyRecords) return { ...view, dailyRecords: undefined };
   return next === "spreadsheets" && view?.spreadsheet ? { ...view, spreadsheet: undefined } : view;
