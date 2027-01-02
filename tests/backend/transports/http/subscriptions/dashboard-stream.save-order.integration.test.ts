@@ -158,7 +158,11 @@ it.each([
   }
 });
 
-it.each(["cached", "reopened"])("keeps the latest Save answer after a deadline retry selects a %s panel", async source => {
+it.each([
+  { source: "cached", immediate: false },
+  { source: "reopened", immediate: false },
+  { source: "reopened", immediate: true },
+])("keeps the latest Save answer after a deadline retry selects a $source panel (immediate push $immediate)", async ({ source, immediate }) => {
   const world = await makeWorld({ descriptors: { resolve: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined } });
   queuedEventOf(world, { seed: 1, descriptor: personLookupDescriptor });
   const { hub, opening, complete, timers, push, reopened, evict, panelOpens } = saveStream(world);
@@ -179,13 +183,14 @@ it.each(["cached", "reopened"])("keeps the latest Save answer after a deadline r
     if (source === "reopened") {
       await reopened.promise;
       push(3, saveBody(3, true));
+      if (immediate) push(4, saveBody(4, false));
     }
     await vi.waitFor(() => {
       const retry = shown[2];
       assert.ok(retry?.state === "available" && retry.detail.rowRevision === 3);
     });
     assert.equal(panelOpens(), source === "cached" ? 1 : 2);
-    push(4, saveBody(4, false));
+    if (!immediate) push(4, saveBody(4, false));
     await vi.waitFor(() => {
       const last = shown.at(-1);
       assert.ok(last?.state === "available" && last.detail.rowRevision === 4);

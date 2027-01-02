@@ -11,7 +11,11 @@ interface ModelPosition {
 type ReadyBody = Readonly<Omit<ViewBody, "key" | "pinned" | "bodySeq"> & { generation: number; seq: number }>;
 type CachedBody = Readonly<{ body: string; ready: ReadyBody; acknowledged: number }>;
 type ViewFloor = Readonly<{ request: number; position: number }>;
-type OpenOptions = { onIssued?: ((request: number) => void) | undefined; minimum?: () => ViewFloor | undefined };
+type OpenOptions = {
+  onIssued?: ((request: number) => void) | undefined;
+  minimum?: () => ViewFloor | undefined;
+  onSelected?: () => void;
+};
 
 export interface ReadModel {
   position(): ModelPosition;
@@ -109,7 +113,7 @@ function openRequest(host: Host, key: ViewKey, reopen?: number): RequestBody {
 }
 
 function openView(host: Host, key: ViewKey, signal: AbortSignal,
-  { queue, onIssued, minimum }: OpenOptions & { queue: QueueInput | undefined }): Promise<string> {
+  { queue, onIssued, minimum, onSelected }: OpenOptions & { queue: QueueInput | undefined }): Promise<string> {
   if (!signal.aborted && host.position.state !== "degraded") {
     if (queue !== undefined) host.queue = queue;
     const token = host.issued + 1;
@@ -118,7 +122,11 @@ function openView(host: Host, key: ViewKey, signal: AbortSignal,
     host.opens.set(key, opens);
     signal.addEventListener("abort", () => { release(host, key, token); }, { once: true });
   }
-  return wait(host, request => bodyOf(host, key, minimum?.(), request)?.body, signal, openRequest(host, key));
+  return wait(host, request => {
+    const selected = bodyOf(host, key, minimum?.(), request);
+    if (selected !== undefined) onSelected?.();
+    return selected?.body;
+  }, signal, openRequest(host, key));
 }
 
 function refuseOpens(host: Host, { key, cause }: ViewRefusal, acknowledged: number, refused: Map<number, RefusalCause>): void {
