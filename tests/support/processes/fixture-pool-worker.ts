@@ -1,3 +1,5 @@
+import { createOnbaseDriver } from "../../../src/backend/systems/onbase/driver/interpreter.js";
+import { fakeOnbasePage } from "../helpers/browser/fake-onbase-page.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,7 +77,7 @@ try {
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock, barrier)
-      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
+      : sessionFactoryHarness({ ucpath, crm: healthyCrmDriver, onbase: () => createOnbaseDriver(() => undefined, fakeOnbasePage().page, systemClock) });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
