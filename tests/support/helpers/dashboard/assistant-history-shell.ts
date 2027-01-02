@@ -194,3 +194,36 @@ export async function editEvidence(client: Pick<ReturnType<typeof assistantHisto
   assert.ok(row);
   return { expectedRevision: row.revision, expectedEditToken: row.editToken };
 }
+
+export async function delayedPeerDraft(queued: boolean, detail?: ShellOptions["detail"]) {
+  const release = Promise.withResolvers<void>();
+  let pending = false;
+  const view = await shell(true, undefined, undefined, {
+    detail,
+    draft: async (input, write) => {
+      if (input.composer === "Local text") {
+        pending = true;
+        await release.promise;
+      }
+      return write();
+    },
+  });
+  const peer = view.connect();
+  const peerDraft = { operation: "draft", conversationId: CHAT, draft: "Peer draft", composer: "Peer composer" } as const;
+  async function refuse() {
+    const field = await typeDraft("Local text");
+    const started = pending;
+    const local = queued ? "Later text" : "Local text";
+    if (queued) await typeDraft(local);
+    await click('#hub-panel-assistant [aria-label="History"]');
+    const start = view.server.writes.length;
+    await click('[aria-label="Delete chat Saved chat"]');
+    const dialog = document.querySelector('[role="dialog"]');
+    const result = await peer.assistantHistoryWrite?.(peerDraft);
+    const saved = await view.server.client.assistantConversation(CHAT);
+    await act(async () => release.resolve());
+    await view.settle();
+    return { field, saved, start, local, started, dialog, result };
+  }
+  return { view, peer, peerDraft, release, refuse };
+}

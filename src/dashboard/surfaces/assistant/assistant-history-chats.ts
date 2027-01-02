@@ -3,7 +3,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { restoreSelection } from './assistant-history-drafts.js';
-import { editCapture } from './assistant-history-edit.js';
+import { editCapture, verifyEditReadback } from './assistant-history-edit.js';
 import { matchesSummary, rememberDetail } from './assistant-history-edit-evidence.js';
 import {
   changed, inTurn, observe, readBack, readServedChat, reload, reportServed, requireRevision, write, type HistoryStore,
@@ -64,10 +64,23 @@ function selectionRow(store: HistoryStore, id: string, saved: number, { conversa
   return { row, newerReport: latest !== list };
 }
 
-async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
+type Selection = {
+  id: string; signal: AbortSignal; replaceDraft: HubChat['replaceDraft'];
+};
+
+function checkReplacement(store: HistoryStore, { id, signal, replaceDraft }: Selection, started: number) {
+  signal.throwIfAborted();
+  const draft = store.drafts.get(id);
+  if (draft?.state !== 'failed' || draft.replaceDraft !== replaceDraft || draft.latest !== replaceDraft
+    || started < (store.detailVersions.get(id) ?? 0)) {
+    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
+}
+
+async function selectChat(store: HistoryStore, unverified: Set<string>, choice: Selection): Promise<void> {
+  const { id, signal, replaceDraft } = choice;
   const returning = (store.view.selectedId ?? store.view.chats[0]?.id) !== id && store.conversations.has(id);
   const draft = store.drafts.get(id);
-  const conflict = draft?.conflict;
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
@@ -75,8 +88,15 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   signal.throwIfAborted();
   const { conversation, list, started } = snapshot;
   const { row, newerReport } = selectionRow(store, id, saved, snapshot);
+  if (replaceDraft !== undefined) {
+    await verifyEditReadback(store, row, conversation);
+    checkReplacement(store, choice, started);
+    if (selectionRow(store, id, saved, snapshot).row.editToken !== row.editToken) {
+      throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+    }
+  }
   if (!observe(store, conversation, started)) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  if (returning && draft === store.drafts.get(id) && conflict === draft?.conflict) {
+  if (replaceDraft !== undefined || returning && draft === store.drafts.get(id) && draft?.state !== 'failed') {
     restoreSelection(store, draft, conversation);
   }
   const chats = store.view.chats.map(chat => chat.id === id ? row : chat);
@@ -96,7 +116,10 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     source: 'local', prepareEdit: consent.prepareEdit,
     read: () => {
       const now = systemClock.nowMs();
-      return store.view.chats.filter(({ id, expiresAt }) => id === selectedId() || Date.parse(expiresAt) > now).map(chat => chatOf(chat, now));
+      return store.view.chats.filter(({ id, expiresAt }) => id === selectedId() || Date.parse(expiresAt) > now).map(chat => {
+        const replaceDraft = store.drafts.get(chat.id)?.replaceDraft;
+        return { ...chatOf(chat, now), ...(replaceDraft && { replaceDraft }) };
+      });
     },
     subscribe(listener) {
       store.listeners.add(listener);
@@ -104,7 +127,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    select: (id, chosen) => selectChat(store, unverified, id, whileChosen(chosen)),
+    select: (id, chosen, replaceDraft) => selectChat(store, unverified, { id, signal: whileChosen(chosen), replaceDraft }),
     async create(chosen) {
       const id = await createChat(store, served, whileChosen(chosen));
       const created = store.view.chats.find(chat => chat.id === id);

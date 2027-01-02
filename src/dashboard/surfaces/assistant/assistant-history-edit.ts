@@ -20,7 +20,7 @@ async function readEditSummary(store: HistoryStore, original: Summary, revision:
     || fresh.expiresAt !== original.expiresAt) throw staleEdit();
   return fresh;
 }
-async function verifyEditReadback(store: HistoryStore, fresh: Summary, seen: AssistantM1ConversationWire | undefined) {
+export async function verifyEditReadback(store: HistoryStore, fresh: Summary, seen: AssistantM1ConversationWire | undefined) {
   const stored = await readServedChat(store, fresh.id);
   if (!sameConversation(seen, stored) || stored.revision !== fresh.revision || stored.title !== fresh.title) throw staleEdit();
   await verifySummary(store, fresh);

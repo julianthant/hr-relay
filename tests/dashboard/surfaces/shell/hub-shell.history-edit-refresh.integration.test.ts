@@ -4,7 +4,7 @@ import { act } from "react";
 import { expect, it, vi } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
-import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
+import { CHAT, OTHER, click, confirmEdit, delayedPeerDraft, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
 
 setupHistoryShell();
 
@@ -140,6 +140,82 @@ it.each(["empty", "locally saved"] as const)("refuses a newer detail on return t
     release.resolve();
     summary.mockRestore();
     transcript.mockRestore();
+    await view.close();
+  }
+});
+
+it("keeps the local draft when a peer saves during the replacement read", async () => {
+  const hold = Promise.withResolvers<void>();
+  let pause = false, held = false;
+  const { view, peer, peerDraft, release, refuse } = await delayedPeerDraft(true, async (id, response) => {
+    if (pause && id === CHAT && !held) {
+      held = true;
+      await hold.promise;
+    }
+    return response;
+  });
+  const { client, writes } = view.server;
+  try {
+    const { saved } = await refuse();
+    await click('[aria-label="Rename chat Saved chat"]');
+    await click(".hub-chat-open:not([aria-current])");
+    await click(history);
+    const target = ".hub-chat-open:not([aria-current])";
+    expect(document.querySelector(target)?.textContent).toContain("Replace unsaved text with saved text");
+    pause = true;
+    const start = writes.length;
+    await click(target);
+    expect(held).toBe(true);
+    const previous = { draft: peerDraft.draft, composer: peerDraft.composer };
+    const changed = { ...peerDraft, previous, draft: "New draft", composer: "New composer" };
+    expect(await peer.assistantHistoryWrite?.(changed)).toMatchObject({ state: "saved" });
+    await act(async () => hold.resolve());
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(document.querySelector(".hub-chat-open[aria-current]")?.textContent).toContain("Other chat");
+    expect(document.querySelector(target)?.textContent).toContain("Replace unsaved text with saved text");
+    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: changed.draft, composer: changed.composer });
+    await click(target);
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value).toBe(changed.composer);
+    expect(writes.slice(start)).toEqual([
+      { operation: "select", conversationId: CHAT, expectedRevision: saved.revision },
+      changed,
+      { operation: "select", conversationId: CHAT, expectedRevision: saved.revision + 1 },
+    ]);
+  } finally {
+    hold.resolve();
+    release.resolve();
+    await view.close();
+  }
+});
+
+it.each(["unchecked", "typed again"] as const)("keeps %s local text on return without offering replacement", async scenario => {
+  const { view, peerDraft, release, refuse } = await delayedPeerDraft(true);
+  const { client, writes } = view.server;
+  try {
+    const { local, saved } = await refuse();
+    const other = await client.assistantConversation(OTHER);
+    const start = writes.length;
+    if (scenario === "typed again") {
+      await click('[aria-label="Rename chat Saved chat"]');
+      await click(history);
+      await typeDraft("Newest text");
+      await view.settle();
+      await click(history);
+    }
+    await click(".hub-chat-open:not([aria-current])");
+    await click(history);
+    const target = ".hub-chat-open:not([aria-current])";
+    expect(document.querySelector(target)?.textContent).not.toContain("Replace unsaved text");
+    await click(target);
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value).toBe(scenario === "typed again" ? "Newest text" : local);
+    expect(document.querySelector("#hub-shell-assistant")?.textContent).toContain("Chat not saved");
+    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: peerDraft.draft, composer: peerDraft.composer });
+    expect(writes.slice(start)).toEqual([
+      { operation: "select", conversationId: OTHER, expectedRevision: other.revision },
+      { operation: "select", conversationId: CHAT, expectedRevision: saved.revision },
+    ]);
+  } finally {
+    release.resolve();
     await view.close();
   }
 });

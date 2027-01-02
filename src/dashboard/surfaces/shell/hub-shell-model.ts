@@ -2,7 +2,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObj
 import type { AssistantFailureCode, AssistantHistoryOperation } from "../../../models/dashboard/assistant.js";
 
 export type AssistantEditPrecondition = Readonly<Pick<Extract<AssistantHistoryOperation, { operation: "clear" }>, "expectedRevision" | "expectedEditToken">>;
-export interface HubChat { readonly id: string; readonly title: string; readonly edit?: AssistantEditPrecondition; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
+export interface HubChat {
+  readonly id: string; readonly title: string; readonly edit?: AssistantEditPrecondition; readonly replaceDraft?: object;
+  readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier";
+}
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
@@ -11,7 +14,7 @@ export interface HubChatsPort {
   remove(id: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   create(signal?: AbortSignal): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string, signal?: AbortSignal): Promise<void>;
+  select?(id: string, signal?: AbortSignal, replaceDraft?: object): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -108,9 +111,9 @@ export function useHubChats(supplied?: HubChatsPort) {
       if (selected.current === selection) setSettled(count => count + 1);
     },
     remove: (id: string, edit?: AssistantEditPrecondition | null) => settle(() => port.remove(id, edit), 'Chat could not be deleted.'),
-    select: (id: string) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
+    select: (id: string, replaceDraft?: object) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
       : choose(id, async signal => {
-        await port.select?.(id, signal);
+        await port.select?.(id, signal, replaceDraft);
         return id;
       }, 'Chat could not be opened.'),
     dropSelection: () => {

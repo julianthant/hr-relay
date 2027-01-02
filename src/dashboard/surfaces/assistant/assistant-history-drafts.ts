@@ -5,7 +5,7 @@ type DraftText = Readonly<{ draft: string; composer: string }>;
 export type DraftEntry = {
   previous: DraftText;
   attempted?: DraftText;
-  conflict?: DraftText;
+  replaceDraft?: DraftText;
   latest: DraftText;
   next: DraftText | undefined;
   drain: Promise<boolean>;
@@ -25,7 +25,7 @@ function markSaved(store: HistoryStore, entry: DraftEntry): void {
 const sameText = (a: DraftText | undefined, b: DraftText) => a?.draft === b.draft && a.composer === b.composer;
 
 export function reviewFailure(store: HistoryStore, entry: DraftEntry, detail: DraftText & { revision: number }): void {
-  delete entry.conflict;
+  delete entry.replaceDraft;
   if (entry.attempted !== undefined && sameText(entry.attempted, detail)) {
     entry.previous = entry.attempted;
     if (sameText(entry.latest, detail)) {
@@ -33,17 +33,15 @@ export function reviewFailure(store: HistoryStore, entry: DraftEntry, detail: Dr
       entry.drain = Promise.resolve(true);
       markSaved(store, entry);
     }
-  } else if (!sameText(entry.previous, detail)) entry.conflict = { draft: detail.draft, composer: detail.composer };
+  } else if (!sameText(entry.previous, detail)) entry.replaceDraft = entry.latest;
 }
 
 export function restoreSelection(store: HistoryStore, entry: DraftEntry | undefined, detail: AssistantM1ConversationWire): void {
   if (entry?.state === 'failed') {
-    if (entry.conflict === undefined) return;
-    if (!sameText(entry.attempted, entry.latest) && !sameText(entry.conflict, detail)) return;
     store.conversations.set(detail.id, detail);
     store.detailVersions.set(detail.id, ++store.detailVersion);
     delete entry.attempted;
-    delete entry.conflict;
+    delete entry.replaceDraft;
     entry.drain = Promise.resolve(true);
   } else if (store.conversations.get(detail.id) !== detail) {
     return;

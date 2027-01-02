@@ -30,12 +30,15 @@ function chatRow(chat: ChatModel["chats"][number], current: boolean, onOpen: () 
       event.preventDefault();
       edit("delete", chat);
     }
-  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{shortAge(minutes)}{current && " · Current"}</small></button>
+  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}>
+    <strong>{title}</strong>
+    {!current && chat.replaceDraft ? <span>Replace unsaved text with saved text</span> : <small>{shortAge(minutes)}{current && " · Current"}</small>}
+  </button>
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", chat), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", chat), edit === undefined)}</div>;
 }
 
-async function openChat(model: ChatModel, id: string, onLeave: () => void): Promise<void> {
-  if (await model.select(id)) onLeave();
+async function openChat(model: ChatModel, chat: ChatModel["chats"][number], onLeave: () => void): Promise<void> {
+  if (await model.select(chat.id, chat.id === model.currentId ? undefined : chat.replaceDraft)) onLeave();
 }
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
@@ -45,7 +48,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void openChat(model, chat.id, onLeave);
+      void openChat(model, chat, onLeave);
     }, edit))}</section>;
   });
 }

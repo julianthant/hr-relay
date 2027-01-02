@@ -976,9 +976,13 @@ Draft saves can settle at the same conversation revision. An earlier detail read
 text from a newer confirmed local save. Failed saves keep the latest local text. Relay drops a deleted chat's
 failed draft only after a served list confirms its removal. After a failed save,
 a manual edit request reads the stored chat between matching summaries and keeps the dialog closed.
-A matching attempted pair confirms the save. Newer typing stays local. If both versions differ,
-switching away and back loads the saved pair at selection. If local typing advanced beyond the
-failed attempt, both peer fields must still match the reviewed conflict before Relay replaces that typing.
+A matching attempted pair confirms the save. Newer typing stays local. If the stored pair differs
+from the attempted and previous pairs, History offers **Replace unsaved text with saved text**
+on the chat after the operator switches away. The choice applies to the checked local text,
+including typing queued during the failed save. A later edit requires a new check.
+Relay verifies the selected detail again against the stored chat and summary before replacing
+the local text. A mismatch keeps the local text and requires a fresh choice. The next save
+uses the pair shown on return, including any peer change made while the operator was away.
 A delayed reply uses the current cached draft and composer. When the operator returns to a chat
 with no pending or failed save, Relay restores the composer from the matching History read.
 The next save checks both restored text fields, even on the first edit in this window.

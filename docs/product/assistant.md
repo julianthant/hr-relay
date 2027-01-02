@@ -79,8 +79,11 @@ saving my next change. I choose Rename or Delete to check the save. The dialog s
 If another window saves text while I’m away, returning to the chat shows the saved composer
 once my local saves have settled. If the title or revision changes between the list and detail
 reads, History keeps my current chat and shows a message. I choose the chat again to read its latest version.
-After a conflict, I copy any local text I want to keep before
-switching to another chat and back. I review the saved text before typing or confirming an edit.
+After a conflict, I copy any local text I want to keep and switch to another chat.
+In History I choose **Replace unsaved text with saved text** on the original chat.
+Relay checks the saved text again and shows it without saving my local changes.
+If I type again after the check, I use Rename or Delete to check the new text first.
+I review the saved text before typing or confirming an edit.
 A successful History read clears the failed draft of a chat deleted in another
 window. The save notice stays visible while any chat still has a failed draft.
 If another window saves text first, Relay keeps that saved text and shows my unsaved text here.
