@@ -1117,7 +1117,8 @@ pseudonym field. Storage credential checks list only the three current protected
 Account and person preferences without day rows share the editable Settings document. They join
 the same initial read, refresh or retry. Either can finish a pending read after the other leaves.
 The last reader leaving cancels it. Preferences with day rows receive updates from the stream
-and the editor, but their subscription alone cannot keep a read open.
+and the editor, but their subscription alone cannot keep a read open. Leaving Account stops an
+outstanding Duo security key list read, and the next visit requests the list again.
 
 When preferences receive the current Settings row before the editor’s read finishes, the
 open editor can save against that row. This also applies after a reset or while reconnecting.

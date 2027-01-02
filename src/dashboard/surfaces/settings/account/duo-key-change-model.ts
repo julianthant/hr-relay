@@ -92,15 +92,16 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
   useEffect(() => {
     if (port === undefined) return;
     currentOwner.current = port;
-    let cancelled = false;
-    void port.read().then(snapshot => {
-      if (!cancelled) setList({ owner: port, state: "ready", snapshot });
+    const controller = new AbortController();
+    const { signal } = controller;
+    void port.read(signal).then(snapshot => {
+      if (!signal.aborted) setList({ owner: port, state: "ready", snapshot });
     }, () => {
-      if (!cancelled) setList({ owner: port, state: "failed" });
+      if (!signal.aborted) setList({ owner: port, state: "failed" });
     });
     return () => {
-      cancelled = true;
       currentOwner.current = undefined;
+      controller.abort();
     };
   }, [port, readAttempt]);
   const refresh = () => {
