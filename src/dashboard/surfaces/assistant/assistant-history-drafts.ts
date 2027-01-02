@@ -38,7 +38,8 @@ export function reviewFailure(store: HistoryStore, entry: DraftEntry, detail: Dr
 
 export function restoreSelection(store: HistoryStore, entry: DraftEntry | undefined, detail: AssistantM1ConversationWire): void {
   if (entry?.state === 'failed') {
-    if (!sameText(entry.conflict, detail)) return;
+    if (entry.conflict === undefined) return;
+    if (!sameText(entry.attempted, entry.latest) && !sameText(entry.conflict, detail)) return;
     store.conversations.set(detail.id, detail);
     store.detailVersions.set(detail.id, ++store.detailVersion);
     delete entry.attempted;

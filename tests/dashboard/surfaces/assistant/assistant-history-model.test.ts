@@ -26,6 +26,23 @@ const oldChat = (id: string, title: string) => ({ id, title, minutes: 3, group: 
 const imports = (writes: readonly unknown[]) => writes.filter((write): write is Extract<AssistantHistoryOperation, { operation: 'import' }> =>
   typeof write === 'object' && write !== null && 'operation' in write && write.operation === 'import');
 
+it('keeps the displayed baseline when selecting the first imported chat without a saved selection', async () => {
+  const w = world(), id = randomUUID();
+  for (const batch of importBatches(id, 'Imported', undefined)) await w.server.client.assistantHistoryWrite(batch);
+  assert.equal((await w.server.client.assistantHistory()).selectedId, null);
+  const history = await w.open();
+  assert.equal(history.chats.selectedId?.(), id);
+  const draft = history.draft(id);
+  assert.equal(draft.read(), '');
+  await w.server.client.assistantHistoryWrite({ operation: 'draft', conversationId: id, draft: 'Peer', composer: 'Peer' });
+  await history.chats.select?.(id);
+  assert.equal(draft.reconciled(), undefined);
+  draft.retain('Local');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal((await w.server.client.assistantConversation(id)).composer, 'Peer');
+  assert.equal(draft.read(), 'Local');
+});
+
 it('creates one chat for an empty profile and keeps rename, select, drafts and clear on the served rows', async () => {
   const w = world(), store = await w.open();
   const [first] = store.chats.read(); assert.ok(first); assert.equal(first.title, 'New chat'); assert.equal(store.blocked(), false);

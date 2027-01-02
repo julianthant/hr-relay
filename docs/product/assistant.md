@@ -77,8 +77,8 @@ If that save fails, Relay keeps my latest text and leaves the dialog closed. A l
 start a new save. If a save response went missing, Relay checks both saved text fields before
 saving my next change. I choose Rename or Delete to check the save. The dialog stays closed.
 If another window saves text while I’m away, returning to the chat shows the saved composer
-once my local saves have settled. If the chat changes while it opens, History keeps my current
-chat and shows a message. I choose the chat again to read its latest version.
+once my local saves have settled. If the title or revision changes between the list and detail
+reads, History keeps my current chat and shows a message. I choose the chat again to read its latest version.
 After a conflict, I copy any local text I want to keep before
 switching to another chat and back. I review the saved text before typing or confirming an edit.
 A successful History read clears the failed draft of a chat deleted in another

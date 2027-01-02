@@ -159,7 +159,7 @@ it.each(["Rename", "Delete"] as const)("waits for the current chat's autosave be
   }
 });
 
-it("keeps a peer save when a delayed local draft reaches storage before Delete", async () => {
+it.each(["unchanged", "updated"] as const)("keeps a peer save when a delayed local draft reaches storage before Delete (%s)", async version => {
   const release = Promise.withResolvers<void>();
   let pending = false;
   const view = await shell(true, undefined, undefined, {
@@ -194,16 +194,22 @@ it("keeps a peer save when a delayed local draft reaches storage before Delete",
     expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: peerDraft.draft, composer: peerDraft.composer });
     expect(field.value).toBe("Local text");
     await click(".hub-chat-open:not([aria-current])");
+    const reviewed = version === "updated" ? { draft: "Updated draft", composer: "Updated composer" }
+      : { draft: peerDraft.draft, composer: peerDraft.composer };
+    if (version === "updated") {
+      expect(await peer.assistantHistoryWrite?.({ ...peerDraft, ...reviewed, previous: { draft: peerDraft.draft, composer: peerDraft.composer } }))
+        .toMatchObject({ state: "saved" });
+    }
     await click('#hub-panel-assistant [aria-label="History"]');
     await click(".hub-chat-open:not([aria-current])");
     const restored = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
     assert.ok(restored !== null);
-    expect(restored.value).toBe("Peer composer");
-    expect(await client.assistantConversation(CHAT)).toMatchObject({ draft: "Peer draft", composer: "Peer composer" });
+    expect(restored.value).toBe(reviewed.composer);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(reviewed);
     const beforeTyping = writes.length;
     await typeDraft("Reviewed text");
     expect(writes.slice(beforeTyping)).toEqual([{
-      operation: "draft", conversationId: CHAT, previous: { draft: peerDraft.draft, composer: peerDraft.composer },
+      operation: "draft", conversationId: CHAT, previous: reviewed,
       draft: "Reviewed text", composer: "Reviewed text",
     }]);
     expect((await client.assistantConversation(CHAT)).composer).toBe("Reviewed text");

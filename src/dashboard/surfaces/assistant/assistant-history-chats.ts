@@ -65,7 +65,7 @@ function selectionRow(store: HistoryStore, id: string, saved: number, { conversa
 }
 
 async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
-  const returning = store.view.selectedId !== id && store.conversations.has(id);
+  const returning = (store.view.selectedId ?? store.view.chats[0]?.id) !== id && store.conversations.has(id);
   const draft = store.drafts.get(id);
   const conflict = draft?.conflict;
   const writable = store.readOnlyReason === undefined;
