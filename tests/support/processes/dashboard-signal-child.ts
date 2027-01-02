@@ -67,9 +67,17 @@ if (fault === "queue-day-get-overtaken") {
 }
 if (fault === "journey") {
   const damage = join(barrier, "damage-ending");
+  const queuedAbsence = join(barrier, "queued-absence");
   const prepare = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).prepare.value;
   if (prepare === undefined) throw new Error("Missing SQLite prepare");
   DatabaseSync.prototype.prepare = function (this: DatabaseSync, ...args) {
+    if (args[0].startsWith("UPDATE database_states SET authority_generation=") && existsSync(queuedAbsence)) {
+      const payload = readFileSync(queuedAbsence, "utf8");
+      const result = prepare.call(this, `UPDATE write_intents SET status='retryable', payload_json=?, updated_at=json_extract(?, '$.updatedAt')
+        WHERE id=json_extract(?, '$.writeIntentId') AND status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN
+          (SELECT command_id FROM command_audits WHERE json_extract(payload_json,'$.request.type')='resolve-write-absent')`).run(payload, payload, payload);
+      if (result.changes === 1) DatabaseSync.prototype.prepare = prepare;
+    }
     if (args[0].startsWith("UPDATE database_states SET authority_generation=") && existsSync(damage)) {
       const result = prepare.call(this, `UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck')
         WHERE id=? AND status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN

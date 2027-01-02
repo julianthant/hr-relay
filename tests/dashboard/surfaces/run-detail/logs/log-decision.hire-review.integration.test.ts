@@ -187,19 +187,39 @@ describe("an I-9 profile that may already have saved", () => {
     assert.equal(onboarding.saves(), 1);
   }, 180_000);
 
+  it("stops an already queued profile retry and still saves for another person", async () => {
+    const relay = await loseSave("profile");
+    const { stored, onboarding, intent, runId } = relay;
+    const attempts = stored.writeAttempts();
+    relay.restoreEarlierAbsence(intent.writeIntentId, "queued");
+    await relay.answerNotSaved(runId);
+    await relay.ends(runId, "failed");
+    assert.deepEqual(stored.failures().filter(row => row.runId === runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    assert.deepEqual(stored.writes(), [{ task: intent.task, status: "retryable", tries: 1 }]);
+    assert.deepEqual(stored.writeAttempts(), attempts);
+    assert.equal(onboarding.saves(), 1);
+    await relay.show(runId);
+    await relay.waitFor(() => document.body.textContent?.includes("Check and finish it in I-9.") || undefined, "the instruction to check I-9");
+    const other = await startAnother(relay, "another@example.test", "Person Other");
+    await approveNewHire(relay);
+    await relay.ends(other, "done");
+    await relay.waitFor(answered(/new hire/u), "the other person's confirmed review");
+    assert.equal(onboarding.saves(), 2);
+    assert.deepEqual(stored.writes().filter(row => row.task === intent.task).map(row => row.status), ["retryable", "committed"]);
+  }, 180_000);
+
   it.each([
-    ["profile", "queued retry"], ["profile", "corrected start"], ["profile", "corrected Rerun"], ["hire", "corrected start"],
-  ] as const)("refuses a second profile after an earlier %s absence on %s", async (save, path) => {
-    const rerun = path === "corrected Rerun";
+    ["profile", "Start"], ["profile", "Rerun"], ["hire", "Start"],
+  ] as const)("refuses a corrected profile after an earlier %s absence through %s", async (save, path) => {
+    const rerun = path === "Rerun";
     const relay = await loseSave(save, rerun);
     const { stored, onboarding, intent } = relay;
     await relay.markFailed(relay.runId);
     await relay.ends(relay.runId, "failed");
-    const retry = path === "queued retry";
-    const next = rerun ? await rerunHire(relay) : await startAnother(relay, JOURNEY_HIRE_EMAIL, retry ? "Fixture Marie Hire" : "Person Other");
+    const next = rerun ? await rerunHire(relay) : await startAnother(relay, JOURNEY_HIRE_EMAIL, "Person Other");
     const review = await relay.waitFor(reviewCard, "the new hire review");
-    assert.ok(review.textContent?.includes(retry ? "last Hire, first Fixture" : "last Other, first Person"));
-    relay.restoreEarlierAbsence(intent.writeIntentId);
+    assert.ok(review.textContent?.includes("last Other, first Person"));
+    relay.restoreEarlierAbsence(intent.writeIntentId, "now");
     const attempts = stored.writeAttempts();
     await approveNewHire(relay);
     await relay.ends(next, "failed");
@@ -209,12 +229,6 @@ describe("an I-9 profile that may already have saved", () => {
     assert.equal(onboarding.saves(), 1);
     assert.deepEqual(stored.writeAttempts(), attempts);
     assert.deepEqual(stored.writes().at(-1), { task: intent.task, status: "retryable", tries: 1 });
-    if (!retry) return;
-    const other = await startAnother(relay, "another@example.test", "Person Other");
-    await approveNewHire(relay);
-    await relay.ends(other, "done");
-    await relay.waitFor(answered(/new hire/u), "the other person's confirmed review");
-    assert.equal(onboarding.saves(), 2);
-    assert.deepEqual(stored.writes().filter(row => row.task === intent.task).map(row => row.status), ["retryable", "committed"]);
+    assert.ok(!buttonsIn(document).some(button => button.textContent === "Retry step"));
   }, 180_000);
 });

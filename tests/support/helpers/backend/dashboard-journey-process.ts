@@ -107,7 +107,7 @@ function storedRows(path: string) {
   };
 }
 
-function restoreEarlierAbsence(path: string, writeIntentId: string) {
+function restoreEarlierAbsence(path: string, writeIntentId: string, queued?: string) {
   using store = new DatabaseSync(path, { timeout: 5000 });
   const payload = store.prepare("SELECT payload_json FROM write_intents WHERE id=?").get(writeIntentId)?.payload_json;
   assert.ok(typeof payload === "string");
@@ -116,10 +116,11 @@ function restoreEarlierAbsence(path: string, writeIntentId: string) {
   const { parkedCode: _code, message: _message, authorityReason: _reason, ...base } = parked;
   const retryable = WriteIntentRecordSchema.parse({ ...base, status: "retryable", resolvedAt: parked.updatedAt,
     settlement: { state: "operator-confirmed-absent", writeIntentId, generation: parked.generation, operator: "local-operator", confirmedAt: parked.updatedAt } });
-  editStoredProof(store, undefined, "UPDATE write_intents SET status='retryable', payload_json=? WHERE id=? AND status='parked'", [JSON.stringify(retryable), writeIntentId]);
+  if (queued !== undefined) writeFileSync(join(queued, "queued-absence"), JSON.stringify(retryable));
+  else editStoredProof(store, undefined, "UPDATE write_intents SET status='retryable', payload_json=? WHERE id=? AND status='parked'", [JSON.stringify(retryable), writeIntentId]);
   return () => {
     using db = new DatabaseSync(path, { timeout: 5000 });
-    editStoredProof(db, undefined, "UPDATE write_intents SET status='parked', payload_json=? WHERE id=? AND status='retryable'", [payload, writeIntentId]);
+    editStoredProof(db, undefined, "UPDATE write_intents SET status='parked', payload_json=?, updated_at=? WHERE id=? AND status='retryable'", [payload, parked.updatedAt, writeIntentId]);
   };
 }
 
@@ -209,7 +210,9 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
       running = await launch();
       return running.session;
     },
-    restoreEarlierAbsence(writeIntentId: string) { cleanups.push(restoreEarlierAbsence(profile.path, writeIntentId)); },
+    restoreEarlierAbsence(writeIntentId: string, when: "queued" | "now") {
+      cleanups.push(restoreEarlierAbsence(profile.path, writeIntentId, when === "queued" ? controls : undefined));
+    },
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);
