@@ -106,6 +106,18 @@ describe("store query plans", () => {
       assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
     } finally { await fixture.dispose(); }
   });
+  it("reads the latest save attempt through its unique key without a sort", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() => fixture.database.authority.writeAttempts.latestForIntent(randomUUID()));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM write_attempts"));
+      assert.deepEqual(reads.map(({ sql }) => normalizeSql(sql)), ["SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation DESC LIMIT 1"]);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const detail = raw.prepare(`EXPLAIN QUERY PLAN ${reads[0]?.sql ?? ""}`).all(randomUUID()).map(row => row.detail).join("\n");
+      assert.match(detail, /SEARCH write_attempts USING INDEX sqlite_autoindex_write_attempts_\d+ \(intent_id=\?\)/u);
+      assert.doesNotMatch(detail, /USE TEMP B-TREE/u);
+    } finally { await fixture.dispose(); }
+  });
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);
@@ -194,8 +206,6 @@ describe("the plan audit", () => {
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
-  [/^SELECT \* FROM write_attempts WHERE intent_id = \? ORDER BY generation DESC LIMIT 1$/u,
-    /SEARCH write_attempts USING INDEX sqlite_autoindex_write_attempts_\d+ \(intent_id=\?\)/u],
   [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
     /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
