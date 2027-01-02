@@ -110,14 +110,15 @@ function running(title: string, renamed: boolean) {
     timeline: [], steps: [{ id: "profile", title: "Read Oath Signature dates", time: "09:32:39", entries: [] }] });
 }
 
-const title = "Did the HR inquiry save in ServiceNow?";
-const context = "Check the inquiry and its PDF in ServiceNow";
+const title = "Check the ticket in ServiceNow";
+const context = "Find HDH New Hire Oaths and open Oaths.pdf. Check that it matches the approved document. Relay will not submit again.";
 const decision: LogDecision = {
   title, state: "parked", message: context,
-  served: { type: "write-unknown", title, context, choiceLabel: "Answer", options: [
-    { id: "check-again", label: "Check again", hint: "Files nothing.", recommended: true, send: { via: "action", actionKey: "check-parked-write" } },
-    { id: "saved", label: "Saved in ServiceNow", hint: "Saved leaves the save unresolved", send: { via: "action", actionKey: "confirm-write-saved" } },
-    { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run without resolving the save", send: { via: "action", actionKey: "fail-read-back" } },
+  served: { type: "write-parked", title, context, choiceLabel: "Answer", options: [
+    { id: "saved", label: "The ticket and PDF are there", hint: "Records your check. Relay cannot verify the ticket.",
+      input: { kind: "text", label: "ServiceNow ticket number", placeholder: "HRC0000001", pattern: "^HRC\\d{6,}$" },
+      send: { via: "action", actionKey: "confirm-write-saved" } },
+    { id: "mark-as-failed", label: "The ticket or PDF is missing or wrong", hint: "Ends the run. File the inquiry by hand.", send: { via: "action", actionKey: "fail-read-back" } },
   ] },
 };
 
@@ -134,7 +135,7 @@ export const OATH_STORIES = defineSurface("run-panel", { oath: {
   running: running("Running signer", false),
   renamed: running("Renamed running signer", true),
   date: { title: "Proposed oath date", ready: "[data-queue-member-word]", render: () => <Preview skipped={false} /> },
-  parked: panel("An inquiry without a confirmed result", { name: "Oath Upload", timeline: [],
+  parked: panel("An inquiry waiting for a staff check", { name: "Oath Upload", timeline: [],
     steps: [{ id: "inquiry", title: "File the HR inquiry", system: "ServiceNow", time: "09:32:39",
       entries: [{ id: "answer", kind: "decision", time: "09:32:39", decision }] }] }, "[data-decision-state]"),
 } });

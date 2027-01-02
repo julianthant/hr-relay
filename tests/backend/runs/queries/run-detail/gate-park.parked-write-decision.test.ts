@@ -40,14 +40,19 @@ describe("parkedWriteDecision", () => {
     assert.equal(pattern.test("T123456"), true);
   });
 
-  it("names the parked HR inquiry without serving an absence answer", () => {
-    const decision = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD]);
-    assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
-    assert.equal(decision.context, "Check the inquiry and its PDF in ServiceNow");
-    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
-    assert.equal(decision.options[1]?.hint, "Saved leaves the save unresolved");
-    const active = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD, FAIL]);
-    assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
+  it("asks staff to check the filed inquiry by its PDF name, with a ticket number and no absence answer", () => {
+    const inquiry = { ...KUALI, taskId: "servicenow/submit-inquiry", fileName: "Oaths.pdf" };
+    const decision = parkedWriteDecision(inquiry, [RECHECK, FAIL]);
+    assert.equal(decision.title, "Check the ticket in ServiceNow");
+    assert.equal(decision.context, "Find HDH New Hire Oaths and open Oaths.pdf. Check that it matches the approved document. Relay will not submit again.");
+    assert.deepEqual(decision.options.map(({ id, label }) => [id, label]), [
+      ["saved", "The ticket and PDF are there"], ["mark-as-failed", "The ticket or PDF is missing or wrong"]]);
+    const input = decision.options[0]?.input;
+    assert.ok(input?.kind === "text" && input.pattern);
+    assert.equal(new RegExp(input.pattern, "u").test("HRC12345"), false);
+    assert.equal(new RegExp(input.pattern, "u").test("HRC0012345"), true);
+    assert.equal(decision.options.some(({ hint }) => /verified/iu.test(hint ?? "")), false);
+    assert.deepEqual(parkedWriteDecision(inquiry, [FAIL]).options.map(({ id }) => id), ["mark-as-failed"]);
   });
 
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
