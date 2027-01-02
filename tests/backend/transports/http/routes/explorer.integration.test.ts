@@ -252,6 +252,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "emergency-contact", title: "Emergency Contact", depth: 0 },
       { id: "oath-signature", title: "Oath Signature", depth: 0 },
       { id: "oath-upload", title: "Oath Upload", depth: 0 },
+      { id: "onbase-import", title: "OnBase Import", depth: 0 },
     ]);
   } finally {
     await world.dispose();

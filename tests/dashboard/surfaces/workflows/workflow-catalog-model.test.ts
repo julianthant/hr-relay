@@ -48,10 +48,10 @@ describe("frontend workflow catalog", () => {
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
     expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual([
       "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
-      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "i9-check-start", "process-eid",
+      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "i9-check-start", "process-eid",
     ]);
     expect(catalog.map(entry => entry.id).sort()).toEqual([
-      "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup",
+      "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup",
       "onboarding", "person-lookup", "process-eid", "separations", "ucpath-transaction-lookup", "work-study",
     ]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);

@@ -12,6 +12,7 @@ import { oathUploadWorkflow } from "../../../../src/workflows/oath-upload/workfl
 import { oathSignatureWorkflow } from "../../../../src/workflows/oath-signature/workflow.js";
 import { ucpathCheckWorkflow } from "../../../../src/workflows/ucpath-check/workflow.js";
 import { onbaseLookupWorkflow } from "../../../../src/workflows/onbase-lookup/workflow.js";
+import { onbaseImportWorkflow } from "../../../../src/workflows/onbase-import/workflow.js";
 import { compileFixtureWorkflow } from "../../../support/fixtures/workflow-definition-fixtures.js";
 import { createSearchWorkflowDefinitionFixtures } from "../../../support/helpers/search-workflow-definition-fixtures.js";
 
@@ -43,11 +44,12 @@ describe("workflow descriptor registry", () => {
     expect(WORKFLOW_MODULES).toEqual([
       personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), registeredModule(processEidWorkflow), separationsModule, onboardingModule,
       registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
-      registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseLookupWorkflow), registeredModule(ucpathCheckWorkflow),
+      registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseImportWorkflow),
+      registeredModule(onbaseLookupWorkflow), registeredModule(ucpathCheckWorkflow),
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
-      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "ucpath-check",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "ucpath-check",
     ]);
 
     for (const module of WORKFLOW_MODULES) {
