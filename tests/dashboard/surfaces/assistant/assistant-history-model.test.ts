@@ -35,7 +35,7 @@ it('keeps the displayed baseline when selecting the first imported chat without 
   const draft = history.draft(id);
   assert.equal(draft.read(), '');
   await w.server.client.assistantHistoryWrite({ operation: 'draft', conversationId: id, draft: 'Peer', composer: 'Peer' });
-  await history.chats.select?.(id);
+  await history.chats.select?.(id, undefined, undefined, id);
   assert.equal(draft.reconciled(), undefined);
   draft.retain('Local');
   await new Promise(resolve => setTimeout(resolve, 0));

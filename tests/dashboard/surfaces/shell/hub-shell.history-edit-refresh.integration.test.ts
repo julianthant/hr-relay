@@ -145,6 +145,36 @@ it.each(["empty", "locally saved"] as const)("refuses a newer detail on return t
   }
 });
 
+it.each(["empty", "locally saved"] as const)("saves the first edit after a refused return to a previously %s chat that a peer selected", async initial => {
+  const view = await shell(true, undefined, undefined, {});
+  const { client, writes } = view.server, peer = view.connect();
+  try {
+    const local = { draft: "Local text", composer: "Local text" }, saved = { draft: "Peer draft", composer: "Peer composer" };
+    if (initial === "locally saved") await typeDraft(local.composer);
+    await switchAway();
+    await click(history);
+    await view.settle();
+    const { expectedRevision } = await editEvidence(client, CHAT), start = writes.length, target = ".hub-chat-open:not([aria-current])";
+    const select = { operation: "select", conversationId: CHAT, expectedRevision } as const;
+    const draft = { operation: "draft", conversationId: CHAT, ...saved, ...(initial === "locally saved" ? { previous: local } : {}) } as const;
+    for (const write of [select, draft]) expect(await peer.assistantHistoryWrite?.(write)).toMatchObject({ state: "saved" });
+    await click(target);
+    await view.settle();
+    expect(view.created()).toBe(CHAT);
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(document.querySelector(".hub-chat-open[aria-current]")?.textContent).toContain("Other chat");
+    await click(target);
+    expect(document.querySelector(".hub-chat-title")?.textContent).toBe("Saved chat");
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[name="message"]')?.value).toBe(saved.composer);
+    const next = { draft: "Peer composer!", composer: "Peer composer!" };
+    await typeDraft(next.composer);
+    expect(writes.slice(start)).toEqual([select, draft, select, { ...select, expectedRevision: expectedRevision + 1 },
+      { operation: "draft", conversationId: CHAT, previous: saved, ...next }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(next);
+    expect(document.querySelector("#hub-shell-assistant")?.textContent).not.toContain("Chat not saved");
+  } finally { await view.close(); }
+});
+
 it("keeps the local draft when a peer saves during the replacement read", async () => {
   const hold = Promise.withResolvers<void>();
   let pause = false, held = false;

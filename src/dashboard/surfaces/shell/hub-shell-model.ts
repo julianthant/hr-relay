@@ -14,7 +14,7 @@ export interface HubChatsPort {
   remove(id: string, edit?: AssistantEditPrecondition | null): Promise<void>;
   create(signal?: AbortSignal): Promise<HubChat>;
   selectedId?(): string | undefined;
-  select?(id: string, signal?: AbortSignal, replaceDraft?: object): Promise<void>;
+  select?(id: string, signal?: AbortSignal, replaceDraft?: object, shownId?: string): Promise<void>;
   subscribe?(this: void, listener: () => void): () => void;
   version?(this: void): unknown;
 }
@@ -113,7 +113,7 @@ export function useHubChats(supplied?: HubChatsPort) {
     remove: (id: string, edit?: AssistantEditPrecondition | null) => settle(() => port.remove(id, edit), 'Chat could not be deleted.'),
     select: (id: string, replaceDraft?: object) => choice.current?.selecting === id && !choice.current.settled ? Promise.resolve(false)
       : choose(id, async signal => {
-        await port.select?.(id, signal, replaceDraft);
+        await port.select?.(id, signal, replaceDraft, currentId);
         return id;
       }, 'Chat could not be opened.'),
     dropSelection: () => {

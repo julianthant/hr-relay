@@ -65,7 +65,7 @@ function selectionRow(store: HistoryStore, id: string, saved: number, { conversa
 }
 
 type Selection = {
-  id: string; signal: AbortSignal; replaceDraft: HubChat['replaceDraft'];
+  id: string; signal: AbortSignal; replaceDraft: HubChat['replaceDraft']; shownId: string | undefined;
 };
 
 function checkReplacement(store: HistoryStore, { id, signal, replaceDraft }: Selection, started: number) {
@@ -77,11 +77,9 @@ function checkReplacement(store: HistoryStore, { id, signal, replaceDraft }: Sel
   }
 }
 
-const openChatId = ({ view }: HistoryStore) => view.selectedId ?? view.chats[0]?.id;
-
 async function selectChat(store: HistoryStore, unverified: Set<string>, choice: Selection): Promise<void> {
-  const { id, signal, replaceDraft } = choice;
-  const returning = openChatId(store) !== id && store.conversations.has(id);
+  const { id, signal, replaceDraft, shownId } = choice;
+  const returning = shownId !== id && store.conversations.has(id);
   const draft = store.drafts.get(id);
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
@@ -116,7 +114,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
   const consent = editCapture(store);
   const unverified = new Set<string>();
   const whileChosen = (chosen = store.signal) => AbortSignal.any([store.signal, chosen]);
-  const selectedId = () => openChatId(store);
+  const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local', prepareEdit: consent.prepareEdit,
     read: () => {
@@ -132,7 +130,7 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
     },
     version: () => store.view,
     selectedId,
-    select: (id, chosen, replaceDraft) => selectChat(store, unverified, { id, signal: whileChosen(chosen), replaceDraft }),
+    select: (id, chosen, replaceDraft, shownId) => selectChat(store, unverified, { id, signal: whileChosen(chosen), replaceDraft, shownId }),
     async create(chosen) {
       const id = await createChat(store, served, whileChosen(chosen));
       const created = store.view.chats.find(chat => chat.id === id);

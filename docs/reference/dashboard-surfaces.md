@@ -985,6 +985,8 @@ the local text. A mismatch keeps the local text and requires a fresh choice. The
 uses the pair shown on return, including any peer change made while the operator was away.
 A delayed reply uses the current cached draft and composer. When the operator returns to a chat
 with no pending or failed save, Relay restores the composer from the matching History read.
+Relay compares the choice with the chat on screen, even after a reload adopts a selection saved
+by another window.
 The next save checks both restored text fields, even on the first edit in this window.
 Rename and Delete still use the displayed chat evidence. Reselecting a chat checks the entire displayed
 transcript and queue, including any reviewed local reply.
