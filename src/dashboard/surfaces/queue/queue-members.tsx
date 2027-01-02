@@ -1,3 +1,4 @@
+import type { MouseEvent } from "react";
 import { ArrowRight } from "lucide-react";
 import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
@@ -9,6 +10,7 @@ import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
+import { memberAttempt } from "./queue-items-model.js";
 import { allMembersKey, groupPhase, hasDamagedFiling, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
@@ -31,19 +33,23 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   actionsOf: QueueActionsOf;
   handlers: QueueHandlers;
 }) {
-  const word = memberWord(line, groupWaits, view.statusLabel);
+  const select = (event: MouseEvent) => {
+    event.stopPropagation();
+    onSelect?.();
+  };
+  const word = view.needsSaveAnswer ? view.statusLabel : memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
-    onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
+    onClick={onSelect === undefined ? undefined : select}
     className={cn(dsText.meta, dsMotion.fast, "queue-member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
     <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-9 pr-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
-          aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
+          aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={select}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-sidebar-fg)]", dsFocus)}
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
           <span className="block truncate">{view.title}</span>
@@ -64,7 +70,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
 type MemberView = ReturnType<typeof queueMemberPresentation>;
 
 export function SoloWord({ line }: { line: QueueMemberLine | undefined }) {
-  if (line === undefined || recordOf(line)?.filing === undefined) return null;
+  if (line?.kind !== "record" || line.needsSaveAnswer || recordOf(line)?.filing === undefined) return null;
   const view = queueMemberPresentation(line);
   return <span className={cn("shrink-0 whitespace-nowrap", view.tone)}>{view.statusLabel}</span>;
 }
@@ -73,7 +79,7 @@ function MemberStatusCell({ view, word, surface, actions, onAction }: {
   view: MemberView; word?: string; surface?: QueueSurfaceWire; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
 }) {
   const Icon = view.icon;
-  const ordinary = view.warning === undefined && surface?.needsSaveAnswer !== true;
+  const ordinary = view.warning === undefined && !view.needsSaveAnswer;
   return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap py-[var(--ds-space-hair)] pl-[var(--ds-space-tight)] pr-[var(--ds-space-cozy)] text-right", view.tone)}>
     <span className="queue-row-end">
       {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
@@ -100,17 +106,19 @@ type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actions
 function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   const run = memberRun(line, runs);
-  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
+  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run}
+    factColumn={factColumn} groupWaits={groupWaits}
     selected={selected} links={NO_LINKS} actionsOf={hasDamagedFiling(line) ? NO_ACTIONS : actionsOf} handlers={handlers}
-    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
+    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member, line.needsSaveAnswer))} />;
 }
 
 function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
   const item = line.item;
-  const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
+  const visible = memberAttempt(item, state.selectedRunId);
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
   const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
-  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits} selected={selected} actionsOf={actionsOf} handlers={handlers}
+  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits}
+    selected={selected} actionsOf={actionsOf} handlers={handlers}
     onSelect={() => handlers.onSelect(String(visible.runId))} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
 

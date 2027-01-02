@@ -54,7 +54,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     setKeyMoves(count => count + 1);
     const entry = entries.get(key);
     if (entry === undefined) throw new Error("queue-keyboard-target-unavailable");
-    if (entry.kind === "record") openQueueMember(memberTarget(entry.member));
+    if (entry.kind === "record") openQueueMember(memberTarget(entry.member, entry.needsSaveAnswer));
     else selectRun(entry.runId);
   }, [entries, openQueueMember, selectRun]);
   const visibleKeys = useMemo(() => visibleQueueKeys(surfaces, sort, sortNowIso, { order, group }), [surfaces, sort, sortNowIso, order, group]);
