@@ -5,8 +5,6 @@ import { ReadOcrResult } from "../../../../src/models/workflows/ocr/read-result.
 import { ReadOcrReviewSeed } from "../../../../src/models/workflows/ocr/read-review-seed.js";
 import { ReadOcrSourcePages } from "../../../../src/models/workflows/ocr/read-source-pages.js";
 
-// Hashes of the OCR checkpoints the Emergency Contact feature build stores in operator profiles.
-// A dashboard day that holds one of them refuses to load when this build parses another shape.
 it("reads the OCR checkpoint shapes the Emergency Contact build stores", () => {
   assert.deepEqual({
     readSourcePages: deriveSchemaHash(ReadOcrSourcePages.output, "output"),
