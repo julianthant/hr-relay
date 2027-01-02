@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "e83681b7822c16acaaebfe29a517478888f1bffc4417409b48bd277c3c6c5d66";
+const EXPECTED_DIGEST = "1170fb329606ead090a45da72fcc78babf6cbf4fc0ae1f80652fd0f6bd939b2a";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4339);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4340);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -55,6 +55,7 @@ it("allows field states without disclosing identities", () => {
 });
 
 it("protects each person value leaf", () => {
+  assert.deepEqual(classification("task-output:workflow:separations/match-active-employment", "positionNumber"), identifier);
   for (const path of ["employee.name", "employee.eid", "timekeeper.name"]) {
     assert.deepEqual(classification(documentScope, path + ".value"), identifier);
   }

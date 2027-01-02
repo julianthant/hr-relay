@@ -14,6 +14,7 @@ import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { invocation } from "../../../../support/helpers/backend/kuali-task-world.js";
 import { kualiFinalizationVariablesInput } from "../../../../support/helpers/kuali-finalization-input-fixtures.js";
+import { ACTION_LIST_QUERY, SAVE_QUERY } from "../../../../support/fixtures/kuali-finalization-queries.js";
 
 const ACTION_LIST_URL = `https://ucsd.kualibuild.com/build/space/${KUALI_RRSS_SPACE_ID}/actions`;
 const DOCUMENT_NUMBER = "123456";
@@ -30,59 +31,6 @@ const TARGET = KualiFinalizationTargetSchema.parse({
 });
 const DOCUMENT_URL = `${ACTION_LIST_URL}/${TARGET.actionId}`;
 const GRAPHQL_URL = "https://ucsd.kualibuild.com/app/api/v0/graphql";
-const SAVE_QUERY = `mutation submitDocumentV2($documentId: ID!, $data: JSON, $actionId: ID!, $status: String, $comment: String, $timeZone: String, $overriddenFields: [String!]) {
-  submitDocumentV2(
-    id: $documentId
-    data: $data
-    actionId: $actionId
-    status: $status
-    comment: $comment
-    timeZone: $timeZone
-    overriddenFields: $overriddenFields
-  ) {
-    id
-    status
-    label
-    documentSetId
-    validations {
-      formKeys
-      label
-      message
-      __typename
-    }
-    query {
-      viewer {
-        id
-        actionCount
-        __typename
-      }
-      myDrafts(args: {skip: 0, limit: 1}) {
-        totalCount
-        __typename
-      }
-      __typename
-    }
-    __typename
-  }
-}`;
-const ACTION_LIST_QUERY = `query OldActions($args: ActionConnectionInput!) {
-  actions: actionsConnection(args: $args) {
-    totalCount
-    edges {
-      node {
-        id
-        type
-        createdAt
-        display
-        details
-        handlerUrl
-        __typename
-      }
-      __typename
-    }
-    __typename
-  }
-}`;
 
 let browser: Browser;
 let context: BrowserContext;
@@ -101,6 +49,15 @@ afterEach(async () => { await context?.close(); });
 
 function documentForm(transactionNumber = "", payrollTitle = "", emplId: string = TARGET.emplId): string {
   return `
+    <title>Form - RRSS Separation Request Form - Kuali</title>
+    <div role="dialog" aria-label="Action"><p>PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</p>
+    <label>Employee Last Name, First Name*<input value="Fixture, Person"></label>
+    <label>Location*<input value="Synthetic Hall"></label>
+    <label>Type of Termination*<select><option>Move out of Area</option></select></label>
+    <label>Division*<select><option>Example</option></select></label>
+    <label>Employee Type*<select><option>Student</option></select></label>
+    <label>Student Title Code*<select><option>4921</option></select></label>
+    <label>Additional Separation Comments (Optional)<textarea></textarea></label>
     <h1>${DOCUMENT_NUMBER}</h1>
     <label>EID*<input value="${emplId}"></label>
     <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>
@@ -118,12 +75,38 @@ function documentForm(transactionNumber = "", payrollTitle = "", emplId: string 
     <label>Does not need Final Pay (transfer employee)<input type="radio" name="finalPay"></label>
     <label>Other<input type="radio" name="finalPay"></label>
     <label>Timekeeper/Approver Comments:<textarea></textarea></label>
-    <button>Save</button>
+    <button>Save</button></div>
     <script>
+      document.addEventListener("input", () => document.body.dataset.edited = "yes");
       for (const control of document.querySelectorAll("input,select,textarea")) {
         control.__reactPropsFixture = {};
         control.addEventListener("input", () => { control.__reactPropsFixture = {}; });
       }
+    </script>`;
+}
+
+const checklist = (task: string) => `<p>PLEASE REVIEW AND COMPLETE CHECKLIST - ${task}</p>`;
+const taskOne = checklist("Task 1");
+const taskTwo = checklist("Task 2");
+
+function twoTaskForm(instruction: string) {
+  return documentForm().replace(taskOne, `${instruction}<section aria-label="Task 1"><h2>Task 1</h2>`)
+    .replace("Transaction Number:*<input", 'Transaction Number:*<input id="current"')
+    .replace("<button>", `</section><section aria-label="Task 2"><h2>Task 2</h2>
+      <label>Task 2 review<input id="review" type="checkbox"></label>
+      <span>Prior Transaction Number: T009991122</span></section><button>`) + `
+    <script>
+      const dialog = document.querySelector('[role="dialog"][aria-label="Action"]');
+      const current = dialog.querySelector('[aria-label="Task 1"] #current');
+      const review = dialog.querySelector('[aria-label="Task 2"] #review');
+      const prior = dialog.querySelector("span");
+      const save = dialog.querySelector("button");
+      const count = key => sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key)) + 1));
+      if ([current, review, prior, save].every(node => node.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+        && !current.disabled && !review.disabled && current.value === "" && !review.checked && prior.innerText.includes("T009991122")
+        && document.querySelectorAll("button").length === 1 && save.innerText === "Save" && !save.disabled) count("ready");
+      for (const event of ["input", "change"]) document.addEventListener(event, e => count(e.target === review ? "reviewEdits" : "edits"));
+      save.addEventListener("click", () => count("saves"));
     </script>`;
 }
 
@@ -370,6 +353,119 @@ describe("Kuali finalization safety", () => {
       /Kuali Action List lookup for document 123456.*outcome is unknown/u,
     );
   }, 25_000);
+
+  it.each([taskOne, taskTwo, "", taskOne + taskTwo, checklist(""), checklist("Task 3"),
+    checklist("Task 1 / Task 2"), checklist("Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2")])(
+    "stages only for Task 1 with both control groups visible and instruction %j", async instruction => {
+      const { driver, received } = await setupActionList();
+      let active = taskOne;
+      let visits = 0;
+      await context.route(DOCUMENT_URL, route => {
+        visits++;
+        return route.fulfill({ contentType: "text/html", body: twoTaskForm(active) });
+      });
+      await page.goto(DOCUMENT_URL);
+      assert.equal(kualiFinalizationVerdict(TARGET, await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
+      const intake = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
+      assert.equal(intake.state === "read" && intake.document.finalTransactions.transactionNumber.state, "absent");
+      active = instruction;
+      const allowed = active === taskOne;
+      const read = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
+      assert.equal(read.state, allowed ? "read" : "document-unavailable");
+      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, allowed ? "absent" : "unknown");
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("edits")), null);
+      if (allowed) {
+        const staged = await driver.stageSeparationFinalization(TARGET);
+        assert.equal(staged.stagedFields.transactionNumber, TARGET.variables.transactionNumber);
+        assert.ok(await page.evaluate(() => Number(sessionStorage.getItem("edits")) > 0));
+      } else {
+        await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+        assert.equal(await page.evaluate(() => sessionStorage.getItem("edits")), null);
+        assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+        assert.deepEqual(await page.locator("input:checked, select option:checked:not(:first-child)").allTextContents(), []);
+        assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
+      }
+      assert.equal(await page.locator("#current").inputValue(), allowed ? TARGET.variables.transactionNumber : "");
+      assert.equal(await page.locator("#review").isChecked(), false);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("reviewEdits")), null);
+      assert.equal(await page.evaluate(() => Number(sessionStorage.getItem("ready"))), visits);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem("saves")), null);
+      assert.deepEqual(received.map(request => typeof request === "object" && request !== null
+        && "operationName" in request && request.operationName), ["OldActions"]);
+    },
+  );
+
+  it.each(["heading", "field", "Save"])("refuses a detached %s before filling", async part => {
+    const { driver } = await setupActionList();
+    const boundary = part === "heading" ? "</p>" : part === "field" ? "<label>Payroll Title*" : "<button>Save";
+    const body = documentForm().replace(boundary, "</div>" + boundary);
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET), /Action|checklist/iu);
+    assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+  });
+  it.each(["nested", "replacement"])("refuses edits in a %s dialog", async variant => {
+    const { driver } = await setupActionList();
+    const body = variant === "nested"
+      ? documentForm().replace("<label>Payroll Title Code*<input></label>", '<div role="dialog" aria-label="Foreign"><label>Payroll Title Code*<input></label></div>')
+      : documentForm() + `<script>
+        const field = document.querySelectorAll("input")[3];
+        field.disabled = true;
+        Object.defineProperty(field, "__hrautoStagedProps", { set() {
+          setTimeout(() => {
+            const action = document.querySelector("[role=dialog]");
+            const copy = action.cloneNode(true);
+            copy.querySelector("[disabled]").disabled = false;
+            copy.querySelector("p").textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+            action.replaceWith(copy);
+          }, 300);
+        } });
+      </script>`;
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET));
+    assert.equal(await page.getByRole("textbox", { name: "Payroll Title Code*" }).inputValue(), "");
+    if (variant === "nested") assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+    else assert.match(await page.locator("p").innerText(), /Task 2/u);
+  });
+
+  it("stops filling when the checklist advances during the first edit", async () => {
+    const { driver } = await setupActionList();
+    const body = documentForm() + `<script>document.addEventListener("input", () => {
+      document.querySelector("p").textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+    });</script>`;
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+    assert.equal(await page.getByRole("textbox", { name: "Payroll Title Code*" }).inputValue(), "");
+  });
+
+  it("refuses Save when the staged checklist advances", async () => {
+    const fixture = await stageSave(saveVariables());
+    await page.locator("p").evaluate(node => { node.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"; });
+    await assert.rejects(fixture.commit(), /checklist/iu);
+    assert.deepEqual(fixture.forwarded, []);
+  });
+  it.each(["transient task", "persistent task", "renamed button", "external label"])("blocks the Save handler after pointerdown with %s", async variant => {
+    const fixture = await stageSave(saveVariables());
+    await page.getByRole("button", { name: "Save" }).evaluate((button, change) => {
+      const label = document.createElement("span");
+      label.id = "other-action";
+      label.textContent = "Mark Complete";
+      document.body.append(label);
+      button.addEventListener("click", () => {
+        document.body.dataset.wrongTask = "clicked";
+        const instruction = document.querySelector("p");
+        if (instruction && change === "transient task") instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1";
+      }, true);
+      button.addEventListener("pointerdown", () => {
+        if (change === "external label") return button.setAttribute("aria-labelledby", label.id);
+        if (change === "renamed button") return button.setAttribute("aria-label", "Mark Complete");
+        const instruction = document.querySelector("p");
+        if (instruction) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+      });
+    }, variant);
+    await assert.rejects(fixture.commit(), /checklist/iu);
+    assert.equal(await page.locator("body").getAttribute("data-wrong-task"), null);
+    assert.deepEqual(fixture.forwarded, []);
+  });
 
   it("reports a different saved number as a conflict requiring review", async () => {
     await context.route(DOCUMENT_URL, route => route.fulfill({

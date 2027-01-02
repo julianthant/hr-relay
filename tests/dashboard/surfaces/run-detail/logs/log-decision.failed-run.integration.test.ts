@@ -89,6 +89,7 @@ it("shows the served launch reason when Queue Retry is refused without starting 
 
 it("withdraws batch Retry while the failed member stays open when the earlier save ends unresolved", async () => {
   const relay = await world.open();
+  relay.ucpath.startWithNoTransactions();
   relay.ucpath.loseNextSubmit("not-landed");
   const earlier = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     stepOmissions: [KRONOS_DONE_BY_HAND],

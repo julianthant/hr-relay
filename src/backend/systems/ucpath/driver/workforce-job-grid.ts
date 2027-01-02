@@ -53,7 +53,7 @@ export function pairJobSummaryGrid(workLocation: FrozenGrid, jobInformation: Fro
       );
     }
     return {
-      gridIndex,
+      frozen: left,
       emplRecord,
       effectiveDate,
       seq: Number(seq),
@@ -64,16 +64,18 @@ export function pairJobSummaryGrid(workLocation: FrozenGrid, jobInformation: Fro
 }
 
 export function pickRowInEffect(rows: readonly JobSummaryGridRow[], asOf: LocalDate | undefined): JobSummaryGridRow {
-  const keyed = rows.map((row) => ({ row, key: dateKey(row.effectiveDate) }));
-  const later = (a: typeof keyed[number], b: typeof keyed[number]) =>
-    b.key !== a.key ? b.key > a.key : b.row.seq !== a.row.seq ? b.row.seq > a.row.seq : b.row.gridIndex > a.row.gridIndex;
-  const latest = (candidates: typeof keyed) => candidates.reduce((a, b) => (later(a, b) ? b : a));
-  if (keyed.length === 0) throw new Error("Workforce Job Summary has no rows to pick from");
-  if (asOf === undefined) return latest(keyed).row;
-  const cutoff = localDateKey(asOf);
-  const onOrBefore = keyed.filter(({ key }) => key <= cutoff);
-  if (onOrBefore.length > 0) return latest(onOrBefore).row;
-  throw new Error(`Workforce Job Summary has no row in effect on ${asOf}`);
+  if (rows.length === 0) throw new Error("Workforce Job Summary has no rows to pick from");
+  const cutoff = asOf === undefined ? Infinity : localDateKey(asOf);
+  const candidates = rows.filter(row => dateKey(row.effectiveDate) <= cutoff);
+  const [winner] = candidates.sort((a, b) => dateKey(b.effectiveDate) - dateKey(a.effectiveDate) || b.seq - a.seq);
+  if (!winner) throw new Error(`Workforce Job Summary has no row in effect on ${asOf}`);
+  const cells = (row: JobSummaryGridRow) => [row.frozen, row.workLocation, row.jobInformation];
+  for (const row of candidates) {
+    if (row.effectiveDate === winner.effectiveDate && row.seq === winner.seq && !sameRows(cells(winner), cells(row))) {
+      throw new Error("Workforce Job Summary has conflicting rows for the same effective date and sequence");
+    }
+  }
+  return winner;
 }
 
 function cell(raw: string | undefined, label: string): UcpathJobCell {

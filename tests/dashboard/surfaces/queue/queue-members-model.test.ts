@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { memberTarget } from "../../../../src/dashboard/surfaces/queue/queue-members-fold-model.js";
-import { queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
+import { queueMemberLines, queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { QueueSurfaceWireSchema, type QueueRecordMember } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY, FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-day.js";
 
 type Served = Readonly<{ status: string; statusLabel: string; state: string; saveLabel?: string }>;
 
-function batchOf(people: readonly Served[]) {
+function batchOf(people: readonly Served[], partial = false) {
   const source = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
   assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
   const [save, filed] = source.memberRunIds;
@@ -17,7 +17,7 @@ function batchOf(people: readonly Served[]) {
     title: "Example, Avery", status, statusLabel, childRunIds: [save, filed],
     target: { ...link, runId: save, workflowId: "emergency-contact-member", label: "Emergency Contact", status },
     filing: { state, saveLabel, current: { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "done", attempt: 1, version: 5 } } }));
-  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [save, filed], members } });
+  const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: partial ? [save, filed] : source.memberRunIds, members } });
   assert.ok(surface.surfaceKind === "operation" && surface.recordMembers !== undefined);
   return { surface, members: surface.recordMembers.members };
 }
@@ -115,6 +115,16 @@ describe("queue member status", () => {
     const member = person(served);
     assert.ok(member.kind === "record" && member.filing !== undefined);
     assert.equal(memberTarget(member).target.runId, opened === "own" ? member.target.runId : member.filing.current.runId);
+  });
+
+  it("keeps all ten filing records and the failed filing in the member count while one sibling is missing", () => {
+    const { surface, members } = batchOf(LIVE_STATES.map(([state]) => ({ ...SAVED, state })), true);
+    const lines = queueMemberLines(surface, []);
+    assert.equal(lines.length, members.length);
+    assert.deepEqual(new Set(lines.map(line => line.kind === "record" && line.member)), new Set(members));
+    assert.deepEqual(queueMemberRollup(surface, []), {
+      total: 11, terminal: 3, failed: 0, failedRecords: 1, missing: { count: 1, terminal: 0, failed: 0 },
+    });
   });
 
   it("counts only people whose one status is finished", () => {

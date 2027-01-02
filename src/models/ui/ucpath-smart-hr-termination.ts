@@ -88,6 +88,10 @@ export const UcpathTerminationTargetSchema = z.strictObject({
   emplId: EidSchema,
   expectedName: z.string().min(1),
   emplRecord: z.string().min(1),
+  positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+  typedJob: z.strictObject({
+    payrollTitleCode: z.string().min(1), departmentCode: z.string().min(1), hrStatus: z.string().min(1),
+  }).optional(),
   effectiveDate: UcpathUsDateSchema,
   template: UcpathTerminationTemplateSchema,
   reasonCode: UcpathActionReasonSchema,
@@ -145,7 +149,7 @@ export const UcpathTerminationStagingSchema = z.strictObject({
 });
 export type UcpathTerminationStaging = z.infer<typeof UcpathTerminationStagingSchema>;
 
-export const UcpathInProgressRowSchema = z.strictObject({
+const UcpathInProgressRowSchema = z.strictObject({
   transactionType: z.string().min(1),
   effectiveDate: UcpathUsDateSchema,
   displayedName: z.string().min(1),
@@ -154,7 +158,6 @@ export const UcpathInProgressRowSchema = z.strictObject({
   country: z.string().min(1),
   transactionId: UcpathTransactionReceiptSchema,
 });
-export type UcpathInProgressRow = z.infer<typeof UcpathInProgressRowSchema>;
 
 export const UcpathPendingSweepStagingSchema = z.strictObject({
   stagedPageState: z.literal(UCPATH_SMART_HR_TERMINATION_STAGED),
@@ -187,7 +190,7 @@ export type UcpathSmartHrObservations = Readonly<{
 export type UcpathSmartHrTerminationDriver = Readonly<{
   readTransactionFindings(input: Readonly<{ emplId: Eid }>): Promise<UcpathTransactionFindings>;
   scanTerminationTransactions(
-    input: Readonly<{ emplId: Eid; transactionId?: string }>,
+    input: Readonly<{ emplId: Eid; transactionId?: string; effectiveDate?: string }>,
   ): Promise<UcpathTransactionScan>;
   stageTermination(input: UcpathTerminationTarget): Promise<UcpathTerminationStaging>;
   stagePendingTerminationSweep(

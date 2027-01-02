@@ -57,6 +57,20 @@ describe("Person Lookup identity evidence", () => {
   assert.equal(identity.state, "multiple-matches");
   assert.equal(identity.selected, null);
  });
+ it("discards a recovery reply after a failed selected record read", () => {
+  const identity = resolve([], [{ ...record, emplId: person.emplId }]);
+  const recovered = SearchPersonOrgOutputSchema.parse({ results: [person], selection: { status: "resolved", selected: person, candidateEids: [person.emplId] } });
+  const result = derivePersonLookupOutcome({ input, identity, recovered,
+    verifiedCrm: { state: "check-failed", code: "PERSON_LOOKUP_CRM_CHECK_FAILED", reason: "CRM check failed." } });
+  assert.equal(result.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+  assert.equal(result.ucpathSelection, "not-found");
+  assert.deepEqual(result.candidateEids, []);
+  assert.equal(result.datesEid, null);
+  assert.equal(result.details.eid, null);
+  assert.equal(result.details.name, null);
+  assert.equal(result.details.startDate, null);
+  assert.equal(result.details.matchedEid, null);
+ });
  it("separates unique CRM person identity from conflicting form facts", () => {
   const identity = resolve([], [record, { ...record, recordId: "ONB-2", name: "Different, Person", department: "Different", firstDayOfService: "07/09/2026" }]);
   assert.equal(identity.state, "crm-only"); assert.equal(identity.crmState, "Found"); assert.equal(identity.recoveryEid, record.emplId);

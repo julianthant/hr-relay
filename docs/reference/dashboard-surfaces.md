@@ -278,7 +278,23 @@ it is today and the Start run handler). Wire surfaces are single, preview or ope
 nullable `parent`: null for a physical root, otherwise its authenticated run, visibility and complete
 back-chip route, title and status. Inline children appear under the immediate operation presentation;
 linked children have their own rows and linked-run chips; hidden-unless-failed children appear only
-as failed member lines. Native operation/member scheduling shapes do not change. A delegating
+as failed member lines. Queue groups attempts of the same item under their immediate operation
+and expands only the latest attempt. Served records cover the run IDs they replace. The group
+counts known current members, including nested members, plus one slot for each uncovered run ID
+still missing. A parent supplies direct run IDs and aggregate counts. Only loading a child can
+reveal that it retries another item or has members of its own, which can change the total.
+While members are missing, the card says **ended** and counts only endings supported by the
+loaded rows and group counts. It lists known failed records separately until all members load.
+The open list shows **1 not loaded yet** for one missing member. An empty list shows only
+**Members not loaded**. When a roster destination is available, both open views offer
+**View full list** if the served group total while loading or the number of known current
+members exceeds five. Rows shown only for context do not count.
+
+Queue counts each current item and record once. An operation whose children succeeded still
+shows its own warnings and actions. A failure or partial result counts separately when no child
+shows that outcome. Selecting an earlier attempt shows its warning and actions for that run and
+revision. The group counts stay current even when the list has only one item.
+Native operation/member scheduling shapes do not change. A delegating
 single or member can present an operation without changing its stored shape.
 
 A nondelegated Person Lookup start with served `groupInQueue` appears as one presentation batch.

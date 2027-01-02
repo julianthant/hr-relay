@@ -5,7 +5,8 @@ import { RunResultRecordSchema, type RunResultRecord } from "../../../models/run
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { RunEvidenceReceiptSchema, type RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
-import type { OperatorGateResultRecord } from "../../../models/workflow/gates.js";
+import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
+import type { GateResultRecord, OperatorGateResultRecord } from "../../../models/workflow/gates.js";
 import type { TransactionOutcome, WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 
@@ -19,9 +20,17 @@ export type ReadConfirmedWrite = (writeIntentId: string) => Pick<ConfirmationPub
 type ReusedReceiptWrite = Readonly<{ intent: WriteIntentRecord; publication: ConfirmationPublication }>;
 type ReadReusedWrite = (writeIntentId: string) => ReusedReceiptWrite | undefined;
 
+type ReadObservedWrite = (evidence: Readonly<{
+  node: Extract<RuntimeFlowNode, { kind: "transaction" }>;
+  checkpoint: RunCheckpointRecord;
+  checkpoints: ReadonlyMap<string, RunCheckpointRecord>;
+  gates: readonly GateResultRecord[];
+}>) => Extract<WriteIntentRecord, { status: "observed-present" }>;
+
 export interface ReceiptBuildInput {
   readonly readConfirmedWrite?: ReadConfirmedWrite;
   readonly readReusedWrite?: ReadReusedWrite;
+  readonly readObservedWrite?: ReadObservedWrite;
   readonly schemaReader?: EvidenceSchemaReader;
   readonly settlementVersion?: number;
   readonly descriptor: AnyWorkflowDescriptor;
@@ -44,6 +53,7 @@ export const LATEST_RECEIPT_COMPOSITION = 5 satisfies ReceiptComposition;
 export interface EvidenceReceiptStore {
   readonly readConfirmedWrite?: ReadConfirmedWrite;
   readonly readReusedWrite?: ReadReusedWrite;
+  readonly readObservedWrite?: ReadObservedWrite;
   readonly schemaReader?: EvidenceSchemaReader;
   refreshedSettlementVersion?(runId: string): number | undefined;
   getRun(runId: string): unknown;
@@ -113,6 +123,7 @@ export function findHistoricalReceiptWrite(writes: readonly ReceiptWriteEvidence
 function receiptReaders(store: EvidenceReceiptStore, existing: RunEvidenceReceipt | undefined) {
   return {
     ...(existing === undefined || store.readConfirmedWrite === undefined ? {} : { readConfirmedWrite: store.readConfirmedWrite }),
+    ...(store.readObservedWrite === undefined ? {} : { readObservedWrite: store.readObservedWrite }),
     ...(store.readReusedWrite === undefined ? {} : { readReusedWrite: store.readReusedWrite }),
     ...(store.schemaReader === undefined ? {} : { schemaReader: store.schemaReader }),
   };

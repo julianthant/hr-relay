@@ -4,7 +4,7 @@ import type { CommandAuditRecord } from "../../../../rules/commands/commands.js"
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { UcpathFindingsDetailSchema, type UcpathFindingsDetail } from "../../../../models/dashboard/ucpath-findings.js";
 import { UcpathReadTransactionFindings } from "../../../../models/systems/ucpath/read-transaction-findings.js";
-import { UcpathTerminationTargetSchema, isUcpathTerminationAction } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { UcpathTerminationTargetSchema, isClassifiedTransaction, isUcpathTerminationAction } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import { UcpathTransactionFindingsReadSchema, type UcpathTransactionFindingsRead } from "../../../../models/ui/ucpath-transaction-findings.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { taskImplFingerprint } from "../../../../workflow-kit/fingerprints.js";
@@ -24,7 +24,8 @@ export function projectUcpathFindings(scan: UcpathTransactionFindingsRead, targe
   return UcpathFindingsDetailSchema.parse({ state: "found", findings: scan,
     selectorVerification: "pending-live-verification", authoritative: false,
     matches: scan.rows.map(row => ({ transactionId: row.transactionId,
-      match: isUcpathTerminationAction(row.action) && row.startDate === target.effectiveDate ? "exact" : "different" })) });
+      match: !isClassifiedTransaction(row, target.effectiveDate) ? "ambiguous"
+        : isUcpathTerminationAction(row.action) && row.startDate === target.effectiveDate ? "exact" : "different" })) });
 }
 
 function retainedDescriptor(canonical: RunDetailQueryDeps["canonical"], run: RunRecord) {
