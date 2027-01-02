@@ -15,11 +15,12 @@ import { separationsWorkflow } from "../../../src/workflows/separations/workflow
 import * as workflow from "../../../src/workflow-kit/workflow.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createReferenceSeparationsSessions, KRONOS_DONE_BY_HAND, seedHypotheticalPendingSweep, type SeparationSessionOptions } from "../../support/helpers/separations-session-drivers.js";
+import { historicalPendingRow, historicalSweepRegistry } from "../../support/fixtures/historical-pending-sweep.js";
+import { createReferenceSeparationsSessions, KRONOS_DONE_BY_HAND, type SeparationSessionOptions } from "../../support/helpers/separations-session-drivers.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { parsePersonOrgGridRows, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UcpathTerminationProofSchema } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UcpathTerminationProofSchema } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { IsoInstantSchema, PositiveIntSchema, WriteIntentIdSchema } from "../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { assertCommittedPendingSweep, COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID,
@@ -27,6 +28,8 @@ import { assertCommittedPendingSweep, COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIV
 const operatorComments = "Termination eff 06/20/2026. Last Day Worked 06/12/2026. Kuali form #4444.";
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
+const history = createReferenceCheckWriteWorld(historicalSweepRegistry);
+afterEach(history.cleanup);
 const proof = stepProofModuleOf("separations-reference-check");
 assert.ok(proof);
 const { descriptor } = proof;
@@ -116,10 +119,10 @@ describe("Separations reference spreadsheet check", () => {
 });
 describe("Separations composition with a reference spreadsheet", () => {
   const REFERENCE_GATE = "reference-field-review-document", OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
-  async function composition(options: SeparationSessionOptions = {}) {
+  async function composition(options: SeparationSessionOptions = {}, historicalSweep = false) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const { kuali, ucpath, jobDates, searches, sessionDrivers } = createReferenceSeparationsSessions(clock, options);
-    const f = await world.fixture(separationsDescriptor, sessionFactoryHarness(sessionDrivers));
+    const f = await (historicalSweep ? history : world).fixture(separationsDescriptor, sessionFactoryHarness(sessionDrivers));
     const commits = () => [...kuali.events, ...ucpath.events].filter(event => event.startsWith("commit:"));
     const begin = (picks: Parameters<typeof f.start>[1], dryRun = false, stepOmissions: readonly { step: string; facts: Record<string, unknown> }[] = OMIT_KRONOS) =>
       f.start({ documentNumber: COMPOSITION_DOCUMENT }, picks, dryRun, { stepOmissions,
@@ -452,42 +455,38 @@ describe("Separations composition with a reference spreadsheet", () => {
     const c = await composition({ loseTermination: () => {
       submissions += 1;
       return submissions === 1;
-    } });
-    const sweptId = seedHypotheticalPendingSweep(c.ucpath);
+    } }, true);
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
     assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
     const { writeIntentId, intentGeneration } = parked.lifecycle;
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.taskId, "ucpath/create-termination");
-    assertCommittedPendingSweep(c.database, parked, sweptId);
+    assertCommittedPendingSweep(c.database, parked, historicalPendingRow.transactionId);
     assert.equal(c.ucpath.rows.length, 0);
     assert.equal(c.answerNotSaved(parked).state, "applied");
     const done = await c.execute(started);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
-    assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON,
+    assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), [
       UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(button => `commit:${button}`));
     assert.deepEqual(c.ucpath.rows.map(row => row.transactionId), [COMPOSITION_RECEIPT]);
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.generation, Number(intentGeneration) + 1);
   });
-  async function answerSavedLater(waitedMs: number, laterTitle?: string, pending: "hypothetical-sweep" | "empty" = "hypothetical-sweep") {
+  async function answerSavedLater(waitedMs: number, laterTitle?: string, pending: "historical-sweep" | "empty" = "historical-sweep") {
     const jobReads: (string | undefined)[] = [];
     const c = await composition({ loseTermination: () => true, onJobSummary: () => {
       jobReads.push(jobReads.length === 0 ? undefined : laterTitle);
       return jobReads.at(-1);
-    } });
-    const sweptId = pending === "hypothetical-sweep" ? seedHypotheticalPendingSweep(c.ucpath) : undefined;
+    } }, pending === "historical-sweep");
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]), parked = await c.execute(started);
     assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
     const { writeIntentId, intentGeneration } = parked.lifecycle;
     const { writeIntents } = c.database.authority;
     assert.equal(writeIntents.get(writeIntentId)?.taskId, "ucpath/create-termination");
-    if (sweptId !== undefined) assertCommittedPendingSweep(c.database, parked, sweptId);
+    if (pending === "historical-sweep") assertCommittedPendingSweep(c.database, parked, historicalPendingRow.transactionId);
     const filed = c.ucpath.events.filter(event => event.startsWith("commit:"));
-    const clicks = sweptId === undefined ? [UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON]
-      : [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON];
-    assert.deepEqual(filed, clicks.map(button => `commit:${button}`));
+    assert.deepEqual(filed, [`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`]);
     assert.deepEqual([...c.ucpath.rows], []);
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });

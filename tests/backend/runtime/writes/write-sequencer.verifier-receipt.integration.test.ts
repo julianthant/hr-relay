@@ -14,14 +14,14 @@ import { ucpathPendingSweepIdempotencyKey } from "../../../../src/models/systems
 import { kualiFinalizationIdempotencyKey } from "../../../../src/models/systems/kuali/save-separation-finalization.js";
 import {
   compositionHarness, compositionClaimRunning, compositionContext, SWEEP_NODE, TERMINATION_NODE, FINALIZE_NODE,
-  COMPOSITION_EID, COMPOSITION_UCPATH_NAME, COMPOSITION_OTHER_EID, COMPOSITION_DOCUMENT,
+  COMPOSITION_OTHER_EID, COMPOSITION_DOCUMENT,
   COMPOSITION_SCOPE_OUTPUTS, TERMINATION_IDEMPOTENCY_KEY, FINALIZATION_IDEMPOTENCY_KEY,
 } from "../../../support/helpers/separations-composition-fixtures.js";
 import {
   COMPOSITION_VARIABLES, COMPOSITION_EXISTING_COMMENTS, COMPOSITION_AS_OF_DATE,
   COMPOSITION_TIMEKEEPER_INITIALS, SWEEP_IDEMPOTENCY_KEY,
 } from "../../../support/helpers/separations-composition-data.js";
-import { createDeterministicUcpathDriverRow } from "../../../support/helpers/ucpath-pending-row-fixtures.js";
+import { historicalPendingRow, historicalSweepRegistry } from "../../../support/fixtures/historical-pending-sweep.js";
 
 const { harness, claimRunning, contextFor, intentByKey, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
@@ -45,13 +45,8 @@ it("parks after one click when the verifier finds a different receipt from the c
 });
 
 it("publishes the verifier's later observation of the same cleared pending set", async () => {
-  const pending = createDeterministicUcpathDriverRow(COMPOSITION_EID).transactionRow({ displayedName: COMPOSITION_UCPATH_NAME });
-  const rows = [pending];
-  const h = await compositionHarness({ rows, employmentRecords: rows.map(row => ({
-    transactionId: row.transactionId, emplRecord: "0", positionNumber: "40012345",
-  })) });
+  const h = await compositionHarness({ stores: historicalSweepRegistry() });
   try {
-    h.ucpath.hypotheticalPendingGridIds = [pending.transactionId];
     const { run, claim } = compositionClaimRunning(h.database, h.clock);
     const now = h.clock.now.bind(h.clock);
     const scans: string[] = [];
@@ -62,10 +57,11 @@ it("publishes the verifier's later observation of the same cleared pending set",
       }
       return now();
     };
-    const context = compositionContext(run, claim, SWEEP_NODE, { pendingRows: rows });
+    const context = compositionContext(run, claim, SWEEP_NODE, { pendingRows: [historicalPendingRow] });
     const result = await h.bound(() => h.sequencer.executeTransaction(context));
     const outcome = z.object({ disposition: z.literal("committed"), proof: UcpathPendingSweepSettlementProofSchema,
       output: z.object({ cleared: UcpathPendingSweepSettlementProofSchema }) }).parse(result);
+    assert.deepEqual(h.ucpath.events.filter(event => /^(select|commit):/u.test(event)), []);
     assert.ok(scans.length >= 2);
     assert.notEqual(scans.at(-1), scans.at(-2));
     assert.equal(outcome.proof.observedAt, scans.at(-1));

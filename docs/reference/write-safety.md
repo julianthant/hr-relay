@@ -871,10 +871,11 @@ Relay leaves every checkbox untouched and refuses Delete Selected. An empty elig
 proceed only when no unclassified pending action remains. Existing sweep receipts still require selected IDs to be absent and protected rows
 unchanged. An empty set has a different key from a later nonempty set.
 
-The default synthetic driver follows the same refusal. Model tests supply independent grid IDs to
-exercise hypothetical preflight evidence. Historical sweep recovery tests supply explicit grid IDs.
-Saved recovery checks both stored UCPath receipts and finalizes Kuali after one Delete Selected
-and one Save and Submit. The empty-set and Not saved recovery cases cover their distinct paths.
+Both synthetic Smart HR drivers refuse selection and Delete Selected. The operator must
+handle pending terminations in UCPath before starting again. Model tests supply independent
+grid IDs to exercise hypothetical preflight evidence. Recovery tests seed a historical sweep
+receipt without a Delete click. Saved verifies both receipts and finalizes Kuali after one
+submission. Not saved permits one more submission. An empty set needs only a read.
 
 Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 

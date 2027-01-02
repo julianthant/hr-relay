@@ -78,15 +78,6 @@ export function createReferenceSeparationsSessions(clock: Clock, options: Separa
   return { ...drivers, searches, sessionDrivers };
 }
 
-export function seedHypotheticalPendingSweep(ucpath: ReturnType<typeof createUcpathSmartHrFakeWorld>) {
-  const transactionId = "T009000777";
-  ucpath.rows.push({ transactionId, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
-    displayedName: COMPOSITION_UCPATH_NAME });
-  ucpath.employmentRecords.push({ transactionId, emplRecord: "0", positionNumber: "40012345" });
-  ucpath.hypotheticalPendingGridIds = [transactionId];
-  return transactionId;
-}
-
 export function referenceUcpathDriver(drivers: ReturnType<typeof createSeparationsSessionDrivers>, options: SeparationSessionOptions, searches: Searches) {
   const driver = drivers.ucpathDriver();
   return { ...driver,

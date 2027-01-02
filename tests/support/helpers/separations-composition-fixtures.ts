@@ -181,12 +181,12 @@ async function compositionSessions(database: AuthorityDatabase, clock: TestClock
   });
 }
 
-function compositionSequencer(database: AuthorityDatabase, clock: TestClock, manager: WorkerSessionManager) {
+function compositionSequencer(database: AuthorityDatabase, clock: TestClock, manager: WorkerSessionManager, stores = taskStoreRegistry) {
   const emitter = recordingEmitter();
   const ids = sequentialIdFactory("d");
   const sequencer = createWriteSequencer({
     lifecycle: testRunLifecycle(database, clock),
-    stores: taskStoreRegistry,
+    stores,
     authority: database,
     sessions: manager,
     emitter: emitter.emitter,
@@ -201,6 +201,7 @@ function compositionSequencer(database: AuthorityDatabase, clock: TestClock, man
 }
 
 export async function compositionHarness(options: Readonly<{
+  stores?: typeof taskStoreRegistry;
   rows?: readonly UcpathTransactionRow[];
   employmentRecords?: readonly UcpathTerminationEmploymentRecordObservation[];
   ucpathNameAfterStage?: string;
@@ -214,7 +215,7 @@ export async function compositionHarness(options: Readonly<{
   testWorkerPorts(database, clock, { path: opened.path, descriptor: separationsDescriptor, poolIndex: 1 });
   const { ucpath, kuali } = compositionWorlds(options);
   const manager = await compositionSessions(database, clock, { ucpath, kuali });
-  const { emitter, ids, sequencer } = compositionSequencer(database, clock, manager);
+  const { emitter, ids, sequencer } = compositionSequencer(database, clock, manager, options.stores);
   let closed = false;
   const closeController = async () => {
     if (closed) return;
