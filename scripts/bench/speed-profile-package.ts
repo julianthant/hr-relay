@@ -124,6 +124,7 @@ export async function withPackagedBrowser<T>(input: BrowserInput, use: (session:
     if (new URL(page.url()).origin !== origin) throw new Error("speed-profile-package-origin-mismatch");
     await page.locator(QUEUE_READY).first().waitFor();
     speed.visible(systemClock.nowMs());
+    await speed.afterQueue();
     const session = await openBenchmarkBrowser({ workspace, origin, profileId, signal, existing: page.context() },
       () => { throw new Error("speed-profile-package-browser-refused"); });
     return await use(session);
