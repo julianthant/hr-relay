@@ -41,7 +41,7 @@ async function startBatch(relay: Relay) {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   });
   await relay.waitFor(() => button("Start run")?.disabled === false ? true : undefined, "Start run");
-  assert.match(dialog()?.textContent ?? "", /Dry run is unavailable/u);
+  assert.match(dialog()?.textContent ?? "", /This workflow does not support dry runs/u);
   assert.equal(button("Dry run"), undefined);
   assert.equal(dialog()?.querySelector('[role="switch"][aria-label="Dry run"]'), null);
   await relay.press(dialog, /^Start run$/u);
@@ -87,6 +87,7 @@ it("starts a mixed CRM batch by keyboard and retrieves both runs' worksheet arch
   assert.deepEqual(Object.keys(other.files), ["Fixture, Legal EID/Signed Offer Letter.pdf"]);
   assert.deepEqual(await archiveFromLogs(relay, first, directory), original);
   assert.equal(relay.stored.writeIntents(), 0);
+  assert.deepEqual(relay.stored.writeAttempts(), []);
   assert.deepEqual(relay.stored.startOutcomes().map(result => [result.workflow, result.state]),
     [["crm-doc-download", "applied"], ["crm-doc-download", "applied"]]);
 }, 180_000);

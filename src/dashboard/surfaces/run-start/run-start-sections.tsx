@@ -74,6 +74,9 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
 function LaunchHoldNotice({ view }: { view: RunDialogView }) {
   const { currentStage, isRerun, supportsDryRun, stepsView: { snapshot }, launchHold: hold } = view;
   const besideDryRun = currentStage === "Start" && !isRerun && supportsDryRun;
+  if (currentStage === "Start" && !isRerun && !supportsDryRun && hold === undefined && view.input.workflow !== undefined) {
+    return <Banner form="row" title="This workflow does not support dry runs." />;
+  }
   if (hold === undefined || besideDryRun || (isRerun && snapshot === null)) return null;
   return <Banner form="row" title={hold.reason}>{hold.state === "preview-only" && hold.stopPoint}</Banner>;
 }
