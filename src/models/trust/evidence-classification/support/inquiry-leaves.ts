@@ -7,7 +7,8 @@ function target(scope: EvidenceValueScope, prefix: string) {
     ...privateHr(scope, `${prefix}document.id`, `${prefix}document.sha256`, `${prefix}fileName`)];
 }
 function proof(scope: EvidenceValueScope, prefix: string) {
-  return [...privateHr(scope, `${prefix}ticketNumber`, `${prefix}attachment.ticketNumber`,
+  return [...open(scope, `${prefix}kind`, `${prefix}status`, `${prefix}checkedAt`),
+    ...privateHr(scope, `${prefix}checkedBy`, `${prefix}ticketNumber`, `${prefix}attachment.ticketNumber`,
     `${prefix}attachment.sha256`, `${prefix}attachment.fileName`),
     ...open(scope, `${prefix}attachment.bytes`, `${prefix}attachment.mediaType`)];
 }

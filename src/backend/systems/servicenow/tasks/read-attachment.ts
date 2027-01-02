@@ -6,8 +6,7 @@ import { servicenowDriver } from "../driver-declaration.js";
 export const readAttachmentTask = defineTask(servicenowDriver, ReadAttachment, {
   sessions: [{ system: "servicenow", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
-    const { preview, ...target } = input;
-    if (!preview && ctx.driver.inquiryReceipt === undefined) return ctx.fail("OATH_INQUIRY_UNPROVED", "Live submission requires a verifiable saved attachment.");
+    const { preview: _preview, ...target } = input;
     const stream = await ctx.artifacts.open(target.document);
     const chunks: Buffer[] = [];
     let size = 0;
