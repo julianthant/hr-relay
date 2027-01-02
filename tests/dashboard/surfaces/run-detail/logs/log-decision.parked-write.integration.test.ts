@@ -378,6 +378,7 @@ describe("a termination whose Submit did not confirm", () => {
 
     const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
     await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
+    await relay.waitFor(() => confirmDialog() === null || undefined, "the confirmed failure to close");
     const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
     await act(async () => { menu.click(); });
     const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
