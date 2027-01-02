@@ -16,7 +16,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../../src/models/config/
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { mainInstallation, queueMissingWorkbookVersion, shutdownBackup } from "../../../support/fixtures/release/main-installation.js";
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 function history(path: string, version: number) {
   return withReadonlyAuthoritySnapshot(path, database => {
@@ -44,8 +44,14 @@ function advanceStore(path: string, generation: boolean) {
   db.prepare("UPDATE database_states SET updated_at=?,authority_generation=authority_generation+?").run("2026-10-03T12:00:00.000Z", generation ? 1 : 0);
 }
 
-it.each(["absent", "damaged", "foreign", "older", "different content"] as const)(
-  "requires a matching shutdown backup before promoting marker 9 with %s evidence", async fault => {
+it.each([
+  ["absent", undefined],
+  ["damaged", "authority-backup-snapshot-digest-mismatch"],
+  ["foreign", "backup-profile-binding-mismatch"],
+  ["older", "release-backup-generation-mismatch"],
+  ["different content", "release-backup-content-mismatch"],
+] as const)(
+  "requires a matching shutdown backup before promoting marker 9 with %s evidence", async (fault, reason) => {
     const { workspace, lifetime, profileRoot, database, snapshot } = await mainInstallation();
     vi.spyOn(closure, "proveProfileRootsUnused").mockImplementation(() => {});
     if (fault !== "absent") {
@@ -55,10 +61,21 @@ it.each(["absent", "damaged", "foreign", "older", "different content"] as const)
     }
     const before = snapshot();
     assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
-      refusal("release-matching-shutdown-backup-required")(error) && error instanceof Error && error.message.includes("Quit Relay"));
+      refusal("release-matching-shutdown-backup-required")(error) && error instanceof Error && error.message.includes("Quit Relay")
+      && error.cause instanceof AggregateError && (reason === undefined ? error.cause.errors.length === 0
+        : error.cause.errors.some((item: unknown) => item instanceof Error && item.message === reason)));
     assert.deepEqual(snapshot(), before);
   },
 );
+
+it("refuses marker 9 when temporary copies would land under the installation", async () => {
+  const { workspace, lifetime, profileRoot, snapshot } = await mainInstallation();
+  shutdownBackup(profileRoot);
+  const before = snapshot();
+  for (const key of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(key, profileRoot);
+  assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal("authority-backup-upgrade-temp-root-refused"));
+  assert.deepEqual(snapshot(), before);
+});
 
 it("accepts the matching shutdown backup alongside earlier quits", async () => {
   const { workspace, lifetime, profileRoot, database, snapshot } = await mainInstallation();
@@ -106,7 +123,8 @@ it("checks the stopped marker 9 installation without writing and opens its histo
 it.each([
   ["interrupted conversion", "release-profile-control-interrupted"],
   ["partial enrollment", "stopped-store-witness-missing"],
-  ["damaged authority", "existing database application_id 1 is not the HR authority store"],
+  ["wrong application", "existing database application_id 1 is not the HR authority store"],
+  ["damaged authority", "file is not a database"],
   ["in use", "profile-process-closure-unproved"],
   ["missing verifier", "profile-control-upgrade-verifier-membership"],
   ["open browser", "release-browser-custody-unproved"],
@@ -121,7 +139,8 @@ it.each([
     });
     if (fault === "interrupted conversion") writeFileSync(join(control, "security-key-only-upgrade.json"), "{}", { mode: 0o600 });
     if (fault === "partial enrollment") writeFileSync(join(control, `stopped-store-${profileId}.enrolled`), profileId, { mode: 0o600 });
-    if (fault === "damaged authority") { using db = new DatabaseSync(database); db.exec("PRAGMA application_id=1"); }
+    if (fault === "damaged authority") writeFileSync(database, "invalid SQLite");
+    if (fault === "wrong application") { using db = new DatabaseSync(database); db.exec("PRAGMA application_id=1"); }
     if (fault === "missing verifier") writeFileSync(join(machine, "profile-verifiers.json"), JSON.stringify({ schemaVersion: 1, profiles: [] }));
     const before = snapshot();
     assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), refusal(reason));

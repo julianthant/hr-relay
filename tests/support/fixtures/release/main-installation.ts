@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { onTestFinished } from "vitest";
@@ -64,21 +65,22 @@ function quitRecords(machine: string, profileRoot: string, owner: { installation
   return [{ operationId, digest: createHash("sha256").update(text).digest("hex") }];
 }
 
+function foreignAuthority() {
+  const root = mkdtempSync(join(tmpdir(), "release-foreign-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  return mainAuthority(root, randomUUID(), randomUUID());
+}
+
 export function shutdownBackup(profileRoot: string, foreign = false) {
   const directory = join(profileRoot, "backups", "authority");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const database = join(profileRoot, "state.db");
-  const source = withReadonlyAuthoritySnapshot(database, db => inspectNativeBackupCopy(db, 30));
-  const backupFileName = `authority-g${source.authorityGeneration}-20261002120000000-${randomUUID()}.shutdown.sqlite`;
+  const database = foreign ? foreignAuthority() : join(profileRoot, "state.db");
+  const { installationId, profileId, authorityGeneration, authorityContentFingerprint, pageCount } =
+    withReadonlyAuthoritySnapshot(database, db => inspectNativeBackupCopy(db, 30));
+  assert.ok(installationId && profileId);
+  const backupFileName = `authority-g${authorityGeneration}-20261002120000000-${randomUUID()}.shutdown.sqlite`;
   const path = join(directory, backupFileName);
   copyFileSync(database, path);
-  if (foreign) {
-    using copy = new DatabaseSync(path);
-    copy.prepare("UPDATE database_states SET installation_id=?,profile_id=?").run(randomUUID(), randomUUID());
-  }
-  const { installationId, profileId, authorityGeneration, authorityContentFingerprint, pageCount } =
-    withReadonlyAuthoritySnapshot(path, db => inspectNativeBackupCopy(db, 30));
-  assert.ok(installationId && profileId);
   const fields = { applicationId: AUTHORITY_APPLICATION_ID, schemaVersion: 30, installationId, profileId,
     authorityGeneration, authorityContentFingerprint, pageCount };
   const bytes = readFileSync(path), at = "2026-10-02T12:00:00.000Z";
