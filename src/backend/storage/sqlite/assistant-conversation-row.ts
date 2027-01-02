@@ -1,22 +1,22 @@
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { ASSISTANT_CHAT_TTL_MS, AssistantConversationRecordSchema, type AssistantHistoryView } from "../../../models/dashboard/assistant.js";
+import { ASSISTANT_INCARNATION_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
+import { ASSISTANT_CHAT_TTL_MS, AssistantConversationRecordSchema, type AssistantConversationRecord, type AssistantHistoryView } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { TurnQueuePayloadSchema } from "./assistant-queued-turns.js";
 
 const Iso = z.iso.datetime();
 const editKey = randomBytes(32);
 export const SelectionTimestampSchema = Iso.refine(value => Number.isFinite(Date.parse(value)));
-const ConversationPayloadSchema = z.strictObject({
-  title: z.string(), turnQueue: TurnQueuePayloadSchema.optional(), incarnation: z.uuid().optional(),
-});
+const PredecessorConversationPayloadSchema = z.strictObject({ title: z.string(), turnQueue: TurnQueuePayloadSchema.optional() });
+const ConversationPayloadSchema = PredecessorConversationPayloadSchema.extend({ incarnation: z.uuid() });
 const ConversationRowSchema = z.strictObject({ id: z.uuid(), profile_id: z.uuid(), revision: z.number().int().positive(),
   selected_at: SelectionTimestampSchema.nullable(), payload_json: z.string(), draft: z.string(), composer: z.string(),
   import_total: z.number().int(), import_notice: z.string().nullable(), created_at: Iso, expires_at: Iso });
 
-export function readConversationRow(input: unknown) {
+function parseConversationRow<Payload extends z.infer<typeof PredecessorConversationPayloadSchema>>(input: unknown, payloadSchema: z.ZodType<Payload>) {
   const row = ConversationRowSchema.parse(input);
-  const payload = ConversationPayloadSchema.parse(JSON.parse(row.payload_json));
+  const payload = payloadSchema.parse(JSON.parse(row.payload_json));
   const record = AssistantConversationRecordSchema.parse({ id: row.id, profileId: row.profile_id, revision: row.revision, selectedAt: row.selected_at,
     title: payload.title, draft: row.draft, composer: row.composer, importTotal: row.import_total, importNotice: row.import_notice, createdAt: row.created_at, expiresAt: row.expires_at });
   if (Date.parse(record.expiresAt) - Date.parse(record.createdAt) !== ASSISTANT_CHAT_TTL_MS) throw new Error("assistant-conversation-expiry-invalid");
@@ -28,9 +28,15 @@ export function readConversationRow(input: unknown) {
   return { record, payload };
 }
 
+export function readConversationRow(input: unknown, schemaVersion: number): AssistantConversationRecord {
+  return schemaVersion < ASSISTANT_INCARNATION_SCHEMA_VERSION
+    ? parseConversationRow(input, PredecessorConversationPayloadSchema).record
+    : parseConversationRow(input, ConversationPayloadSchema).record;
+}
+
 export function editableConversationFromRow(input: unknown) {
-  const { record, payload } = readConversationRow(input);
-  return { ...record, incarnation: payload.incarnation ?? null, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
+  const { record, payload } = parseConversationRow(input, ConversationPayloadSchema);
+  return { ...record, incarnation: payload.incarnation, turnQueue: payload.turnQueue ?? { revision: 0, items: [] } };
 }
 
 type EditableConversation = ReturnType<typeof editableConversationFromRow>;
@@ -42,9 +48,7 @@ export function newConversationPayload(title: string): string {
 export function updatedConversationPayload(
   chat: EditableConversation, title: string, turnQueue: EditableConversation["turnQueue"],
 ): string {
-  return canonicalJsonStringify(ConversationPayloadSchema.parse({
-    title, turnQueue, ...(chat.incarnation === null ? {} : { incarnation: chat.incarnation }),
-  }));
+  return canonicalJsonStringify(ConversationPayloadSchema.parse({ title, turnQueue, incarnation: chat.incarnation }));
 }
 
 function editDigest(chat: EditableConversation): Buffer {

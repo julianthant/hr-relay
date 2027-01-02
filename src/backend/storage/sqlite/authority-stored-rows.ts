@@ -369,7 +369,7 @@ export function validateStoredRow(context: StoredRowContext, table: RowValidated
         else if (table === "settings") readAppSettings(database, convertPreferences);
         else if (table === "worker_slots") (predecessorCustody ? predecessorWorkerSlotFromRow : workerSlotFromRow)(raw);
         else if (table === "exclusive_session_leases") exclusiveSessionLeaseFromRow(raw);
-        else if (table === "assistant_conversations") assistantConversationFromRow(raw);
+        else if (table === "assistant_conversations") assistantConversationFromRow(raw, expectedSchemaVersion);
         else if (table === "assistant_messages") {
           const payload: unknown = expectedSchemaVersion >= ASSISTANT_PHASE_ONE_SCHEMA_VERSION && typeof raw.payload_json === "string" ? JSON.parse(raw.payload_json) : undefined;
           if (expectedSchemaVersion >= ASSISTANT_HISTORY_PAYLOAD_SCHEMA_VERSION || payload !== null && typeof payload === "object" && Object.hasOwn(payload, "recording")) {

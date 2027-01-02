@@ -64,8 +64,8 @@ function nextSelection(database: DatabaseSync, profileId: string, now: string): 
   return current > latest ? now : SelectionTimestampSchema.parse(new Date(latest + 1).toISOString());
 }
 
-export function assistantConversationFromRow(input: unknown): AssistantConversationRecord {
-  return readConversationRow(input).record;
+export function assistantConversationFromRow(input: unknown, schemaVersion: number): AssistantConversationRecord {
+  return readConversationRow(input, schemaVersion);
 }
 export function assistantMessageFromRow(input: unknown): AssistantMessageRecord {
   const row = MessageRowSchema.parse(input);
