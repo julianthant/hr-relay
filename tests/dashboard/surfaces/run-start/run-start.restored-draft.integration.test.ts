@@ -4,6 +4,10 @@ import { act, createElement } from "react";
 import { afterEach, it, onTestFinished, vi } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { parseRoute, routeToSearch } from "../../../../src/dashboard/app/navigation/url-state.js";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { BOUNDED_READ_BUDGET_MS } from "../../../../src/dashboard/client/read-deadline.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
+import { PreflightReadinessWireSchema } from "../../../../src/models/preflight/preflight-contract.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
 import { loadLazyPages } from "../../../support/helpers/dashboard/lazy-pages.js";
@@ -149,3 +153,102 @@ it("shows Input for unavailable Steps without adding a history entry and keeps e
   assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
   assert.equal(relay.stored.writeIntents(), 0);
 });
+
+it("cancels the selected workflow's check when Start closes before its answer and checks again on reopen", async () => {
+  const relay = await world.open();
+  const startWork = /^\/api\/v1\/(?:start-plans|rerun-warnings|commands|preflight\/rerun|intake|ocr|assistant\/(?:respond|turns)|settings\/chatgpt-account\/)/u;
+  const checks: { selection: string; signal: AbortSignal | null | undefined; answered: PromiseWithResolvers<{ status: number; body: unknown }> }[] = [];
+  const blocked: string[] = [];
+  const reports: string[] = [];
+  const release = Promise.withResolvers<void>();
+  let startupAnswers = 0;
+  const client = createDashboardClient({ baseUrl: relay.origin, surface: () => "queue", fetchImpl: async (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    const method = init?.method ?? "GET";
+    if (method !== "GET" && startWork.test(pathname)) {
+      blocked.push(`${method} ${pathname}`);
+      throw new Error(`Blocked before dispatch: ${method} ${pathname}`);
+    }
+    if (pathname === "/api/v1/debug/errors" && typeof init?.body === "string") reports.push(init.body);
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    const send = () => fetch(url, { ...init, headers });
+    if (pathname !== "/api/v1/preflight") return send();
+    const selection = searchParams.get("selection");
+    if (selection === null) {
+      const startup = await send();
+      startupAnswers += 1;
+      return startup;
+    }
+    const check = { selection, signal: init?.signal, answered: Promise.withResolvers<{ status: number; body: unknown }>() };
+    const held = checks.push(check) === 1;
+    if (held) await release.promise;
+    const reply = held
+      ? Response.json({ state: "error", code: "PREFLIGHT_READ_UNAVAILABLE", message: "Synthetic busy check", retryable: true }, { status: 503 })
+      : await send();
+    const json = reply.json.bind(reply);
+    reply.json = async () => {
+      const body: unknown = await json();
+      check.answered.resolve({ status: reply.status, body });
+      return body;
+    };
+    return reply;
+  } });
+  const openStart = async () => {
+    await relay.press(() => document.querySelector('[aria-label="Queue header"]'), /^Start run$/u);
+    await relay.waitFor(effectiveDate, "the Work-Study effective date");
+    assert.equal(parseRoute(window.location.search).view?.launchServed, "work-study");
+    assert.equal(activeStage(), "1 Input");
+  };
+  try {
+    window.history.replaceState(null, "", `/${routeToSearch({ start: false, view: { workflow: "work-study" } })}`);
+    await screen.mountSurface(client, createElement(DashboardApp));
+    await loadLazyPages();
+    await relay.waitFor(() => document.querySelector('section[aria-label="Queue"]')?.textContent?.includes("No runs on this day") || undefined, "the loaded empty queue");
+    await relay.waitFor(() => startupAnswers === 1 || undefined, "the startup attention answer");
+    assert.equal(checks.length, 0);
+
+    await openStart();
+    const abandoned = await relay.waitFor(() => checks[0], "the selected workflow's check");
+    assert.deepEqual(JSON.parse(abandoned.selection), { workflowId: "work-study" });
+    assert.ok(abandoned.signal);
+    assert.equal(abandoned.signal.aborted, false);
+    assert.equal(checks.length, 1);
+    await relay.press(dialog, /^Close$/u);
+    await relay.waitFor(() => dialog() === null ? true : undefined, "the Start dialog to close");
+    assert.equal(abandoned.signal.aborted, true, "closing Start cancels its pending check");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const late = await act(async () => {
+      release.resolve();
+      return abandoned.answered.promise;
+    });
+    assert.equal(late.status, 503);
+    await act(async () => { await vi.advanceTimersByTimeAsync(BOUNDED_READ_BUDGET_MS); });
+    vi.useRealTimers();
+    assert.equal(checks.length, 1);
+
+    await openStart();
+    const fresh = await relay.waitFor(() => checks[1], "the reopened workflow's check");
+    const answer = await act(async () => fresh.answered.promise);
+    assert.deepEqual(JSON.parse(fresh.selection), { workflowId: "work-study" });
+    assert.equal(answer.status, 200);
+    const readiness = PreflightReadinessWireSchema.parse(answer.body);
+    assert.ok(readiness.state === "unavailable");
+    assert.equal(readiness.code, "PREFLIGHT_EVIDENCE_MISSING");
+    assert.equal(fresh.signal?.aborted, false);
+    assert.equal(checks.length, 2);
+    assert.equal(startupAnswers, 1);
+    const shown = document.body.textContent ?? "";
+    for (const failure of ["Synthetic busy check", "Could not run checks", ERROR_CATALOG.PREFLIGHT_READ_FAILED.text, ERROR_CATALOG.PREFLIGHT_READ_UNAVAILABLE.text]) {
+      assert.equal(shown.includes(failure), false, failure);
+    }
+    assert.deepEqual(reports.filter(report => /preflight/iu.test(report)), []);
+    assert.deepEqual(blocked, []);
+    assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    vi.useRealTimers();
+    release.resolve();
+  }
+}, 180_000);

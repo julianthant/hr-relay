@@ -15,15 +15,15 @@ type PreflightRerunCommandResult = z.infer<typeof PreflightRerunCommandResultWir
 
 
 export interface PreflightQueries {
-  preflightScopes(): Promise<z.output<typeof WorkflowBootstrapPrimitiveSchema>[]>;
+  preflightScopes(signal?: AbortSignal): Promise<z.output<typeof WorkflowBootstrapPrimitiveSchema>[]>;
   readPreflight(selection?: PreflightSelection, signal?: AbortSignal): Promise<PreflightReadinessWire>;
   readiness(): Promise<{ state: "present"; checks: NonNullable<FrontendBootstrapWire["preflight"]> } | { state: "unavailable"; reason: string }>;
   rerunPreflight(request: unknown): Promise<PreflightRerunCommandResult>;
 }
 
 export function createPreflightQueries(transport: DashboardTransport): PreflightQueries { return Object.freeze({
-    async preflightScopes() {
-      const boot = parseOrThrow(FrontendBootstrapWireSchema, "GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap", undefined, { retry: true }));
+    async preflightScopes(signal?: AbortSignal) {
+      const boot = parseOrThrow(FrontendBootstrapWireSchema, "GET /api/v1/bootstrap", await transport.requestJson("/api/v1/bootstrap", signal === undefined ? undefined : { signal }, { retry: true }));
       return z.array(WorkflowBootstrapPrimitiveSchema).parse(boot.workflows);
     },
     async readPreflight(selection?: PreflightSelection, signal?: AbortSignal) {
