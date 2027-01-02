@@ -390,7 +390,8 @@ operator as the source of the confirmation. Its rules are:
 - The first fence for an always-probed contract establishes that the pre-write read found absence.
   The pre-write reader refuses ambiguous and unknown results and admission records a present result
   without fencing, except for authorized repeats. Saved stays parked for authorized repeats,
-  source-bound repeats, later generations and contracts that can skip the pre-write probe.
+  source-bound repeats, later generations and contracts that can skip the pre-write probe. The
+  [Oath Upload ServiceNow inquiry](#oath-upload-servicenow-inquiry) settles a staff answer instead.
 - `saved-answer-recovery.ts` compares the declared system, subject and record identity inside the
   settling transaction against settled intents and schema-parsed checkpoints across items and runs.
   An indistinguishable earlier record parks. The common settlement path also refuses later claims
