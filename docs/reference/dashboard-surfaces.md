@@ -462,6 +462,7 @@ Enter and Shift+Enter move between matches, and Tab reaches it after the More ac
 and returns focus to the Search logs button. While the logs are covered, the button and the open field are disabled. Another run starts with search closed.
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
+The image returns to its top left corner when its source or size mode changes. Zoom and rotation do not reset its scroll position.
 Screenshot buttons use the displayed capture time. When captures share that time in a run view, their
 names also use the existing system and capture label or kind. Captures that still share a name get
 numbers in display order. The viewer uses the same numbers in its title, thumbnails and comparison.
@@ -962,6 +963,10 @@ the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
 and only the refusals present at Send in the originating chat, even after a chat switch.
+An open chat keeps the files once when Relay accepts the message, including when a later queue
+read confirms its message ID. The files stay with that chat if the operator switches before the
+panel redraws. Closing the panel before confirmation skips retention for that send, even if the
+operator reopens it before confirmation. A change of authority or a stopped send also leaves no new sent files.
 It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.

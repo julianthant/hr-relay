@@ -83,7 +83,7 @@ function cachedUpload(files: readonly AssistantFile[]): AssistantUpload | undefi
 }
 
 export type SendPress = Readonly<{ revision: number | undefined; atPress: ReturnType<AssistantSendQueue['unresolved']> }>;
-type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived: () => void; receiptOnly?: true }>;
+type SendTracking = SendPress & Readonly<{ checked: CheckedQueue; onReceived?: () => void; receiptOnly?: true }>;
 type EnqueueOutcome = { readonly state: 'queued' | 'received' | 'unreceived' } | { readonly state: 'expired'; readonly cause: Error };
 export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerValue, upload: AssistantUpload, tracking: SendTracking): Promise<EnqueueOutcome> {
   const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
@@ -103,13 +103,13 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
   return { state: 'queued' };
 }
 
-export async function uploadForSend(value: ComposerValue, served: Served, tracking: SendPress & { onReceived: () => void }) {
+export async function uploadForSend(value: ComposerValue, served: Served, tracking: SendPress, isCurrent: () => boolean) {
   const { queue } = served;
   const previous = tracking.atPress === undefined ? undefined : cachedUpload(value.files);
   try {
     return { upload: await uploadFiles(value.files, served) };
   } catch (error) {
-    if (!(error instanceof FileNotSent) || queue === undefined || previous === undefined) throw error;
+    if (!(error instanceof FileNotSent) || queue === undefined || previous === undefined || !isCurrent()) throw error;
     const result = await enqueueUpload(queue, value, previous, { ...tracking, checked: {}, receiptOnly: true });
     if (result.state === 'queued' || result.state === 'received') return { upload: previous, reconciled: result.state };
     throw error;

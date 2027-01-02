@@ -749,9 +749,10 @@ their payload. The ordinary day subscription supplies month counts in its first 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
 `change.monthCountResult` is merged into the held day or when a snapshot carries counts, and `unavailable`
-after a refused proof. Run-data freshness reads counts only while the state is `ready`. Counts cover only the
-month of the subscribed day, so `run-data-changes.ts` compares them with the last ready counts of that same
-month. Moving the Queue to another month leaves reports on the first month fresh. An empty ready month still
+after a refused proof. The startup deadline client forwards that state unchanged, including on a stream
+opened during startup that stays open afterwards. Run-data freshness reads counts only while the state is
+`ready`. Counts cover only the month of the subscribed day, so `run-data-changes.ts` compares them with the
+last ready counts of that same month. Moving the Queue to another month leaves reports on the first month fresh. An empty ready month still
 reports its removed runs. The client keeps the last 12 months it served. The first ready frame checks
 daily counts against reports already loaded, including days that lost all runs. After that,
 a first visit to another month checks days with runs in the frame or a retained report. A pending report
