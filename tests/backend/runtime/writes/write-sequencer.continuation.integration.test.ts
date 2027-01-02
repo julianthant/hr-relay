@@ -24,7 +24,7 @@ import {
   WRITE_FIXTURE_WORKFLOW_ID, WriteFixtureCommit,
 } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { WRITE_FIXTURE_MOVED_EID, writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { harness, claimRunning, contextFor, cleanup } = createWriteSequencerTestWorld();
 afterEach(cleanup);
@@ -304,7 +304,7 @@ describe("authenticated completed transaction continuation", () => {
     const committed = before.intents[0];
     assert.ok(committed?.status === "committed");
     const { completionProof: _proof, confirmedAt: _confirmedAt, ...identity } = committed;
-    const key = "10899998|fixture-termination";
+    const key = `${WRITE_FIXTURE_MOVED_EID}|later-termination`;
     const parked = WriteIntentRecordSchema.parse({ ...identity, writeIntentId: randomUUID(), currentAttemptId: randomUUID(),
       idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key),
       status: "parked", parkedCode: "unknown", message: "Synthetic later save",
