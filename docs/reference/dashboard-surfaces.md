@@ -409,6 +409,9 @@ and refreshes and list remounts do not repeat the initial scroll. No selection s
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
+While the first Logs snapshot is loading, the timeline skeleton has one cell per step in the selected
+run's served Queue pipeline. With no matching row or an empty pipeline, it has four placeholder cells.
+
 A new note on its own leaves keyboard focus in place. Decision cards and required screenshot
 failures stay rendered when their log blocks scroll out of view.
 
@@ -585,7 +588,8 @@ explains why a spreadsheet has no compatible worksheet. For a single required fi
 the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
-contains only reachable stages. The same live region announces Checking and the result.
+contains only reachable stages. If a saved stage is unavailable, the dialog shows the first
+stage on the current path without adding a history entry. The same live region announces Checking and the result.
 Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
 Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
@@ -859,6 +863,10 @@ A pending Add is one "Starting" card first in the strip and a pending Remove rea
 until settlement; one hidden status line in the panel announces them, and neither is a toast. The result of an Add, confirmed
 or refused, and a failed Remove are one short toast each; an Add confirmed only by reading back shows as the new worker alone.
 
+When the Starting card appears, the strip scrolls to the beginning without moving focus.
+Worker updates preserve the operator's scroll position. Reopening Sessions recalculates
+the resize handle's upper limit and keeps the selected height.
+
 The panel's status line and each card's operation line are polite live regions that are mounted before the first request. The
 panel line stays in place while the panel is collapsed, closed or reopened. Each has the status role only while it has a message.
 Pause, Resume, Stop and Restart announce on their card. A refusal appears as one alert with the full reason in its tooltip.
@@ -974,6 +982,9 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
+Rename and Delete use the chat revision shown when the operator opens the dialog, including for
+other rows in History. If the chat changed or disappeared, Relay refuses the edit, refreshes History
+and shows the conflict. The operator must reopen the dialog to try again.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript

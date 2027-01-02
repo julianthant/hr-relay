@@ -19,12 +19,13 @@ import type { LogSelection } from "./log-selection-model.js";
 type ServedNavigation = Readonly<{ reviewOpen?: boolean; reviewFocus?: DelegatedRecordRef; onReview?: () => void; onLogs?: () => void; onAction?: DashboardActionHandler; onOpenLinked?: (target: LinkedRunWire) => void }>;
 type LogData = ReturnType<typeof useRunLogData>;
 
-function placeholderFor({ failureMissing, snapshot, state, retryable, error }: {
+function placeholderFor({ failureMissing, snapshot, state, retryable, error, stepCount }: {
   failureMissing: boolean; snapshot: RunResource["snapshot"]; state: RunResource["state"]; retryable: RunResource["retryable"]; error: RunResource["error"];
+  stepCount: number;
 }): ReactNode {
   if (failureMissing) return <LogsNotLoaded sentence="This run or step no longer exists." />;
   if (snapshot !== undefined) return undefined;
-  if (state === "loading") return <><LogTimelineSkeleton /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
+  if (state === "loading") return <><LogTimelineSkeleton stepCount={stepCount || undefined} /><LogFeedPadding><LogSkeleton /></LogFeedPadding></>;
   if (state === "failed") return <LogsNotLoaded sentence={retryable === false ? error : undefined} />;
   return undefined;
 }
@@ -94,7 +95,8 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
   const { retry, batchRetry, retryEnabled, retryRun, looseCommand, unconfirmed } = commands;
   const { linkedRuns, rerun, records } = useRunLinks(selection, onAction, onReview, snapshot);
   const filingAttempts = snapshot?.detail.filingAttempts;
-  const { runId } = selection.row;
+  const { runId, pipeline } = selection.row;
+  const stepCount = pipeline.length;
   const lastStepId = projection.steps.at(-1)?.id;
   const preview = snapshot?.logs.dryRunPreview;
   const refreshFailed = useFailedRefresh(runId, resource);
@@ -105,7 +107,8 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
     resource: { snapshot, state, onChildRetry, onBatchMemberRetry } }),
   [selection, onAction, onOpenLinked, filingAttempts, snapshot, state, onChildRetry, onBatchMemberRetry,
     retry, batchRetry, retryEnabled, retryRun, looseCommand, setupProblem, evidence, linkedRuns, rerun, records]);
-  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error }), [failureMissing, snapshot, state, retryable, error]);
+  const content = useMemo(() => placeholderFor({ failureMissing, snapshot, state, retryable, error, stepCount }),
+    [failureMissing, snapshot, state, retryable, error, stepCount]);
   const live = isLogLive(selection.row, resource);
   const body = useMemo(() => bodyOf({
     unconfirmed, refreshFailed, live, content, searchNotes, initialStepId: shownStepId, openingReady: state === "loaded",

@@ -811,6 +811,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   keyframe animation (`ds/theme/tokens.css`).
 - Travel is `--ds-travel-sm` (4px, a popover leaving its trigger). Never hand-pick a distance.
 - Use CSS `@starting-style` for an arrival without an open state. Settings fades in its content and keeps the frame still.
+- On mount, dialogs, popovers and context menus fade and scale into place. Drawers slide in from their edge. Dialog and drawer scrims fade in.
 - `prefers-reduced-motion` and the Animations preference (`data-motion="off"`, written by
   `useHubMotion` in `ds/theme/motion.ts`) remove motion (`ds/theme/hub-theme.css`).
 

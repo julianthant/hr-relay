@@ -18,6 +18,7 @@ afterEach(async () => {
 const dialog = () => document.querySelector(".launch-dialog");
 const effectiveDate = () => dialog()?.querySelector<HTMLInputElement>('input[aria-label="Effective date"]');
 const typed = () => dialog()?.querySelector<HTMLTextAreaElement>("textarea");
+const activeStage = () => dialog()?.querySelector('[aria-current="step"] button')?.getAttribute("aria-label");
 
 async function back() {
   await act(async () => {
@@ -67,6 +68,39 @@ it("restores Start for a different workflow and only reports a draft after an ed
   await reopen();
   assert.equal(typed()?.value, "10812345");
   assert.match(dialog()?.textContent ?? "", /Draft kept/u);
+  assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
+  assert.equal(relay.stored.writeIntents(), 0);
+});
+
+it("shows Input for unavailable Steps without adding a history entry and keeps edits across Back", async () => {
+  const relay = await world.open();
+  const view = { workflow: "person-lookup", launchServed: "person-lookup", launchStage: "Steps", launchCustomize: false } as const;
+  window.history.replaceState(null, "", `/${routeToSearch({ start: true, view })}`);
+  await screen.mountSurface(relay.client, createElement(DashboardApp));
+  await loadLazyPages();
+  await relay.waitFor(typed, "the restored input");
+  assert.equal(activeStage(), "1 Input");
+  assert.ok(dialog()?.querySelector('button[aria-label="3 Steps"]') === null);
+  assert.equal(parseRoute(window.location.search).view?.launchStage, "Steps");
+
+  await enterEmployee();
+  await relay.press(dialog, /^Next$/u);
+  assert.equal(activeStage(), "2 Start");
+  const customize = await relay.waitFor(() => [...dialog()?.querySelectorAll<HTMLInputElement>('[role="switch"]') ?? []]
+    .find(node => node.closest("label")?.textContent === "Customize steps"), "Customize steps");
+  await act(async () => { customize.click(); });
+  assert.equal(activeStage(), "2 Start");
+  assert.equal(dialog()?.querySelector<HTMLButtonElement>('button[aria-label="3 Steps"]')?.disabled, true);
+  await relay.press(dialog, /^Next$/u);
+  assert.equal(activeStage(), "3 Steps");
+  await back();
+  assert.equal(activeStage(), "2 Start");
+  await back();
+  assert.equal(activeStage(), "2 Start");
+  assert.ok(dialog()?.querySelector('button[aria-label="3 Steps"]') === null);
+  await back();
+  assert.equal(activeStage(), "1 Input");
+  assert.equal(typed()?.value, "10812345");
   assert.deepEqual([relay.stored.startOutcomes(), relay.stored.runs(), relay.stored.writeAttempts()], [[], [], []]);
   assert.equal(relay.stored.writeIntents(), 0);
 });

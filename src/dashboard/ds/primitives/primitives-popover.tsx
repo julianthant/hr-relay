@@ -2,10 +2,10 @@ import type { ComponentProps, ReactNode } from "react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { X } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
+import { dsIcon, dsLayer, dsText } from "../theme/tokens.js";
 import { IconButton } from "./primitives-core.js";
 import { FloatingSurface } from "./primitives-surface.js";
-import { useEntered, useRegisterModal } from "./overlay-model.js";
+import { overlayEntry, useRegisterModal } from "./overlay-model.js";
 
 export const Popover = PopoverPrimitive.Root;
 export const PopoverTrigger = PopoverPrimitive.Trigger;
@@ -75,7 +75,6 @@ function PopoverSurface({
   sideOffset = 6,
   children,
 }: PopoverContentProps) {
-  const entered = useEntered();
   useRegisterModal("layer");
   return (
     <PopoverPrimitive.Content asChild side={side} align={align} sideOffset={sideOffset} collisionPadding={8} aria-label={title}
@@ -87,9 +86,9 @@ function PopoverSurface({
           POPOVER_WIDTH[width],
           "ds-menu-surface max-w-[calc(100vw-var(--ds-space-section))]",
           dsLayer.menu,
-          dsMotion.enter,
+          overlayEntry,
           POPOVER_ORIGIN,
-          entered ? "opacity-100 scale-100" : "opacity-0 scale-[0.97]",
+          "starting:scale-[0.97]",
           className,
         )}
       >

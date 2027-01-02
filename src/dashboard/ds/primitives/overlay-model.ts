@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 let openModalCount = 0;
 let openLayerCount = 0;
@@ -40,14 +40,7 @@ export function useAnyOverlayOpen(): boolean {
   );
 }
 
-export function useEntered(): boolean {
-  const [entered, setEntered] = useState(false);
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setEntered(true));
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  return entered;
-}
+export const overlayEntry = "transition-[opacity,scale] duration-[var(--ds-dur-enter)] ease-[var(--ds-ease-out)] starting:opacity-0";
 
 export function protectNestedPopupEscape(event: KeyboardEvent): void {
   const dialog = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null;
