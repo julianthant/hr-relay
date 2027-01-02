@@ -164,7 +164,7 @@ it("names the unresolved save when it refuses a deletion", async () => {
   assert.equal(requests.length, 1);
 });
 
-it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names the run whose Mark as failed record is damaged when %s refuses a deletion", async code => {
+it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names the run whose save record is damaged when %s refuses a deletion", async code => {
   const runId = "00000000-0000-4000-8000-000000000001";
   const { requests } = await mount(async () => Response.json({ state: "refused", code, unreadableWriteRunId: runId }, { status: 409 }));
   await act(async () => button("Erase").click());
@@ -172,7 +172,7 @@ it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names t
   assert.ok(dialog);
   await act(async () => button("Erase", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    `Could not delete your account: the Mark as failed record for run ${runId} is damaged.`));
+    `Could not delete your account. The save record for run ${runId} is damaged.`));
   assert.equal(requests.length, 1);
 });
 

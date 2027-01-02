@@ -1,5 +1,5 @@
 import * as delegationAuthority from "../../../../src/backend/storage/sqlite/delegation-authority.js";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { DelegationEdgeIdSchema, ItemIdSchema, RunIdSchema } from "../../../../src/rules/identity/ids.js";
@@ -13,7 +13,7 @@ import { createDelegationFixture, terminal } from "../../../support/helpers/back
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-it("claims a delegated child through the worker home and refuses changed physical parent evidence", async () => {
+it("keeps a delegated child home null for an unreadable parent and claims it after repair", async () => {
   const f = await createDelegationFixture(world, { policy: "cascade" });
   assert.equal((await f.execution.step(f.root, world.SIGNAL)).outcome.state, "yielded-delegation");
   const child = f.child(), owner = testWorkerLifetime(f.database, f.root.envelope.workflow, 1);
@@ -29,6 +29,22 @@ it("claims a delegated child through the worker home and refuses changed physica
     peer.prepare("UPDATE runs SET parent_id=? WHERE id=?").run(f.root.envelope.runId, child.envelope.runId);
     peer.close();
   }
+  const writes = vi.spyOn(StatementSync.prototype, "run");
+  const ancestor = new DatabaseSync(f.path);
+  try {
+    ancestor.prepare("UPDATE runs SET parent_id=? WHERE id=?").run(child.envelope.runId, f.root.envelope.runId);
+    assert.throws(claim, /parent_id.*whole-record JSON/u);
+    const route = writes.mock.contexts.findIndex((statement, index) => {
+      const boundId: unknown = writes.mock.calls[index]?.[0];
+      return statement instanceof StatementSync && statement.sourceSQL === "INSERT INTO temp.claim_routes VALUES(?,?)"
+        && boundId === child.envelope.runId;
+    });
+    assert.deepEqual(writes.mock.calls[route], [child.envelope.runId, null]);
+  } finally {
+    writes.mockRestore();
+    ancestor.prepare("UPDATE runs SET parent_id=NULL WHERE id=?").run(f.root.envelope.runId);
+    ancestor.close();
+  }
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   try {
     const claimed = claim();
@@ -39,7 +55,7 @@ it("claims a delegated child through the worker home and refuses changed physica
   } finally { prepare.mockRestore(); }
 });
 
-it("refuses a foreign-home queued run whose ancestry exceeds the claim depth", async () => {
+it("rebuilds a queued route missing from the change log and refuses excessive ancestry", async () => {
   const f = await createDelegationFixture(world, { policy: "cascade" });
   const foreignWorker = f.modules.find(module => module.descriptor.id !== f.root.envelope.workflow);
   assert.ok(foreignWorker);
@@ -62,11 +78,20 @@ it("refuses a foreign-home queued run whose ancestry exceeds the claim depth", a
     };
     let parent = template.envelope.runId;
     for (let level = 1; level < 16; level += 1) parent = append(parent);
-    const extraRoot = append();
     const claim = () => f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId,
       runtimeConfig: { generation: runtime.generation, settingsRevision: runtime.settingsRevision,
         settingsFingerprint: runtime.settingsFingerprint, configFingerprint: runtime.configFingerprint } });
     assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+    const extraRoot = append();
+    const gap = raw.prepare("DELETE FROM authority_changes WHERE table_name='runs' AND json_extract(row_key,'$[0]')=?").run(extraRoot);
+    assert.equal(gap.changes, 1);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+      const connection = prepare.mock.contexts[prepare.mock.calls.findIndex(([sql]) => sql.includes("FROM temp.claim_routes AS route"))];
+      assert.ok(connection instanceof DatabaseSync);
+      assert.equal(connection.prepare("SELECT home FROM temp.claim_routes WHERE run_id=?").get(extraRoot)?.home, template.envelope.workflow);
+    } finally { prepare.mockRestore(); }
     raw.prepare("UPDATE runs SET parent_id=?,envelope_json=json_set(envelope_json,'$.parent',json(?)) WHERE id=?")
       .run(extraRoot, JSON.stringify(parentLink(extraRoot)), template.envelope.runId);
     assert.throws(claim, /delegation-ancestry-cycle-or-depth/u);

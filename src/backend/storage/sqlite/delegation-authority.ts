@@ -21,7 +21,7 @@ import {
   authenticateOperatorSource, childTerminalSettlement, readChildTerminalSettlement, memberSettlement,
   manualRetryEvidence, readAppliedDelegationResume, resolveDelegationRetry } from "./delegation-retry-lineage.js";
 import { invocationJournalForObservation, readCurrentDelegationManifests, retainedDelegationManifestsFrom } from "./delegation-current-manifests.js";
-import { hasUnreadableEnding, hasWriteAnswerAfterStop } from "./write-answer-authority.js";
+import { hasUnreadableEnding, hasWriteAnswerAfterStop, holdsWriteAnswer } from "./write-answer-authority.js";
 
 type OriginalDelegationMember = { entry: DelegationManifest["children"][number]; original: RunRecord; dependency: DependencyRecord };
 type OriginalDelegationProof = { parent: RunRecord; invocation: z.infer<typeof DelegationInvocationRequestSchema>; children: OriginalDelegationMember[] };
@@ -290,7 +290,7 @@ function authenticateHome(repositories: AuthorityRepositories, candidate: RunRec
     if (parent === undefined) throw new Error("delegation-parent-unavailable");
     child = parent;
   }
-  if (child.envelope.workflow !== homeWorkflow || hasUnreadableEnding(repositories, candidate)) return false;
+  if (child.envelope.workflow !== homeWorkflow || hasUnreadableEnding(repositories, candidate) || holdsWriteAnswer(repositories, candidate)) return false;
   if (candidate.envelope.parent === undefined) return true;
   const scoped = finishedEmergencyContactFilingClaim(repositories, candidate); if (scoped !== undefined) return scoped === "proved";
   authenticateRootRun(repositories, child);

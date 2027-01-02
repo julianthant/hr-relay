@@ -344,6 +344,16 @@ supplies the default browser root `<stateRoot>/browsers`. A saved browser root c
 
 The first four paths and extension path are ordinary settings. State, evidence, and browser roots are fixed. `paths.browserProfileRoot` remains in serialized settings and accepted command history; new edits refuse, and the resolver requires the admitted person root. `paths.duoCredential` remains in the strict serialized configuration and catalog because accepted snapshots and their fingerprints retain that deployment fact. New edits refuse as a retired input; it grants no file access, picker or authentication authority. Removing the persisted field requires the complete snapshot forward conversion.
 
+A stopped copy keeps the source's active settings until its first start. For a marked copy of installed Development opened with
+`copy-signin.ts --skip-queued-restore`, `scripts/profiles/copy-signin-clone.ts` activates the unchanged saved settings against the copy's
+own roots when the active browser root is exactly the one Development uses for that person. It runs after the upgrade, backup and startup
+classification and before the workspace opens. An empty registry stops the launch before the CLI can start or resume workspace creation.
+The launcher acts only for the copy's sole registered person while they are selected and their sign-up is complete. Several people, a stale selection, a wiped person, an open sign-out or a
+held person get the workspace's own refusal. Every guarded start checks admission holds and saved paths before comparing browser roots.
+Only a shutdown hold can remain. Saved folders and the tracker must use canonical paths inside the copy. Existing directories along each
+path must pass the same ancestry checks as the copy. The tracker can be absent or a regular file with one link. Missing folders are
+allowed. The default extension still comes from the installation. Starts without the flag skip this step. Every other outside browser root still fails with `PROFILE_BROWSER_ROOT_REFUSED`.
+
 `ordinary-path-validator.ts` validates the owned unpacked MV3 extension directory and manifest. The native picker accepts ordinary folders, tracker files, and the extension directory; state, evidence, and browser roots are absent from its request schema. `OrdinaryPathValidationError` becomes `invalid-value` before snapshot activation.
 
 `POST /api/v1/settings/path-picker` accepts `NativePathPickerRequestSchema` and returns a selected
@@ -949,7 +959,7 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
-The supported READY bound-profile upgrade sources are schemas 8 through 64, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`.
+The supported READY bound-profile upgrade sources are schemas 8 through 65, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`.
 The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade.
 Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation,
 exact expected revision and command/audit authentication.
@@ -958,7 +968,7 @@ Same-command replay returns its authenticated historical result and never rewind
 Each schema bump moves the previous current version into `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`
 and adds its forward migration. The version-list and migration tests check that these stay aligned.
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 65` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 66` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -1018,11 +1028,15 @@ Isolated history normally carries workbook operation receipts only. If an archiv
 retained workbook tables, its schema 65 upgrade validates the payloads and versions and rebuilds
 both tables before advancing the archive header.
 
+Schema 66 adds `commands_target_write_attempt_idx` on command family and the target write attempt ID.
+Save checks use it to find decisions that name the same attempt from another run. The upgrade
+preserves command order and stored evidence. Isolated history copies the same index from the native store.
+
 When another connection changes the database without advancing the log, the reader checks the
 whole store. A contiguous log still permits scoped checks. If a writer bypasses capture for some
 changes and logs others between reads, the log alone cannot identify the omitted changes.
 
-Stopped inspection recognizes schemas 1 through 64 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
+Stopped inspection recognizes schemas 1 through 65 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.
 The native layout includes the pause scalar and its JSON-equality triggers, plus immutable OCR source uploads, review revisions and approved snapshots. The forward v18 migration adds library catalogue state, immutable named snapshots and action receipts under the same verified-backup upgrade boundary. The v19 guard checks every captured workbook reference in runs and retained start plans, including terminal runs and consumed plans, against the current derived output-schema hash. A mismatch refuses with `workbook_reference_schema_upgrade_unproved` before migration effects and preserves retained references, proofs and the source schema; it never rehashes or rebinds evidence. The v27 migration moves the assistant effort preference to light|medium|high|xhigh|max: a stored `low` becomes `light` in the preference, its commands (request digest recomputed) and their audits, with the audit and preference triggers dropped and recreated around the conversion. The v29 migration drops the empty `assistant_grants` table; a store that still holds a grant, an assistant action, or a command or audit carrying `assistantPermission` refuses the upgrade with `assistant-grant-history-unsupported` and keeps its version. The v30 migration marks every library state and recorded library action result unpinned with no manual tags, with the action-journal update trigger dropped and recreated around the conversion; stopped inspection of an earlier store reads its states as unpinned and untagged. The v31 migration adds the `authority_changes` log, the `run_references` link from JSON run ids to their source rows, their capture triggers and the indexes the scoped store check reads through; it backfills the links and rewrites no existing row. The v35 migration adds the assistant send shortcut (`preferences.sendShortcut`, `enter` by default) to every stored settings snapshot and moves settings rows, settings-initialization commands and their audits to the current settings schema, with the snapshot and audit triggers dropped and recreated around the conversion; stopped inspection of an earlier store reads its settings rows through the same conversion. The v36 migration adds a nullable `sync_json` column to `workbook_library_state` holding the last finished SharePoint sync of each entry (its link, finish time, result and failure catalog code); every existing row starts with no recorded sync, and stopped inspection of an earlier store validates no sync record.
 

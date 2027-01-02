@@ -51,6 +51,40 @@ describe("ReadModel", () => {
     expect(readModel.body(key)?.body).toBe('{"version":2}');
   });
 
+  it("reports the issued IDs for both completed and pending opens when their pins are reissued", async () => {
+    const { readModel, publish, reopen, request } = host();
+    const first = new AbortController(), second = new AbortController();
+    const issuedFirst = vi.fn(), issuedSecond = vi.fn(), settledSecond = vi.fn();
+    publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 0 });
+    const opened = readModel.open(key, first.signal, undefined, { onIssued: issuedFirst });
+    const pending = readModel.open(key, second.signal, undefined, { onIssued: issuedSecond }).then(settledSecond);
+    const drained = Promise.allSettled([opened, pending]);
+    try {
+      expect(issuedFirst.mock.calls).toEqual([[1]]);
+      expect(issuedSecond.mock.calls).toEqual([[2]]);
+      publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 1 });
+      await expect(opened).resolves.toBe(row.body);
+      expect(settledSecond).not.toHaveBeenCalled();
+      publish({ state: "rebuilding" });
+      reopen();
+      expect(issuedFirst.mock.calls).toEqual([[1], [3]]);
+      expect(issuedSecond.mock.calls).toEqual([[2], [4]]);
+      expect(request).toHaveBeenCalledWith({ kind: "model-open", key, reopen: 1, request: 3 });
+      expect(request).toHaveBeenCalledWith({ kind: "model-open", key, reopen: 2, request: 4 });
+      publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 2 });
+      await Promise.resolve();
+      expect(settledSecond).not.toHaveBeenCalled();
+      publish({ state: "live", seq: 3, views: [row], removed: [], acknowledged: 4 });
+      await pending;
+      expect(settledSecond).toHaveBeenCalledOnce();
+      expect(settledSecond).toHaveBeenCalledWith(row.body);
+    } finally {
+      first.abort();
+      second.abort();
+      await drained;
+    }
+  });
+
   it.each(["deadline", "degraded"])("fails an open by name on %s", async reason => {
     const { readModel, publish } = host();
     const deadline = new AbortController();

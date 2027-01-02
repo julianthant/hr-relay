@@ -169,10 +169,29 @@ hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-re
 The separate path for one exited worker uses the same recovery.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
-controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run interrupted while
+controller custody. When a worker exits during a submission, Relay parks the run, intent and
+attempt together with `RUN_CRASH_WRITE_UNRESOLVED`. Logs asks what happened to the save.
+Even when startup accepts the inspection receipt for an identical database, a parked run with an
+`attempting` intent requires recovery. Relay checks the audited claim, validation and running
+transitions, including any initial step without a node. The same worker can repeat the claimed
+state before validation. The worker and claim generation must match the latest acquisition.
+For a root run, the claim must name its workflow. For a child, Relay verifies the root and each
+delegation link and checks that the claim names the root workflow.
+The last running node must match the save attempt’s prepare path. During that visit to the node,
+the worker must have had a chance to save with neither Pause nor Stop pending. A later interrupt
+does not erase that evidence. Each version through the latest result needs one audited change.
+A repeated Pause while a request is pending keeps the same version. Withdrawing the request
+advances it. Relay checks the crash command and park time and permits only
+renames after the park.
+
+If the database passes admission but this proof fails, Relay leaves the records unchanged, warns
+once with a link to the run and continues recovering other runs and leases. Damage such as an attempt
+creation time that disagrees with the stored record can stop admission before recovery runs.
+A matching parked intent needs no repair. Neither recovery path submits again.
+
+A run interrupted while
 Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with
-`RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds more than one save neither committed nor
+`RUN_CRASH_BEFORE_SAVE`. Startup refuses a claimed run that holds more than one save neither committed nor
 observed present. Other interrupted runs record a structured crash failure, or settle an admitted
 cancellation when write state permits it.
 
@@ -189,10 +208,15 @@ refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying sour
 
 After recovery, the selected profile resumes eligible runs paused by shutdown through
 the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
-delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
-[Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
-intents and evidence. A resumed dry run keeps its dry-run setting.
+delegation Resume stay paused. A run with a parked write resumes here only with a verified
+[Mark as failed, Saved or Not saved answer](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs.
+Parked writes and unfinished submission attempts retain their intents and evidence. A resumed dry run keeps its dry-run setting.
+A run with a Saved or Not saved answer stays paused if its run revision proof is incomplete.
+Startup can still resume other eligible runs. Claim recovery recognizes the recorded startup Resume
+after a verified Saved or Not saved answer.
 An already resumed run stays queued if Relay starts again before a worker claims it.
+That run skips the automatic Resume check, as does a run resumed manually.
+
 A pending save check stays paused across startup. Queue offers Resume only when the original
 attempt, answer and every later run revision are proved. A rename or priority change needs
 both the operator audit and its lifecycle transition. On a queued run, Pause and Resume
@@ -600,9 +624,17 @@ Confirmed application quit and whole-runtime shutdown first hold new-work admiss
 pause on every nonterminal run except parked UNKNOWN writes. Active callbacks, including an in-flight
 submit, settle before claim release and worker drainage. Queued, gate and delegation holds retain
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
-membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
-keeps its parked intent, and the proof accepts it only with the recorded command. A paused run whose
-[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. A cancelled run can keep an unanswered save. An ended run can also keep a
+membership while retaining paused runs and their exact parked write intents.
+
+For a paused run queued after Saved, Not saved or Mark as failed, a clean close requires
+[proof of the latest answer](write-safety.md#41-parked-write-resolution) for that run, save and
+attempt. Check again supersedes an earlier answer but cannot authorize a close. At startup, Relay
+checks the same proof before automatically resuming an answered run it paused for shutdown.
+Missing or mismatched proof leaves the run paused. This check does not apply to manual Resume or
+to runs still queued without a pause when Relay stopped.
+
+A run ended by Mark as failed keeps its parked intent. A clean close requires the recorded command,
+its audit and the matching failure record. A cancelled run can keep an unanswered save. An ended run can also keep a
 save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A cancelled Not saved answer stores that absence. A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance

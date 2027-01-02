@@ -98,7 +98,9 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   const held = () => {
     machine.machine.assertOfflineMaintenance(operation);
     machine.checks.assertStateRoot(root);
-    if (!checked) { census(); checked = true; }
+    if (checked) return;
+    census();
+    checked = true;
   };
   const scope: Scope = { root, active: true, held, census, checkFolder, sources: new Map() };
   return withWindowsQueryHost(async () => {
@@ -248,10 +250,6 @@ function deferCompletion(path: string, attempt: ReturnType<typeof windowsAttempt
   };
 }
 
-function statePath(root: string, token: string) {
-  return process.platform === "win32" ? join(root, "state.sqlite.tmp") : join(dirname(root), ".authority-" + token + ".sqlite.tmp");
-}
-
 export function backupPublication() {
   const owned = new Map<string, string>();
   const windows = process.platform === "win32";
@@ -259,7 +257,9 @@ export function backupPublication() {
   const { check, remove } = files;
   let attempt: ReturnType<typeof windowsAttempt> | undefined;
   return {
-    statePath,
+    statePath(root: string, token: string) {
+      return windows ? join(root, "state.sqlite.tmp") : join(dirname(root), ".authority-" + token + ".sqlite.tmp");
+    },
     prepareLogs(root: string, state: string) {
       createPrivateDirectory(root, { mode: 0o700 });
       if (!windows) return;

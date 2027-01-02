@@ -82,6 +82,7 @@ export class StreamOutbox {
   readonly #deps: StreamOutboxDeps;
   #phase: SubscriberQueue = { state: "open", outbox: [] };
   readonly #delivery: StreamDelivery;
+  rebuilding = false;
   framed?: PromiseWithResolvers<void>;
 
   constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps) {
@@ -108,7 +109,7 @@ export class StreamOutbox {
     if (phase.state !== "open") return;
     let ready = 0;
     for (const entry of phase.outbox) {
-      if (ready === this.#deps.maxPending || !entryReady(entry)) break;
+      if (this.rebuilding || ready === this.#deps.maxPending || !entryReady(entry)) break;
       initial.push(this.#delivery.handOut(entry, this, this.#deps.noteSyncRow));
       ready += 1;
     }
@@ -128,6 +129,7 @@ export class StreamOutbox {
 
   reset(envelope: Extract<DashboardStreamEnvelope, { type: "reset-required" }>): void {
     this.monthCountRead.abort();
+    if (envelope.reason === "generation-changed" && this.#phase.state === "reset-pending") this.#phase = { state: "open", outbox: [] };
     const entries = this.entries;
     if (entries === undefined) return;
     this.release(entries);
@@ -168,7 +170,7 @@ export class StreamOutbox {
 
   deliver(): void {
     const phase = this.#phase;
-    if (phase.state !== "open" || phase.waiter === undefined) return;
+    if (this.rebuilding || phase.state !== "open" || phase.waiter === undefined) return;
     const [head, ...rest] = phase.outbox;
     if (head === undefined || !entryReady(head)) return;
     this.#phase = { state: "open", outbox: rest };
@@ -209,6 +211,7 @@ export class StreamOutbox {
     this.release(outbox);
     this.#delivery.reset();
     this.#delivery.held.clear();
+    if (this.rebuilding) return this.replace([]);
     if (phase.waiter === undefined) {
       this.#phase = { state: "reset-pending" };
       return;
@@ -224,13 +227,13 @@ export class StreamOutbox {
         return Promise.resolve(undefined);
       case "reset-pending":
         this.#phase = { state: "open", outbox: [] };
-        return Promise.resolve(resetNow(this.#deps.currentCursor()));
+        return this.rebuilding ? this.read() : Promise.resolve(resetNow(this.#deps.currentCursor()));
       case "open": {
         if (phase.waiter !== undefined) {
           return Promise.reject(new Error("dashboard stream connection already has an outstanding next(); one consumer, one demand at a time"));
         }
         const [head, ...rest] = phase.outbox;
-        if (head !== undefined && entryReady(head)) {
+        if (!this.rebuilding && head !== undefined && entryReady(head)) {
           this.#phase = { state: "open", outbox: rest };
           return Promise.resolve(this.#delivery.handOut(head, this, this.#deps.noteSyncRow));
         }

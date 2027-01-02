@@ -220,7 +220,7 @@ it.each([
   }
 });
 
-it("quit names the run whose Mark as failed record is damaged and quits only on Quit anyway", async () => {
+it("quit names the run whose save record is damaged and quits only on Quit anyway", async () => {
   const runId = "00000000-0000-4000-8000-000000000099";
   const f = await mount("running", FIXTURE_DAY_WIRE, QuitCheckSchema.parse({ unreadableWriteRunId: runId }));
   const askToQuit = () => act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
@@ -232,7 +232,7 @@ it("quit names the run whose Mark as failed record is damaged and quits only on 
     const warning = dialog.querySelector('[role="alert"]');
     assert.ok(warning);
     assert.equal(warning.textContent,
-      `Could not quit: the Mark as failed record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
+      `Could not quit. The save record for run ${runId} is damaged. If you quit, Relay cannot open this workspace again until the record is repaired.`);
     const description = document.getElementById(quit.getAttribute("aria-describedby") ?? "");
     assert.ok(description && description.contains(warning));
     assert.ok(dialog.contains(description));

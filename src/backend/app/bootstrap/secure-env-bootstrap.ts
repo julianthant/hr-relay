@@ -10,7 +10,7 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage/admission/admission.js";
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
-import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
+import { dashboardStop, writeStopNotice } from "./dashboard-stop.js";
 import {
   AutomaticShutdownBackupError, FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup,
 } from "../../storage/maintenance/shutdown-backup-launch.js";
@@ -21,9 +21,9 @@ import { dashboardStopCauses, installProcessCrashHandlers, workerExitCauses } fr
 import { ignoreClosedStandardOutputs } from "../host/closed-terminal.js";
 
 import {
-  BACKEND_STOP_MS, clearStopMarker, reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, STOP_TIMEOUT_EXIT, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
+  reportIncompleteStop, SHUTDOWN_BACKUP_WAIT_MS, WORKER_ORPHAN_EXIT_MS, workerExitCustodyUnproved,
 } from "./stop-limit.js";
-import { noteWorkspaceStop, stopMarker } from "./workspace-stop.js";
+import { stopMarker } from "./workspace-stop.js";
 import { backendListening, finishBackup, prepareLayout, validateBundle } from "./startup-maintenance.js";
 
 export type SecureEnvironmentEntrypoint = "cli" | "test-target-document-number";
@@ -44,6 +44,7 @@ export interface SecureEnvironmentBootstrapDependencies {
   readonly acquireAdmission?: (mode: "shared" | "exclusive", lifetime: RuntimeLifetimeLock | WorkerRuntimeLifetimeLock) => RuntimeAdmission;
   readonly validateDashboardBundle?: (workspace: string) => void;
   readonly copySignin?: RuntimeLifetime["copySignin"];
+  readonly prepareCopySignin?: (admission: RuntimeAdmission) => void;
   readonly exit?: (code: number) => never;
 }
 
@@ -170,37 +171,6 @@ export async function runSecureEnvironmentBootstrap(
   if (dashboard || worker) ignoreClosedStandardOutputs();
   if (worker) return runWorker(args, dependencies, hostFacts, { controller, exit });
   return runRoot(args, dependencies, hostFacts, { dashboard, controller, exit });
-}
-
-function writeStopNotice(message: string): void {
-  process.stderr.write(`${message}\n`);
-}
-
-function dashboardStop(lock: RuntimeLifetimeLock, controller: AbortController, exit: (status: number) => never) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let marker: string | undefined;
-  const begin = () => {
-    if (timer !== undefined) return;
-    timer = setTimeout(() => {
-      try { lock.terminateOwnedChildren(); }
-      finally { exit(STOP_TIMEOUT_EXIT); }
-    }, BACKEND_STOP_MS);
-    marker = noteWorkspaceStop(applicationDataWorkspace(), writeStopNotice);
-  };
-  const dispose = processShutdownSignals(undefined).subscribe(() => {
-    begin();
-    controller.abort(new Error("dashboard-stop-requested"));
-  });
-  const unregister = registerDashboardStopSignal(controller.signal, begin);
-  return () => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-      if (marker !== undefined) clearStopMarker(marker, writeStopNotice);
-    }
-    unregister();
-    dispose();
-  };
 }
 
 async function runRoot(args: readonly string[], dependencies: SecureEnvironmentBootstrapDependencies,
@@ -359,6 +329,10 @@ function installCrashReporting(dependencies: SecureEnvironmentBootstrapDependenc
   }
 }
 
+function prepareCopySignin(dependencies: SecureEnvironmentBootstrapDependencies, admission: RuntimeAdmission): void {
+  if (dependencies.copySignin !== undefined) dependencies.prepareCopySignin?.(admission);
+}
+
 async function dispatchAdmitted({ dependencies, lifetime, entrypoint, entrypointArgs, admission, bootDiagnostics }: {
   dependencies: SecureEnvironmentBootstrapDependencies; lifetime: RuntimeLifetime; entrypoint: SecureEnvironmentEntrypoint;
   entrypointArgs: string[]; admission: RuntimeAdmission; bootDiagnostics: boolean;
@@ -371,6 +345,7 @@ async function dispatchAdmitted({ dependencies, lifetime, entrypoint, entrypoint
       (dependencies.assertEnvironment ?? (() => assertNoMigratedEnvironmentKeys()))();
     }
     if (entrypoint === "cli") {
+      prepareCopySignin(dependencies, admission);
       process.argv.splice(1, process.argv.length - 1, fileURLToPath(new URL("../../../cli.ts", import.meta.url)), ...entrypointArgs);
       const runCli = dependencies.runCli ?? (await import("../../../cli.js")).runCli;
       await runCli(admission, () => {

@@ -717,8 +717,19 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
-command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+claim, a clean close accepts a paused run with Mark as failed, Saved or Not saved only when the command,
+its audit, the queued transition and the original attempt prove the exact answer on the current save.
+To close or automatically resume a run paused for shutdown, Relay checks the latest answer for that
+run and attempt. A competing answer at the same or a later run version blocks that check unless its
+audit matches the stored command outcome and proves a refusal or conflict. A same-version, later or
+unversioned competing save transition blocks close and startup resume even when its answer
+command and audit are missing. Check again supersedes earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
+the same attempt, Relay refuses to close and leaves the answered run paused at startup.
+When the original Submit was interrupted, Resume checks the crash record against the worker,
+claim generation and original parked attempt. A later interrupted check has its own recovery record.
+Manual Resume, delegated Resume and worker claims also require a current answer with one owner.
+The claim check applies even if Relay stopped before recording a shutdown pause.
+Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
 If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
 run only when the audit's request and its saved write name the same run. When the damage appears while the store
 is open, the close checks refuse shutdown, sign-out and account deletion. Quit, also with a Mac update waiting,
@@ -731,7 +742,7 @@ for that run, write attempt and generation. The Queue shows the damaged record u
 without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
 resuming its batch leaves it paused. If startup finds this damage while resuming runs after the store
 opens, Relay leaves that run paused and resumes the other eligible runs.
-Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
+Anything missing or different refuses the close. Once Mark as failed ends the run, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,
@@ -746,6 +757,17 @@ settlement also requires the current running worker claim, the observed run vers
 request. The original parked browser attempt remains immutable. The recheck request audit and
 settled intent authenticate confirmation history and canonical receipts through the `recovery-probe`
 or `operator-attestation` proof source.
+
+Before a worker claims a queued save, Relay verifies that the latest applied answer belongs to
+that run, save and attempt alone. The attempt ID and generation must match the newest attempt
+for that save, even if no one has answered the newer attempt. The command that queued the run
+must have succeeded with the exact outcome in its audit. Relay checks the command journal in insertion order because
+Check again can leave the run version unchanged. A pause or restart gives an older answer no
+new authority. Missing, damaged, superseded or shared proof blocks the claim and Resume.
+After a fresh read finds no save, Relay checks the answer again in the transaction that records
+absence and fences the next attempt. A conflicting Check again during preparation blocks that fence.
+Relay keeps the original evidence and directs the operator to ask support to check the record
+without saving again.
 
 A lost or crashed recheck claim returns claimed, validating, or running execution to `parked-write`; the intent remains parked and its request is cleared. A fresh operator command is required to check again.
 An [interrupted Check](execution-and-sessions.md#113-capacity-for-a-submitted-start) supplies no

@@ -2,7 +2,7 @@ import { notSavedHoldMessage } from "../decisions/decision-catalog.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { deriveWriteAuthorityReason } from "../../../rules/write-safety/write-authority-reason.js";
+import { deriveWriteAuthorityReason, interruptedWriteReason } from "../../../rules/write-safety/write-authority-reason.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { CanonicalRequeueRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
@@ -41,14 +41,20 @@ function recoveryPark(command: ParkCommand, run: ParkOwner, intent: RequestedInt
       && recoveryReason(intent, "recheck-blocked-by-earlier-stop")
       && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, expectedVersion, lifecycle });
   }
-  if (operation === "recover-crash" && fence.kind === "terminal") {
-    const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
-    const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
-    return fence.workerId === run.workerId && fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
-      && (recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
-  }
+  if (operation === "recover-crash") return crashPark(command, run, intent, lifecycle);
   if (operation !== "requeue" || fence.kind !== "version") return false;
   return lostClaimPark(command, run, fence.expectedVersion) && recoveryReason(intent, "recheck-claim-lost");
+}
+
+function crashPark(command: ParkCommand, run: ParkOwner, intent: RequestedIntent, lifecycle: ParkedLifecycle): boolean {
+  const { commandId, fence } = command;
+  if (fence.kind !== "terminal") return false;
+  const { runId } = run.envelope;
+  const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
+  const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
+  const interrupted = intent.parkedCode === "unknown" && canonicalJsonStringify(intent.authorityReason) === canonicalJsonStringify(interruptedWriteReason());
+  return fence.workerId === run.workerId && fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
+    && (interrupted || recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
 }
 
 function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): boolean {
@@ -69,6 +75,7 @@ function workerRelease(command: ParkCommand, owner: ParkOwner, expectedVersion: 
 }
 
 function parkKind(command: ParkCommand, owner: ParkOwner, expectedVersion: number, { intent, lifecycle }: { intent: RequestedIntent; lifecycle: ParkedLifecycle }) {
+  if (intent.authorityReason.code === "interrupted-write" && command.operation !== "recover-crash") return false;
   if (command.operation === "worker-transition") return workerPark(command, owner, lifecycle, expectedVersion)
     && workerRelease(command, owner, expectedVersion, intent);
   if (!("expectedVersion" in command.fence) || command.fence.expectedVersion !== expectedVersion || !recoveryPark(command, owner, intent, lifecycle)) return false;

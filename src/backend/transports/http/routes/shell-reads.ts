@@ -43,9 +43,7 @@ export function registerShellReadRoutes(app: DashboardApp, deps: Pick<ShellRoute
   app.get("/api/v1/bootstrap", async (c) => c.json(await buildBootstrap(deps.bootstrap)));
 
   app.get("/api/v1/calendar", async (c) => {
-    const entries = [...new URL(c.req.url).searchParams];
-    if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new Error("calendar-duplicate-query");
-    const query = CalendarQuerySchema.parse(Object.fromEntries(entries));
+    const query = CalendarQuerySchema.parse(rawRouteQuery(c.req.url));
     if (deps.calendar === undefined) throw new SectionUnavailableError("calendar authority is unavailable");
     const result = await deps.calendar.read(query, c.req.raw.signal);
     return typeof result === "string" ? laneJson(result) : c.json(result);

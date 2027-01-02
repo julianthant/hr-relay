@@ -237,7 +237,7 @@ it.each([
 it.each([
   { answer: "Keep working", response: 1, stops: 0 },
   { answer: "Quit anyway", response: 0, stops: 1 },
-])("names the run whose Mark as failed record is damaged and follows $answer", async ({ response, stops }) => {
+])("names the run whose save record is damaged and follows $answer", async ({ response, stops }) => {
   const { app, child, question, fetch, onSendHeaders } = await shell();
   const runId = "00000000-0000-4000-8000-000000000001";
   question.mockResolvedValue({ response });
@@ -247,7 +247,7 @@ it.each([
   fetch.mockResolvedValue({ ok: true, json: async () => ({ unreadableWriteRunId: runId }) });
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-    type: "warning", message: `Could not quit: the Mark as failed record for run ${runId} is damaged.`,
+    type: "warning", message: `Could not quit. The save record for run ${runId} is damaged.`,
     detail: "If you quit, Relay cannot open this workspace again until the record is repaired.",
     buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1,
   }); });

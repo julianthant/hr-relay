@@ -69,7 +69,7 @@ export type DashboardDayReadOptions = Readonly<{
   monthCountsFollowup?: true;
 }>;
 export interface DashboardDayLane {
-  read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null; current?(): boolean }>>;
+  read(day: string, request: DashboardDayReadOptions): Promise<Readonly<{ body: string; processRevision: number | null; validUntil?: number | undefined; current?(): boolean }>>;
   processRevision(): number;
 }
 
@@ -79,6 +79,8 @@ export interface DashboardDayRead {
   readonly generation: number;
   readonly dispatchCursor: number;
   readonly foldedHere: boolean;
+  readonly processRevision?: number;
+  readonly validUntil?: number | undefined;
   readonly wire: DashboardDayWire | undefined;
   current(): boolean;
 }
@@ -121,7 +123,8 @@ export class QueueDayReads {
     const revision = lane.processRevision();
     return lane.read(day, { ...request, minimumSeq: position }).then(reply => {
       const { dayJson, facts } = decodeLaneDay(reply.body);
-      return { dayJson, facts, generation, dispatchCursor, foldedHere: false, wire: undefined,
+      return { dayJson, facts, generation, dispatchCursor, foldedHere: false, wire: undefined, validUntil: reply.validUntil,
+        ...(reply.processRevision === null ? {} : { processRevision: reply.processRevision }),
         current: () => currentGeneration() && reply.current?.() !== false && reply.processRevision === revision && lane.processRevision() === revision };
     });
   }

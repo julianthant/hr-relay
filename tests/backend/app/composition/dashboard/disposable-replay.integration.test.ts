@@ -45,9 +45,18 @@ it("holds copied queued jobs before a worker can claim them and allows a fresh d
     const claim = () => f.service.claimNext({ commandId: randomUUID(), workerId: worker.workerId,
       workflow, runtimeConfig: selectRunRuntime(f.database.authority) });
     clone.workspace = f.root;
-    prepareDashboardStartupQueue(f.root, f.database, f.service);
-    prepareDashboardStartupQueue(f.root, f.database, f.service);
-    assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+    for (const boot of ["first boot", "reopen"]) {
+      prepareDashboardStartupQueue(f.root, f.database, f.service);
+      assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } }, boot);
+      for (const run of [copied, queued, stopped]) {
+        const { runId } = run.envelope;
+        const stored = f.database.authority.runs.get(runId);
+        assert.equal(stored?.pause?.state, "paused", boot);
+        assert.equal(stored?.claimGeneration, 0, boot);
+        assert.deepEqual(f.database.authority.writeIntents.listByRun(runId), [], boot);
+      }
+      assert.deepEqual(f.database.authority.runs.get(stopped.envelope.runId), stoppedPause, boot);
+    }
     const started = create(true);
     const claimed = requireLifecycleApplied(claim());
     assert.equal(claimed.envelope.runId, started.envelope.runId);

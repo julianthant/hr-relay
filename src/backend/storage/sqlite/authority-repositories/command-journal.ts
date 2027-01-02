@@ -10,22 +10,21 @@ import {
 import { parseCommand } from "../../../../rules/commands/parse-command.js";
 import { CommandIdSchema, RunIdSchema, WriteAttemptIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
+import { authorityIntegrityError } from "../authority-errors.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { JsonRowSchema } from "../authority-run-evidence.js";
 import { commandFromRow } from "../command-record-row.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 type IdentityConnection = Pick<AuthorityConnection, "bulkReservations" | "ownsCredentialCommandId" | "prepare" | "readCommandRow" | "transactionMode">;
-type CommandConnection = IdentityConnection & Pick<AuthorityConnection, "authorityWrite" | "parseNativeRow" | "readRecord"> & Readonly<{
+type CommandConnection = IdentityConnection & Pick<AuthorityConnection, "authorityWrite" | "saveDecisionRows" | "saveDecisionScope" | "parseNativeRow" | "readRecord"> & Readonly<{
+  delegation: Pick<AuthorityConnection["delegation"], "isOwnAuthority">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "settleNativeCommand">;
 }>;
 type CommandJournalRepositories = Pick<AuthorityRepositories, "commandAudits" | "commands">;
 type StoredCommand = z.infer<typeof StoredAuthorityCommandRecordSchema>;
 const RecordKeyRowSchema = z.strictObject({ id: z.string() });
-const ProtectedSettingsWriteIdLookupSchema = z.strictObject({
-  writeId: z.uuid(),
-  excludingCommandId: CommandIdSchema,
-});
+const ProtectedSettingsWriteIdLookupSchema = z.strictObject({ writeId: z.uuid(), excludingCommandId: CommandIdSchema });
 function readParentId(connection: IdentityConnection, commandId: string) {
   const row = connection.prepare("SELECT parent_id AS parent_id FROM commands WHERE id = ?").get(commandId);
   return row === undefined ? undefined : z.strictObject({ parent_id: z.string().nullable() }).parse(row).parent_id;
@@ -45,7 +44,6 @@ function assertParentMembership(connection: IdentityConnection, record: StoredCo
   }
 }
 type ReservationConnection = Pick<AuthorityConnection, "prepare"> & Readonly<{ savepointRollbacks(): number }>;
-
 function readBulkReservations(connection: ReservationConnection): ReadonlyMap<string, readonly string[]> {
   const parents = new Map<string, string[]>();
   for (const row of connection.prepare("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'").all()) {
@@ -57,7 +55,6 @@ function readBulkReservations(connection: ReservationConnection): ReadonlyMap<st
   }
   return parents;
 }
-
 export function createBulkReservationReads(connection: ReservationConnection): AuthorityConnection["bulkReservations"] {
   let held: Readonly<{ rollbacks: number; parents: ReadonlyMap<string, readonly string[]> }> | undefined;
   return Object.freeze({
@@ -69,11 +66,9 @@ export function createBulkReservationReads(connection: ReservationConnection): A
     forget(): void { held = undefined; },
   });
 }
-
 function assertReservedChildHasParent(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
-  if (connection.bulkReservations.parentsOf(record.commandId).some(parentId => parentId !== parentCommandId)) {
+  if (connection.bulkReservations.parentsOf(record.commandId).some(parentId => parentId !== parentCommandId))
     throw new CommandIdentityConflictError("command-group child identity requires its parent");
-  }
 }
 function assertParentReservesNewIdentities(connection: IdentityConnection, record: StoredCommand): void {
   if (!("kind" in record) || record.kind !== "bulk-parent" || readParentId(connection, record.commandId) !== undefined) return;
@@ -91,11 +86,8 @@ function assertStoredRequestMatches(connection: IdentityConnection, record: Stor
     || record.family === "assistant-model-preference" || record.family === "ocr-review")) throw new CommandIdentityConflictError();
   throw new CommandIdReusedError(record.commandId);
 }
-
 export function assertCommandIdentity(connection: IdentityConnection, record: StoredCommand, parentCommandId?: string): void {
-  if (connection.transactionMode() !== "authority") {
-    throw new Error("command identity admission requires an authority transaction");
-  }
+  if (connection.transactionMode() !== "authority") throw new Error("command identity admission requires an authority transaction");
   if (parentCommandId !== undefined) assertParentMembership(connection, record, parentCommandId);
   const existingParentId = readParentId(connection, record.commandId);
   if (existingParentId !== undefined && existingParentId !== (parentCommandId ?? null)) throw new CommandIdentityConflictError("command-group different-parent replay");
@@ -105,18 +97,15 @@ export function assertCommandIdentity(connection: IdentityConnection, record: St
   if (!protectedCommand && connection.ownsCredentialCommandId(record.commandId)) throw new CommandIdentityConflictError();
   assertStoredRequestMatches(connection, record);
 }
-
 export function listStarts(connection: Pick<CommandConnection, "prepare">, state: "admitted" | "refused", ids?: readonly string[]) {
   const filter = ids === undefined ? "" : "AND id IN (SELECT value FROM json_each(?))";
   return connection.prepare(`SELECT * FROM commands WHERE family='start' AND state=?
     AND (outcome_json IS NULL OR json_extract(outcome_json,'$.result.code')='RUN_START_FAILED') ${filter} ORDER BY id`)
     .all(state, ...(ids === undefined ? [] : [JSON.stringify(ids)])).map(row => StartCommandRequestSchema.parse(commandFromRow(row)));
 }
-
 const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 type RunCommandKind = Readonly<{ family: "run"; type: "resume" | "rename" | "bump" | "pause" | (typeof WRITE_ANSWERS)[number] }>
   | Readonly<{ family: "worker-browser"; type: "check-parked-write" }>;
-
 type RunCommandRead = RunCommandKind & Readonly<{ appliedOnly?: boolean }>;
 function runCommandFilter({ family, type, appliedOnly }: RunCommandRead, id: string, version?: number) {
   if (type === "pause" && appliedOnly === false && version !== undefined) return { values: [id, version],
@@ -132,9 +121,20 @@ function runCommandFilter({ family, type, appliedOnly }: RunCommandRead, id: str
     filter: `family=? AND json_extract(request_json,'$.type')=? AND json_extract(request_json,'$.target.runId')=?
        AND (? IS NULL OR json_extract(request_json,'$.target.expectedVersion')=?)` };
 }
+function selectCommands(where: string, columns = "*") {
+  return `SELECT ${columns} FROM commands WHERE ${where}`;
+}
 function listRunCommands(connection: CommandConnection, kind: RunCommandRead, runId: string, version?: number) {
   const { filter, values } = runCommandFilter(kind, RunIdSchema.parse(runId), version);
-  return connection.prepare(`SELECT * FROM commands WHERE ${filter} ORDER BY id`).all(...values).map(row => parseCommand(commandFromRow(row)));
+  return connection.prepare(selectCommands(`${filter} ORDER BY id`)).all(...values).map(row => parseCommand(commandFromRow(row)));
+}
+function listSaveDecisions(connection: CommandConnection, runId: string, attemptId?: string) {
+  return connection.saveDecisionRows(selectCommands, RunIdSchema.parse(runId), WriteAttemptIdSchema.optional().parse(attemptId)).map(row => {
+    const command = parseCommand(commandFromRow(row)), audit = findAuditByCommand(connection, command.commandId);
+    const { outcome_json } = z.object({ outcome_json: z.string().nullable() }).parse(row);
+    if (outcome_json !== (audit === undefined ? null : canonicalJsonStringify(audit))) throw authorityIntegrityError("command-audit-settlement-mismatch");
+    return { command, audit };
+  });
 }
 function listUnsettledParkedChecks(connection: CommandConnection, runId: string) {
   return listRunCommands(connection, { family: "worker-browser", type: "check-parked-write" }, runId)
@@ -163,15 +163,10 @@ function getCommand(connection: CommandConnection, commandId: string) {
 }
 function findProtectedSettingsCommandIdByWriteId(connection: CommandConnection, input: unknown) {
   const { writeId, excludingCommandId } = ProtectedSettingsWriteIdLookupSchema.parse(input);
-  const row = connection.prepare(`
-            SELECT id FROM commands
-            WHERE family = 'settings'
-              AND id <> ?
+  const row = connection.prepare(`SELECT id FROM commands WHERE family = 'settings' AND id <> ?
               AND json_extract(request_json, '$.type') = 'apply-protected-settings'
               AND json_extract(request_json, '$.payload.writeId') = ?
-            ORDER BY id
-            LIMIT 1
-          `).get(excludingCommandId, writeId);
+            ORDER BY id LIMIT 1`).get(excludingCommandId, writeId);
   return row === undefined ? undefined : CommandIdSchema.parse(RecordKeyRowSchema.parse(row).id);
 }
 
@@ -190,7 +185,7 @@ function acceptBulk(connection: CommandConnection, input: unknown) {
 
 function readAudit(connection: CommandConnection, commandId: string, duplicateMessage: (count: number) => string) {
   const rows = connection.prepare("SELECT * FROM command_audits WHERE command_id=? ORDER BY id").all(commandId);
-  if (rows.length > 1) throw new Error(duplicateMessage(rows.length));
+  if (rows.length > 1) throw authorityIntegrityError(duplicateMessage(rows.length));
   return rows[0] === undefined ? undefined : connection.parseNativeRow("command_audits", rows[0], CommandAuditRecordSchema);
 }
 function findAuditByCommand(connection: CommandConnection, id: string) {
@@ -221,7 +216,6 @@ function readForNotice(connection: CommandConnection, commandId: string) {
   const audit = findAuditByCommand(connection, request.commandId);
   return audit === undefined ? { request, state } : { request, state, result: audit.result };
 }
-
 function listBulkChildren(connection: CommandConnection, bulkCommandId: string) {
   return connection.prepare("SELECT id FROM commands WHERE parent_id = ? ORDER BY id").all(CommandIdSchema.parse(bulkCommandId)).map(row => {
     const child = readForNotice(connection, RecordKeyRowSchema.parse(row).id);
@@ -268,6 +262,8 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       listRunBumpCommands: (runId: string) => listRunCommands(connection, { family: "run", type: "bump" }, runId),
       listRunPauses: (runId: string, version?: number, appliedOnly = true) => listRunCommands(connection, { family: "run", type: "pause", appliedOnly }, runId, version),
       listRunWriteAnswers: (runId: string) => WRITE_ANSWERS.flatMap(type => listRunCommands(connection, { family: "run", type }, runId)),
+      saveDecisionScope: (repositories: AuthorityRepositories) => connection.delegation.isOwnAuthority(repositories) ? connection.saveDecisionScope() : undefined,
+      listSaveDecisions: (runId: string, attemptId?: string) => listSaveDecisions(connection, runId, attemptId),
       listUnsettledParkedChecks: (runId: string) => listUnsettledParkedChecks(connection, runId),
       assertIdentity: (input: unknown, parentCommandId?: string) => { assertCommandIdentity(connection, AuthorityCommandRecordSchema.parse(input), parentCommandId); },
       insert: (input: unknown, parentCommandId?: string) => insertCommand(connection, input, parentCommandId),
@@ -284,6 +280,10 @@ export function createCommandJournalRepositories(connection: CommandConnection):
       parentId: (commandId: string) => readParentId(connection, commandId),
       acceptBulk: (input: unknown) => acceptBulk(connection, input),
       getBulk: (commandId: string) => getBulk(connection, commandId),
+      matchesOutcome: (id: string, audit: z.infer<typeof CommandAuditRecordSchema>, state: "refused" | "succeeded") => {
+        const row = z.object({ state: CommandRowStateSchema, outcome_json: z.string().nullable() }).parse(connection.readCommandRow(id));
+        return row.state === state && row.outcome_json === canonicalJsonStringify(audit);
+      },
       matchesGateApproval: (gate: OperatorGateResultRecord) => matchesGateApproval(connection, gate),
       readForNotice: (commandId: string) => readForNotice(connection, commandId),
       listBulkChildren: (bulkCommandId: string) => listBulkChildren(connection, bulkCommandId),

@@ -21,7 +21,7 @@ import { registerQueueReadRoutes } from "../../../transports/http/routes/queue-r
 import { registerRunDetailRoutes } from "../../../transports/http/routes/run-detail.js";
 import { registerShellEventRoute, registerShellReadRoutes } from "../../../transports/http/routes/shell-reads.js";
 import { registerTrustRoutes } from "../../../transports/http/routes/trust.js";
-import { createDashboardStreamHub } from "../../../transports/http/subscriptions/dashboard-stream.js";
+import { DashboardStreamHub } from "../../../transports/http/subscriptions/dashboard-stream.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, SERVER_REGISTRY, descriptorSetHash } from "../../registries/workflow-registry.js";
 import { composeDashboardReads } from "./dashboard-reads.js";
@@ -90,7 +90,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
     workbookCompatibility: workflows => projectWorkbookCompatibilityFromRepository(database.authority.workbooks, workflows),
     preflightReport: undefined,
   });
-  const hub = createDashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
+  const hub = new DashboardStreamHub({ projection, clock, notificationList: notifications.streamList,
     notificationStatus: { read: () => ({ state: "ready", pending: 0 }), onChange: () => () => undefined },
     runPanels: { read: (runId, signal) => readRunPanel(runDetail, runId, signal), describeRefusal: () => { throw new Error("seeded-run-panel-refusal-undescribed"); } },
     backfillGaps: { detected: async input => ({ published: false, gap: BackfillGapObservationSchema.parse(input) }) },
