@@ -197,9 +197,10 @@ it("limits OnBase launch to delegated filing in both modes", () => {
   const filing = readableWorkflowDescriptor("onbase");
   assert.ok(filing);
   for (const dryRun of [true, false]) {
-    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
-    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires Emergency Contact or OnBase Import");
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires Emergency Contact or OnBase Import");
     assert.equal(launchRefusal(filing, dryRun, { edgeId: "onbase-filing" }), undefined);
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "approved-records" }), undefined);
   }
 });
 
@@ -207,16 +208,18 @@ it("retains the filing delegation restriction from the workflow definition when 
   const filing = compileWorkflow({ ...onbaseWorkflow, id: WorkflowIdSchema.parse("filing-fixture") }).descriptor;
   assert.equal(Object.hasOwn(filing, "requiredDelegation"), false);
   for (const dryRun of [true, false]) {
-    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires an Emergency Contact run");
-    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(filing, dryRun), "OnBase filing requires Emergency Contact or OnBase Import");
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "other" }), "OnBase filing requires Emergency Contact or OnBase Import");
     assert.equal(launchRefusal(filing, dryRun, { edgeId: "onbase-filing" }), undefined);
+    assert.equal(launchRefusal(filing, dryRun, { edgeId: "approved-records" }), undefined);
   }
 });
 
 it.each([
-  { edgeId: "", reason: "Filing requires its parent" },
-  { edgeId: "onbase-filing", reason: " " },
-  { edgeId: "onbase-filing", reason: "Filing requires its parent", unexpected: true },
+  { edgeIds: [], reason: "Filing requires its parent" },
+  { edgeIds: [""], reason: "Filing requires its parent" },
+  { edgeIds: ["onbase-filing"], reason: " " },
+  { edgeIds: ["onbase-filing"], reason: "Filing requires its parent", unexpected: true },
 ])("refuses invalid definition-only delegation restrictions %j", requiredDelegation => {
   assert.throws(() => defineWorkflow({
     ...onbaseWorkflow, requiredDelegation,

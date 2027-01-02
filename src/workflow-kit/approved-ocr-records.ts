@@ -15,6 +15,7 @@ import { ReadWorksheetRowChoice } from "../models/processing/workbooks/read-refe
 
 export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput extends z.ZodType, MemberResult extends z.ZodType>(
   { delegate, gate, task }: WorkflowAuthor<Input>, options: Readonly<{
+    roster?: "none";
     ocrInput(input: z.output<Input>, choice: WorksheetRowChoice | undefined): z.input<typeof OcrInputSchema>;
     target: WorkflowRef<MemberInput, MemberResult>;
     memberSystem: BrowserSystemId;
@@ -25,12 +26,13 @@ export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput ext
       records: readonly OcrApprovedSnapshot["records"][number][]): z.input<MemberInput>;
   }>,
 ) {
-  const { choice, bound: rosterChoice } = buildRosterChoice<Input>({ gate, task });
+  const roster = options.roster === "none" ? undefined : buildRosterChoice<Input>({ gate, task });
   const ocr = delegate({ id: "read-document", label: "Read and approve PDF",
     target: { id: WorkflowIdSchema.parse("ocr"), input: OcrInputSchema, result: OcrWorkflowResultSchema },
     edgeId: "document-ocr", cardinality: "one", await: "terminal", join: "one",
     policy: { onChildFailed: "fail-parent", cascadeCancel: "cascade", afterChildRetry: "manual-parent-resume", visibility: "hidden-unless-failed" },
-  }, [rosterChoice], { bind: ({ input, outputs }) => ({ ...options.ocrInput(input, outputs["read-roster-choice"].choice ?? undefined), approval: "release" as const }),
+  }, roster === undefined ? [] : [roster.bound], {
+    bind: ({ input, outputs }) => ({ ...options.ocrInput(input, roster === undefined ? undefined : outputs["read-roster-choice"].choice ?? undefined), approval: "release" as const }),
     deriveChildItemId: (_input, context) => context.canonicalItemId });
   const approved = task({ id: "approved-records", label: "Read approved records", contract: ReadApprovedOcrSnapshot, replay: "always-rerun" }, [ocr], ({ outputs }) => {
     const child = outputs["read-document"];
@@ -51,7 +53,7 @@ export function buildApprovedOcrRecords<Input extends z.ZodType, MemberInput ext
   }, sourceRecordIds: ({ outputs }) => outputs["approved-records"].snapshot.records.filter(options.filter).map(record => [record.recordId]),
   deriveChildItemId: (_input, context) => context.canonicalItemId });
   return { ocr, approved, members, steps: [
-    [{ key: "read-document", label: "Read and approve PDF", system: "local" }, [choice, rosterChoice, ocr, approved]],
+    [{ key: "read-document", label: "Read and approve PDF", system: "local" }, [...(roster === undefined ? [] : [roster.choice, roster.bound]), ocr, approved]],
     [{ key: "members", label: options.memberLabel, system: options.memberSystem }, [members]],
   ] as const };
 }

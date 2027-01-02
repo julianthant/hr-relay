@@ -1,3 +1,4 @@
+import { approvedOnbasePage, standaloneFilingDocument } from "../../../models/workflows/onbase-import/approved-page.js";
 import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../storage/sqlite/delegation-authority.js";
 import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
@@ -78,11 +79,18 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   const snapshot = readOcrSnapshotsAuthority(repositories,review).find(snapshot => snapshot.snapshotId === reference.snapshotId);
   if (snapshot === undefined || snapshot.sourceRunId !== reference.sourceRunId || snapshot.revision !== reference.revision
     || ocrSnapshotDigest(snapshot) !== reference.digest) throw new OcrReviewRefusedError();
-  return snapshot;
+  return { snapshot, review: review.revision.seed.review };
 }
 
-function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
-  snapshot: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+function declaredMemberWorkflow(resolve: WorkflowResolver, parent: RunRecord, nodeId: string): string | undefined {
+  const descriptor = resolve(parent.envelope.workflow);
+  const node = descriptor === undefined ? undefined : descriptorRuntimeNodes(descriptor).find(node => node.id === nodeId);
+  return node?.kind === "child-run" ? node.target.id : undefined;
+}
+
+function approvalBindings({ repositories, resolve }: ApprovalContext, parent: RunRecord,
+  { snapshot, review }: ReturnType<typeof approvalSnapshot>, approval: unknown) {
+  const document = standaloneFilingDocument(parent);
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");
   if (groups.length > 1) throw new OcrReviewRefusedError();
@@ -91,14 +99,18 @@ function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
   if (group !== undefined) {
     const bind = (index: number, member: AuthenticatedGroup["children"][number]) => {
       const input = member.child.input.parsed.value;
-      const memberRecord = retainedField(input, "record");
-      const recordId = retainedField(memberRecord, "recordId");
+      const sourceIds = group.invocation.children[index]?.sourceRecordIds;
+      const memberRecord = document === undefined ? retainedField(input, "record") : undefined;
+      const recordId = document === undefined ? retainedField(memberRecord, "recordId") : sourceIds?.[0];
       const record = snapshot.records.find(record => record.recordId === recordId);
-      if (record === undefined || canonicalJsonStringify(retainedField(input, "approval")) !== canonicalJsonStringify(approval)
-        || canonicalJsonStringify(memberRecord) !== canonicalJsonStringify(record)
-        || group.invocation.children[index]?.sourceRecordIds !== undefined
-          && canonicalJsonStringify(group.invocation.children[index]?.sourceRecordIds) !== canonicalJsonStringify([record.recordId])
-        || bound.has(record.recordId)) throw new OcrReviewRefusedError();
+      if (record === undefined || bound.has(record.recordId)
+        || sourceIds !== undefined && canonicalJsonStringify(sourceIds) !== canonicalJsonStringify([record.recordId])) throw new OcrReviewRefusedError();
+      if (document !== undefined) {
+        const expected = approvedOnbasePage(document, record, review, snapshot.records);
+        if (member.child.envelope.workflow !== declaredMemberWorkflow(resolve, parent, group.invocation.nodeId) || expected === undefined
+          || canonicalJsonStringify(expected) !== canonicalJsonStringify(input)) throw new OcrReviewRefusedError();
+      } else if (canonicalJsonStringify(retainedField(input, "approval")) !== canonicalJsonStringify(approval)
+        || canonicalJsonStringify(memberRecord) !== canonicalJsonStringify(record)) throw new OcrReviewRefusedError();
       bound.set(record.recordId, member);
     };
     const { checkpoint } = originalCheckpoint(repositories,group,"approved-records");

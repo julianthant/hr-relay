@@ -55,7 +55,7 @@ type LaunchContext = {
 
 export function launchModes(descriptor: AnyWorkflowDescriptor, context: LaunchContext = {}): LaunchModes {
   const required = workflowDefinitionOf(descriptor)?.requiredDelegation;
-  if (required !== undefined && context.edgeId !== required.edgeId) {
+  if (required !== undefined && (context.edgeId === undefined || !required.edgeIds.includes(context.edgeId))) {
     return { state: "unverified", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported",
       reason: required.reason };
   }

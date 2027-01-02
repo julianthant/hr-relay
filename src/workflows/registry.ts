@@ -4,6 +4,7 @@ import { CHILD_ONLY_WORKFLOWS } from "./child-registry.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
 import { registration as i9CheckStart } from "./i9-check-start/index.js";
+import { registration as onbaseImport } from "./onbase-import/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
 import { registration as processEid } from "./process-eid/index.js";
@@ -27,6 +28,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   emergencyContact,
   oathSignature,
   oathUpload,
+  onbaseImport,
   onbaseLookup,
 ] as const);
 

@@ -65,8 +65,8 @@ it("onbase/dry-run — runs the registered child through the real executor and s
   assert.equal(fixture.resolve("onbase"), onbaseModule.descriptor);
   assert.equal(Object.isFrozen(onbaseModule.descriptor), true);
   for (const dryRun of [true, false]) {
-    assert.equal(launchRefusal(onbaseModule.descriptor, dryRun), "OnBase filing requires an Emergency Contact run");
-    assert.equal(launchRefusal(onbaseModule.descriptor, dryRun, { edgeId: "other" }), "OnBase filing requires an Emergency Contact run");
+    assert.equal(launchRefusal(onbaseModule.descriptor, dryRun), "OnBase filing requires Emergency Contact or OnBase Import");
+    assert.equal(launchRefusal(onbaseModule.descriptor, dryRun, { edgeId: "other" }), "OnBase filing requires Emergency Contact or OnBase Import");
   }
 });
 it("onbase/committed — runs one import through the real executor and sequencer with a durable result", () => runOnbase("committed"));
