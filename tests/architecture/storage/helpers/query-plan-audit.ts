@@ -129,7 +129,6 @@ export function literalStatements(): LiteralStatements {
 }
 
 const TRACED_RUNS = 30;
-
 export async function tracedStatements(): Promise<Map<string, Set<string>>> {
   const statements = new Map<string, Set<string>>();
   const fixture = await seedStorageReadFixture(TRACED_RUNS);
@@ -139,15 +138,17 @@ export async function tracedStatements(): Promise<Map<string, Set<string>>> {
     };
     const [run] = fixture.reader.authority.runs.listPage({ offset: 0, limit: 1 });
     if (run === undefined) throw new Error("The query audit needs a seeded run.");
-    record("write intents by run", () => {
-      fixture.reader.authority.writeIntents.listByRun(run.envelope.runId);
-    });
-    record("commands.listSaveDecisions", () => {
-      fixture.reader.authority.commands.listSaveDecisions(run.envelope.runId, randomUUID());
-    });
-    record("commands.listRunBumpCommands", () => {
-      fixture.reader.authority.commands.listRunBumpCommands(run.envelope.runId);
-    });
+    const { commands, lifecycleJournal, writeAttempts, writeIntents } = fixture.reader.authority;
+    const { runId } = run.envelope;
+    record("write intents by run", () => writeIntents.listByRun(runId));
+    record("writeIntents.listOwned", () => writeIntents.listOwned(runId));
+    record("writeIntents.listForShutdown", () => writeIntents.listForShutdown());
+    record("writeAttempts.latestForIntent", () => writeAttempts.latestForIntent(randomUUID()));
+    record("commands.listSaveDecisions", () => commands.listSaveDecisions(runId, randomUUID()));
+    record("commands.listRunBumpCommands", () => commands.listRunBumpCommands(runId));
+    record("lifecycleJournal.readRunReceipts", () => lifecycleJournal.readRunReceipts([], randomUUID()));
+    record("lifecycleJournal.findDelegationParentHold", () => lifecycleJournal.findDelegationParentHold(runId, randomUUID(), 1));
+    record("lifecycleJournal.hasCompetingWriteTransition", () => lifecycleJournal.hasCompetingWriteTransition(runId, { commandId: randomUUID(), version: 1 }));
     for (const [id, read] of Object.entries(STORAGE_READS)) record(`dashboard ${id}`, () => { read.read(fixture); });
     for (const kind of ["heartbeat", "completion"] as const) {
       record(`worker ${kind}`, () => {

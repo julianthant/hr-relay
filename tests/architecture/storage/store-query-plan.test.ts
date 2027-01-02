@@ -67,6 +67,16 @@ describe("store query plans", () => {
       !audit.planned.some(statement => statement.plan.some(line => new RegExp(` USING (?:COVERING )?INDEX ${name}\\b`, "u").test(line))));
     expect(unused).toEqual([]);
   });
+  it.each([
+    ["lifecycleJournal.readRunReceipts", /SEARCH commands USING INDEX commands_source_command_idx \(family=\? AND <expr>=\?\)/u],
+    ["lifecycleJournal.findDelegationParentHold", /SEARCH commands USING INDEX commands_source_command_idx \(family=\? AND <expr>=\?\)/u],
+    ["lifecycleJournal.hasCompetingWriteTransition", /SEARCH commands USING INDEX commands_request_run_idx \(family=\? AND <expr>=\?\)/u],
+    ["writeIntents.listOwned", /SEARCH write_intents USING INDEX write_intents_owner_idx \(run_id=\?\)/u],
+    ["writeIntents.listForShutdown", /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u],
+  ] as const)("traces the indexed lookup for %s", (source, expected) => {
+    const reads = audit.planned.filter(statement => statement.sources.includes(`traced: ${source}`));
+    assert.match(reads.flatMap(read => read.plan).join("\n"), expected);
+  });
   it("traces both indexed targets of the save decision lookup", () => {
     expect(QUERY_INDEXES).toMatchObject({ commands_target_write_attempt_idx: { serves: "commands.listSaveDecisions" } });
     const lookup = audit.planned.find(({ sources, sql }) => sources.includes("traced: commands.listSaveDecisions") && sql.includes("$.target.writeAttemptId"));
@@ -183,6 +193,8 @@ describe("the plan audit", () => {
 const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN QUERY PLAN ${sql}`).all()
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
+  [/^SELECT \* FROM write_attempts WHERE intent_id = \? ORDER BY generation DESC LIMIT 1$/u,
+    /SEARCH write_attempts USING INDEX sqlite_autoindex_write_attempts_\d+ \(intent_id=\?\)/u],
   [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
     /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
