@@ -34,7 +34,7 @@ export function startupProblem(code: string, message?: string): string {
   }
 }
 
-function damagedRunOf(profile: PublicProfileState | undefined): string | undefined {
+export function damagedRunOf(profile: PublicProfileState | undefined): string | undefined {
   return profile?.state === "error" || profile?.state === "refused" ? profile.unreadableWriteRunId : undefined;
 }
 

@@ -41,15 +41,20 @@ function recoveryPark(command: ParkCommand, run: ParkOwner, intent: RequestedInt
       && recoveryReason(intent, "recheck-blocked-by-earlier-stop")
       && canonicalJsonStringify(command.request) === canonicalJsonStringify({ commandId, runId, expectedVersion, lifecycle });
   }
-  if (operation === "recover-crash" && fence.kind === "terminal") {
-    const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
-    const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
-    const interrupted = intent.parkedCode === "unknown" && canonicalJsonStringify(intent.authorityReason) === canonicalJsonStringify(interruptedWriteReason());
-    return fence.workerId === run.workerId && fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
-      && (interrupted || recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
-  }
+  if (operation === "recover-crash") return crashPark(command, run, intent, lifecycle);
   if (operation !== "requeue" || fence.kind !== "version") return false;
   return lostClaimPark(command, run, fence.expectedVersion) && recoveryReason(intent, "recheck-claim-lost");
+}
+
+function crashPark(command: ParkCommand, run: ParkOwner, intent: RequestedIntent, lifecycle: ParkedLifecycle): boolean {
+  const { commandId, fence } = command;
+  if (fence.kind !== "terminal") return false;
+  const { runId } = run.envelope;
+  const claim = { workerId: fence.workerId, claimGeneration: fence.claimGeneration };
+  const request = { commandId, runId, expectedVersion: fence.expectedVersion, claim, now: lifecycle.parkedAt };
+  const interrupted = intent.parkedCode === "unknown" && canonicalJsonStringify(intent.authorityReason) === canonicalJsonStringify(interruptedWriteReason());
+  return fence.workerId === run.workerId && fence.claimGeneration === Number(run.claimGeneration) && canonicalJsonStringify(command.request) === canonicalJsonStringify(request)
+    && (interrupted || recoveryReason(intent, "recheck-worker-crashed") || recoveryReason(intent, "absence-unused-before-crash"));
 }
 
 function lostClaimPark(command: ParkCommand, run: ParkOwner, version: number): boolean {
