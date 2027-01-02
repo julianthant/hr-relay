@@ -4,7 +4,7 @@ import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-stat
 import type { RouteSetter } from "./navigation/view-route-model.js";
 import type { WorkspaceScope } from "./workspace-command-scope-model.js";
 import type { ShowToast } from "./workspace-input.js";
-import type { WorkspaceNavigation } from "./workspace-navigation-model.js";
+import { sectionView, type WorkspaceNavigation } from "./workspace-navigation-model.js";
 
 type PageTarget = Exclude<AssistantDataTarget, { kind: "run" | "person" }>;
 type AssistantTargetInput = Readonly<{ commandScope: WorkspaceScope; navigation: WorkspaceNavigation; activeWorkflowId: string; today: string;
@@ -19,7 +19,7 @@ function routeForPage(current: AppRouteState, target: PageTarget, activeWorkflow
   if (target.kind === "day") return { ...next, day: target.day, run: undefined, section: undefined, view: { ...next.view, queueMember: undefined, search: false } };
   if (target.kind === "workbook" || target.page === "spreadsheets") return { ...next, settings: "spreadsheets",
     view: { ...next.view, spreadsheet: target.kind === "workbook" ? target.libraryId : null, search: false } };
-  return target.page === "analytics" ? { ...next, activity: "" } : { ...next, explore: activeWorkflowId };
+  return target.page === "analytics" ? { ...next, activity: "", view: sectionView(next, "activity") } : { ...next, explore: activeWorkflowId };
 }
 
 export function useAssistantTargetOpening({ commandScope, navigation, activeWorkflowId, today, routeRef, setRoute, toast }: AssistantTargetInput) {

@@ -71,7 +71,6 @@ type ImmutableRepository<RecordValue> = Readonly<{
 }>;
 
 type ReadRepository<RecordValue> = Readonly<{ get(recordKey: string): RecordValue | undefined }>;
-
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState;
@@ -87,6 +86,7 @@ type CommandRepository = Readonly<{
   listBulkChildren(bulkCommandId: string): readonly CommandNoticeRead[];
   parentId(commandId: string): string | null | undefined;
   get(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
+  getWithSettlement(commandId: string): Readonly<{ request: z.infer<typeof CommandRequestSchema>; outcome: string | null }> | undefined;
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
   listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
@@ -108,6 +108,7 @@ type RunLifecycleJournalRepository = Readonly<{
   getCommand(commandId: string): z.infer<typeof AuthorityCommandRecordSchema> | undefined;
   insertAudit(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findAuditByCommand(commandId: string): z.infer<typeof AuthorityCommandAuditRecordSchema> | undefined;
+  readRunReceipts(ids: readonly string[], sourceCommandId?: string): ReadonlyMap<string, z.infer<typeof RunLifecycleCommandAuditRecordSchema>>;
   findContinuationIssue(runId: string, appliedVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunPause(runId: string, version: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
   findRunResume(runId: string, throughVersion?: number): z.infer<typeof RunLifecycleCommandAuditRecordSchema> | undefined;
@@ -135,7 +136,6 @@ type RuntimeConfigRepository = Readonly<{
   requireActive(input: unknown): RuntimeConfigClaimToken;
   requireSettingsCurrent(): void;
 }>;
-
 type SettingsCurrentRepository = Readonly<{
   get(): SettingsCurrentRecord | undefined;
   hasHistory(): boolean;

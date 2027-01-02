@@ -1,9 +1,12 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantReceipt } from '../../../models/dashboard/assistant.js';
 import {
-  changed, flagNotice, flagUnavailable, flagUnsaved, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
+  changed, flagNotice, inTurn, observe, readBounded, readServedList, refresh, reportServed, requireRevision, write, type DraftEntry, type HistoryStore,
 } from './assistant-history-store.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
+
+const flagUnsaved = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
+const flagUnavailable = (store: HistoryStore) => flagNotice(store, ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
 
 async function followList(store: HistoryStore): Promise<void> {
   const { client, signal, conversations } = store;

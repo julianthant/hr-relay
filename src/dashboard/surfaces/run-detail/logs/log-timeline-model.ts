@@ -1,6 +1,9 @@
+import { createContext } from "react";
 import type { StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import type { RunDetailWire } from "../../../../models/dashboard/run-detail.js";
 import { stepInterruptLabel } from "../../shared/status/status-model.js";
+
+export const LiveLogContext = createContext(false);
 
 export type LogTimelineState = "completed" | "active" | "waiting" | "parked" | "interrupted" | "cancelling" | "failed" | "pending" | "unrecorded" | "skipped" | "cancelled";
 

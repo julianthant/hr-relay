@@ -295,6 +295,53 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
   assert.equal(sent.length, 0);
 });
 
+it.each(['logs', 'data'] as const)('keeps the selected %s view through a day reset while dropping the old actions', async view => {
+  const run = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.openGateRun);
+  assert(run);
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
+  const subscriptions: Parameters<typeof transport.subscribeDay>[0][] = [];
+  const client: DashboardClient = { ...transport,
+    runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal), captures: { state: 'absent', reason: 'not-captured' } }),
+    subscribeDay: input => {
+      subscriptions.push(input);
+      input.onDay(FIXTURE_DAY_WIRE);
+      input.onState({ state: 'live' });
+      return streamingRunPanel(input, client);
+    } };
+  const host = await mountRunLogs(client, run);
+  const panel = () => host.querySelector('[aria-label="Selected run logs"]');
+  const original = panel();
+  assert(original);
+  const { block } = gateConfirmButton(host);
+  const toggle = () => panel()?.querySelector<HTMLButtonElement>('button[aria-label="View data"], button[aria-label="View logs"]');
+  assert.equal(toggle()?.getAttribute('aria-label'), 'View data');
+  if (view === 'data') await act(async () => toggle()?.click());
+  assert.equal(original.querySelector('[aria-label="Run data"]') !== null, view === 'data');
+  const [stream] = subscriptions;
+  assert(stream);
+  const { rows } = stream;
+  assert(rows);
+  await act(async () => {
+    rows.reset();
+    stream.onState({ state: 'connecting' });
+  });
+  assert.ok(panel() === original);
+  assert.ok(original.querySelector('[aria-label="Loading logs"]'));
+  assert.equal(block.isConnected, false);
+  assert.ok(original.querySelector('button') === null);
+  await act(async () => {
+    await serveRunPanel(rows, client, run.runId);
+    stream.onDay(FIXTURE_DAY_WIRE);
+    stream.onState({ state: 'live' });
+  });
+  assert.ok(panel() === original);
+  assert.equal(toggle()?.getAttribute('aria-label'), view === 'data' ? 'View logs' : 'View data');
+  assert.equal(original.querySelector('[aria-label="Run data"]') !== null, view === 'data');
+  assert.ok(gateConfirmButton(host).block !== block);
+  assert.equal(subscriptions.length, 1);
+});
+
 it('opens the first day stream of a cold run link with that run and selects nothing after the day arrives', async () => {
   const run = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === FIXTURE_IDS.openGateRun);
   assert(run);

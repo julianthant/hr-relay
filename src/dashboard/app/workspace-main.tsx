@@ -8,10 +8,11 @@ import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js
 import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
+import { QueueDateCheckContext } from "../surfaces/shared/actions/action-toggle-model.js";
 import { recoveryToastTitle } from "../surfaces/shared/actions/command-recovery-model.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
 import { stoppedWorkerToasts } from "./commands/worker-startup-toast.js";
-import { ConnectionNotices } from "./connection-notices.js";
+import { ConnectionNotices, DateCheckNotice } from "./connection-notices.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { DashboardTakeovers } from "./dashboard-takeovers.js";
 import type { WorkspaceInput } from "./workspace-input.js";
@@ -56,10 +57,16 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
+  const { checking, dateCheck, clock } = workspace.dayView;
   return <div className="flex min-h-0 flex-1 flex-col">
     <div className="relative min-h-0 min-w-0 flex-1">
-      <div className="dashboard-panel-columns">
-        <WorkspaceQueueColumn workspace={workspace} />
+      {checking && <div className="absolute inset-0 grid place-items-center">
+        <DateCheckNotice failed={dateCheck === "failed"} retry={clock.retry} />
+      </div>}
+      <div className="dashboard-panel-columns aria-busy:invisible" aria-busy={checking} aria-hidden={checking || undefined} inert={checking}>
+        <QueueDateCheckContext.Provider value={checking}>
+          <WorkspaceQueueColumn workspace={workspace} />
+        </QueueDateCheckContext.Provider>
         <WorkspaceLogColumn workspace={workspace} />
       </div>
     </div>

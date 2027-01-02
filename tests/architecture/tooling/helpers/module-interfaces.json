@@ -2006,8 +2006,6 @@
       "interfaces": ["src/backend/storage/sqlite/authority-database.ts"],
       "private": ["src/backend/storage/sqlite/authority-repositories/write-intent-rows.ts"],
       "privateImporters": [
-        "src/backend/storage/sqlite/authority-database/connection-scopes.ts",
-        "src/backend/storage/sqlite/authority-database/native-closure.ts",
         "src/backend/storage/sqlite/authority-database/session-repositories.ts"
       ],
       "frozenImports": []

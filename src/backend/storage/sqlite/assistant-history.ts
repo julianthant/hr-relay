@@ -11,7 +11,8 @@ import {
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, TurnQueuePayloadSchema, withoutFullAccess,
+import { ConversationPayloadSchema, readConversationRow, SelectionTimestampSchema } from "./assistant-conversation-row.js";
+import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, withoutFullAccess,
   type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
   `CREATE TABLE assistant_conversations (
@@ -47,26 +48,25 @@ export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statemen
 ]) });
 
 const Iso = z.iso.datetime();
-const ConversationRowSchema = z.strictObject({ id: z.uuid(), profile_id: z.uuid(), revision: z.number().int().positive(), selected_at: Iso.nullable(),
-  payload_json: z.string(), draft: z.string(), composer: z.string(), import_total: z.number().int(), import_notice: z.string().nullable(), created_at: Iso, expires_at: Iso });
 const MessageRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), ordinal: z.number().int(), role: z.string(), kind: z.string(),
   model_text: z.string().nullable(), subject_ref: z.string().nullable(), action_id: z.string().nullable(), delivery: z.string(), code: z.string().nullable(),
   payload_json: z.string(), created_at: Iso, updated_at: Iso });
-const ConversationPayloadSchema = z.strictObject({ title: z.string(), turnQueue: TurnQueuePayloadSchema.optional() });
+const SelectionRowSchema = z.strictObject({ selected_at: SelectionTimestampSchema });
 
-function readConversationRow(input: unknown) {
-  const row = ConversationRowSchema.parse(input);
-  const payload = ConversationPayloadSchema.parse(JSON.parse(row.payload_json));
-  const record = AssistantConversationRecordSchema.parse({ id: row.id, profileId: row.profile_id, revision: row.revision, selectedAt: row.selected_at,
-    title: payload.title, draft: row.draft, composer: row.composer, importTotal: row.import_total, importNotice: row.import_notice, createdAt: row.created_at, expiresAt: row.expires_at });
-  if (Date.parse(record.expiresAt) - Date.parse(record.createdAt) !== ASSISTANT_CHAT_TTL_MS) throw new Error("assistant-conversation-expiry-invalid");
-  const items = payload.turnQueue?.items ?? [];
-  const ids = new Set(items.map(item => item.request.messageId)), attachments = items.flatMap(item => item.request.attachments ?? []);
-  if (items.some(item => item.request.conversationId !== record.id) || ids.size !== items.length || new Set(attachments).size !== attachments.length) {
-    throw new Error("assistant-turn-queue-membership-invalid");
+function nextSelection(database: DatabaseSync, profileId: string, now: string): string {
+  const current = Date.parse(SelectionTimestampSchema.parse(now));
+  const selections = database.prepare("SELECT selected_at FROM assistant_conversations WHERE profile_id=? AND selected_at IS NOT NULL");
+  let latest = -Infinity;
+  for (const row of selections.iterate(profileId)) {
+    latest = Math.max(latest, Date.parse(SelectionRowSchema.parse(row).selected_at));
   }
-  return { record, payload };
+  return current > latest ? now : SelectionTimestampSchema.parse(new Date(latest + 1).toISOString());
 }
+
+function selectionMillis(chat: AssistantConversationRecord): number {
+  return chat.selectedAt === null ? Number.MIN_SAFE_INTEGER : Date.parse(chat.selectedAt);
+}
+
 export function assistantConversationFromRow(input: unknown): AssistantConversationRecord {
   return readConversationRow(input).record;
 }
@@ -278,7 +278,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           if (existing.profileId !== profileId || existing.expiresAt <= now || existing.title !== operation.title) refuse("ASSISTANT_CONVERSATION_STALE");
           return { result: saved(existing.id, existing.revision), changes: 0 };
         }
-        insertConversation(newConversation(operation.conversationId, operation.title, now, { selectedAt: now }));
+        insertConversation(newConversation(operation.conversationId, operation.title, now, { selectedAt: nextSelection(database, profileId, now) }));
         return withinBudget(now, { result: saved(operation.conversationId, 1), changes: 1 });
       });
       case "rename": return ports.mutate("assistant_conversations", () => {
@@ -288,7 +288,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
       case "select": return ports.mutate("assistant_conversations", () => {
         requireRevision(operation.conversationId, operation.expectedRevision, now);
-        database.prepare("UPDATE assistant_conversations SET selected_at=? WHERE id=?").run(now, operation.conversationId);
+        database.prepare("UPDATE assistant_conversations SET selected_at=? WHERE id=?").run(nextSelection(database, profileId, now), operation.conversationId);
         return { result: saved(operation.conversationId, bump(operation.conversationId)), changes: 1 };
       });
       case "clear": return ports.mutate("assistant_conversations", () => {
@@ -410,7 +410,7 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       return ports.read(() => {
         const chats = database.prepare("SELECT * FROM assistant_conversations WHERE profile_id=? AND expires_at>? ORDER BY created_at DESC, rowid DESC")
           .all(profileId, now).map(assistantConversationFromRow);
-        const selected = [...chats].sort((left, right) => (right.selectedAt ?? "").localeCompare(left.selectedAt ?? ""))[0];
+        const selected = [...chats].sort((left, right) => selectionMillis(right) - selectionMillis(left))[0];
         return { chats: chats.map(chat => ({ id: chat.id, title: chat.title, revision: chat.revision, createdAt: chat.createdAt, expiresAt: chat.expiresAt })),
           selectedId: selected?.selectedAt === null || selected === undefined ? null : selected.id };
       });

@@ -10,7 +10,7 @@ import { delegatedStepOmissions, type StepOmissionEntry } from "../../../models/
 import { retainedRunProtectedBindings, valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
+import { delegationChildCreateCommandId, delegationInvocationCommandId, lifecycleCommandId } from "../../../rules/commands/lifecycle-command-id.js";
 import { delegationReadiness, type DelegationManifest, type DelegationReadiness, type DependencyRecord } from "../../../rules/workflow/dependencies.js";
 import { DelegationAdmissionRequestSchema, DelegationInvocationRequestSchema, DelegationScopeEvidenceSchema, DelegationSettlementRequestSchema } from "./delegation-contracts.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
@@ -127,7 +127,7 @@ function authenticateOriginalGroup(repositories: AuthorityRepositories, manifest
         || canonicalJsonStringify(dependency.policy) !== canonicalJsonStringify(manifest.policy)) throw new Error("delegation-reuse-binding-mismatch");
       return { entry, original: child, dependency };
     }
-    const createId = lifecycleCommandId("delegation-child-create", { invocationCommandId: command.commandId, index });
+    const createId = delegationChildCreateCommandId(command.commandId, index);
     const create = repositories.lifecycleJournal.getCommand(createId), created = repositories.lifecycleJournal.findAuditByCommand(createId);
     if (planned === undefined || child === undefined || create === undefined || !("kind" in create) || create.kind !== "run-lifecycle"
       || create.operation !== "create" || created === undefined || !("kind" in created) || created.kind !== "run-lifecycle"

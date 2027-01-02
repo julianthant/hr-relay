@@ -10,7 +10,7 @@ import { LogScreenshots } from "../../../../../src/dashboard/surfaces/run-detail
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 Reflect.set(HTMLElement.prototype, "scrollTo", () => {});
-Reflect.set(globalThis, "ResizeObserver", class { observe() {} disconnect() {} });
+Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 let root: Root | undefined;
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -28,6 +28,9 @@ async function mount(screenshots = captures) {
   root = createRoot(host);
   await act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
 }
+
+const refresh = (screenshots: readonly LogScreenshot[]) =>
+  act(async () => root?.render(createElement(LogScreenshots, { screenshots })));
 function button(name: string): HTMLButtonElement {
   const match = [...document.querySelectorAll("button")].find(node => node.getAttribute("aria-label") === name || node.textContent === name);
   assert.ok(match, `missing button: ${name}`);
@@ -42,19 +45,117 @@ async function pick(name: string) { await act(async () => choice(name).click());
 async function click(name: string) { await act(async () => button(name).click()); }
 
 describe("classified log screenshot viewer", () => {
+  it("distinguishes repeated thumbnail references and keeps the selected and compared images on refresh", async () => {
+    const [first, other] = captures;
+    const second = { ...first, src: other.src, alt: other.alt };
+    const title = (ordinal: number) => `UCPath · Termination · 09:32:38 · Capture ${ordinal}`;
+    await mount([first, second, first]);
+    assert.deepEqual([...document.querySelectorAll(".log-capture-open")].map(node => node.getAttribute("aria-label")),
+      [1, 2, 3].map(index => `Enlarge screenshot captured at 09:32:38, UCPath · Termination · Capture ${index}`));
+    await click("Enlarge screenshot captured at 09:32:38, UCPath · Termination · Capture 2");
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    const dialogTitle = () => document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent;
+    const panes = () => [...dialog.querySelectorAll(".log-image-viewport")].map(node => node.getAttribute("aria-label"));
+    const images = () => [...dialog.querySelectorAll(".log-viewer-image")].map(node => node.getAttribute("alt"));
+    const tabs = () => [...dialog.querySelectorAll(".log-capture-tab")].map(node => [node.getAttribute("aria-label"), node.getAttribute("aria-pressed")]);
+    assert.equal(dialogTitle(), title(2));
+    assert.deepEqual(tabs(), [[title(1), "false"], [title(2), "true"], [title(3), "false"]]);
+    await click("Compare captures");
+    await click("Comparison capture");
+    const choices = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    const comparison = (ordinal: number) => `Capture ${ordinal} · 09:32:38 · UCPath · Termination`;
+    assert.deepEqual(choices.map(option => option.textContent), [comparison(1), comparison(3)]);
+    await act(async () => choices[1].click());
+    assert.equal(button("Comparison capture").querySelector('[data-slot="select-value"]')?.textContent, comparison(3));
+    assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
+    assert.deepEqual(images(), ["Second form", "First form"]);
+
+    await refresh([{ ...second }, { ...first }, first]);
+    assert.equal(dialogTitle(), title(1));
+    assert.deepEqual(tabs(), [[title(1), "true"], [title(2), "false"], [title(3), "false"]]);
+    assert.deepEqual(panes(), [title(1), title(3)].map(name => `${name}, screenshot image`));
+    assert.deepEqual(images(), ["Second form", "First form"]);
+    await click("Next screenshot");
+    assert.deepEqual(panes(), [title(2), title(3)].map(name => `${name}, screenshot image`));
+  });
+
+  it("keeps the surviving comparison in its original viewport when the selected screenshot disappears", async () => {
+    const [first, second] = captures;
+    const third = { ...first, src: "/third.svg", alt: "Third form", time: "09:34:29" };
+    await mount([first, second, third]);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Compare captures");
+    const viewports = () => document.querySelectorAll<HTMLElement>(".log-image-viewport");
+    const comparison = viewports()[1];
+    assert.equal(comparison.querySelector("img")?.alt, "First form");
+    const scroll = vi.spyOn(comparison, "scrollTo");
+    await refresh([first, third]);
+    assert.equal(viewports()[0].querySelector("img")?.alt, "Third form");
+    assert.ok(viewports()[1] === comparison);
+    assert.equal(comparison.querySelector("img")?.alt, "First form");
+    assert.equal(scroll.mock.calls.length, 0);
+    scroll.mockRestore();
+    assert.equal(document.querySelector(".log-viewer-caption [role=status]")?.textContent, "Previous screenshot no longer available");
+  });
+
+  it.each(["toggle", "change"])("keeps the visible replacement when the operator uses the comparison %s", async action => {
+    const [first, second] = captures;
+    const third = { ...first, src: "/third.svg", alt: "Third form", time: "09:34:29" };
+    const fourth = { ...second, src: "/fourth.svg", alt: "Fourth form", time: "09:35:29" };
+    await mount([first, second, third, fourth]);
+    await click("Enlarge screenshot captured at 09:33:29");
+    await click("Compare captures");
+    await refresh([first, third, fourth]);
+    const images = () => [...document.querySelectorAll<HTMLImageElement>(".log-viewer-image")].map(image => image.alt);
+    assert.deepEqual(images(), ["Third form", "First form"]);
+    if (action === "toggle") {
+      await click("Compare captures");
+      assert.deepEqual(images(), ["Third form"]);
+      await click("Compare captures");
+    } else {
+      await click("Comparison capture");
+      const choice = document.querySelector<HTMLElement>('[role="option"][data-value="2"]');
+      assert.ok(choice);
+      await act(async () => choice.click());
+    }
+    assert.deepEqual(images(), ["Third form", action === "toggle" ? "First form" : "Fourth form"]);
+    assert.ok(document.querySelector(".log-viewer-caption [role=status]") === null);
+  });
+
+  it.each(["selected", "compared"])("shows the remaining image and a notice when the %s screenshot goes away", async missing => {
+    await mount();
+    await click("Enlarge screenshot captured at 09:32:38");
+    await click("Compare captures");
+    assert.equal(document.querySelectorAll(".log-image-viewport").length, 2);
+    const remaining = missing === "selected" ? captures[1] : captures[0];
+    await refresh([remaining]);
+    assert.equal(document.querySelector(".log-viewer-caption [role=status]")?.textContent, "Previous screenshot no longer available");
+    assert.equal(document.querySelectorAll(".log-image-viewport").length, 1);
+    assert.equal(document.querySelector(".log-viewer-image")?.getAttribute("alt"), remaining.alt);
+    assert.ok(document.querySelector('[aria-label="Comparison capture"]') === null);
+  });
+
   it("switches captures in order, bounds navigation and resets zoom for the selected form", async () => {
     await mount();
     await click("Enlarge screenshot captured at 09:32:38");
     assert.equal(button("Previous screenshot").disabled, true);
     assert.equal(button("Next screenshot").disabled, false);
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "First form");
+    const viewport = document.querySelector<HTMLElement>(".log-image-viewport");
+    assert.ok(viewport);
+    const scroll = vi.spyOn(viewport, "scrollTo");
     await pick("100%");
+    assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
     assert.equal((document.querySelector('[role="dialog"] .log-viewer-image') as HTMLImageElement).style.width, "850px");
     await click("Next screenshot");
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "Second form");
     assert.equal(choice("Fit width").checked, true);
     assert.equal(button("Next screenshot").disabled, true);
+    scroll.mockClear();
     await click("Previous screenshot");
+    assert.deepEqual(scroll.mock.calls, [[{ top: 0, left: 0 }]]);
+    scroll.mockRestore();
     assert.equal(document.querySelector('[role="dialog"] .log-viewer-image')?.getAttribute("alt"), "First form");
     await pick("Whole image");
     assert.equal(choice("Whole image").checked, true);
@@ -154,15 +255,31 @@ describe("classified log screenshot viewer", () => {
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/);
   });
   it("refetches when Retry follows a refused authenticated fetch", async () => {
-    const fetchAuthenticatedResource = vi.fn().mockRejectedValueOnce(new Error("refused")).mockResolvedValueOnce({ url: "blob:retried", release: vi.fn() });
+    const release = vi.fn();
+    const fetchAuthenticatedResource = vi.fn().mockRejectedValueOnce(new Error("refused")).mockResolvedValueOnce({ url: "blob:retried", release });
     const client = { fetchAuthenticatedResource } as unknown as DashboardClient;
     const host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
-    await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(LogScreenshots, { screenshots: [{ ...captures[0], src: "/artifacts/v1/capture" }] }) })));
-    assert.ok(document.querySelector('[role="alert"]'));
-    await act(async () => { [...document.querySelectorAll("button")].find(node => node.textContent === "Retry")?.click(); });
+    const screenshots = [{ ...captures[0], src: "/artifacts/v1/capture" }];
+    const children = createElement(LogScreenshots, { screenshots, presentation: "submit" });
+    await act(async () => root?.render(createElement(DashboardClientProvider, { client, children })));
+    const opener = button("Enlarge screenshot captured at 09:32:38");
+    assert.equal(fetchAuthenticatedResource.mock.calls.length, 1);
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not load screenshot/u);
+    assert.ok(document.querySelector(".log-capture-expand, .log-form-hint, time") === null);
+    await click("Retry");
     assert.equal(fetchAuthenticatedResource.mock.calls.length, 2);
     assert.equal(document.querySelector("img")?.getAttribute("src"), "blob:retried");
+    assert.ok(document.querySelector('[role="alert"]') === null);
+    assert.equal(document.querySelector("figcaption")?.textContent, "Termination09:32:38");
+    assert.equal(document.querySelector("time")?.textContent, "09:32:38");
+    assert.ok(button("Enlarge screenshot captured at 09:32:38") === opener);
+    assert.ok(opener.querySelector(".log-capture-expand"));
+    assert.equal(opener.querySelector(".log-form-hint")?.textContent, "Full form · open to scroll");
+    assert.equal(release.mock.calls.length, 0);
+    await act(async () => root?.unmount());
+    root = undefined;
+    assert.equal(release.mock.calls.length, 1);
   });
 });

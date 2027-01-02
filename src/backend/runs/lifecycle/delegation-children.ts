@@ -6,14 +6,14 @@ import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.j
 import { valueFreeProtectedInput } from "../../../models/write-safety/protected-input.js";
 import { type RunRecord } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
+import { delegationChildCreateCommandId, delegationDependencyId } from "../../../rules/commands/lifecycle-command-id.js";
 import { DelegationManifestSchema, DependencyRecordSchema } from "../../../rules/workflow/dependencies.js";
 import { allowsMultiChildStepOmissions, authenticateOriginalDelegationGroup } from "../../storage/sqlite/delegation-authority.js";
 import { resolveInstances } from "../start/plan.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
 import { protectedSubjectDisplay } from "../start/protected-input.js";
 import { canonicalDelegationChild } from "./delegation-planning.js";
-import { DependencyIdSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 import type { AdmittedLeaf } from "./delegation-admission.js";
 import type { prepareInvocation } from "./delegation-invocation.js";
@@ -59,11 +59,11 @@ function createChild(leaf: ChildContext, planned: ChildContext["plan"]["children
   if (retained !== undefined) {
     const child = repositories.runs.get(retained.runId);
     if (child === undefined) throw new Error("delegation-reuse-child-unavailable");
-    return { dependencyId: DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId,index })),
+    return { dependencyId: delegationDependencyId(invocationCommandId, index),
       childRunId: child.envelope.runId, childItemId: child.envelope.itemId, canonicalInputFingerprint: planned.canonicalInputFingerprint, reuse: retained };
   }
   assertTargetAvailable(leaf, planned);
-  const child = lifecycle.create({ commandId: lifecycleCommandId("delegation-child-create", { invocationCommandId, index }),
+  const child = lifecycle.create({ commandId: delegationChildCreateCommandId(invocationCommandId, index),
     code: target.code, workflow: target.id, matchKey, descriptorVersion: target.version, contractFingerprint: target.contractFingerprint,
     configSnapshotId: parent.envelope.configSnapshotId, configFingerprint: parent.envelope.configFingerprint, resolvedInstance,
     ...(Object.keys(inherited).length === 0 ? {} : { requestedInstance: inherited }),
@@ -81,7 +81,7 @@ function createChild(leaf: ChildContext, planned: ChildContext["plan"]["children
     return { title: planning.title(input), subtitle: planning.subtitle(input) };
   }), actorId: LOCAL_OPERATOR_ACTOR_ID });
   if (child.envelope.itemId !== planned.childItemId) throw new Error("delegation-child-match-key-mismatch");
-  const dependencyId = DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }));
+  const dependencyId = delegationDependencyId(invocationCommandId, index);
   return { dependencyId, childRunId: child.envelope.runId, childItemId: child.envelope.itemId, canonicalInputFingerprint: planned.canonicalInputFingerprint };
 }
 
@@ -142,7 +142,7 @@ function verifyMember(leaf: ChildContext, entry: Manifest["children"][number], i
   const planned = plan.children[index], child = repositories.runs.get(entry.childRunId), dependency = repositories.dependencies.get(entry.dependencyId);
   const bindings = planned === undefined ? undefined : canonicalDelegationChild(context, target, planned.input, { schemaReader, retainedLegacyIdentity: plan !== freshPlan }).bindings;
   if (planned === undefined
-    || entry.dependencyId !== DependencyIdSchema.parse(lifecycleCommandId("delegation-dependency", { invocationCommandId, index }))
+    || entry.dependencyId !== delegationDependencyId(invocationCommandId, index)
     || entry.childItemId !== planned.childItemId || entry.canonicalInputFingerprint !== planned.canonicalInputFingerprint
     || child === undefined || child.envelope.parent?.runId !== parent.envelope.runId || child.envelope.parent.edgeId !== plan.edgeId
     || child.envelope.parent.tracePrefix !== parent.envelope.traceId || child.envelope.workflow !== target.id || child.envelope.itemId !== planned.childItemId

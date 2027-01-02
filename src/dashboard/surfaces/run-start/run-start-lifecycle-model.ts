@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
 import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
 import { useRunDialogMachine } from "./run-dialog-machine.js";
 import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
-import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
+import { visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchRestore from "./run-launch-draft-restore.js";
 import { lookUpStart, startedEarlier, type StartLookup } from "./run-launch-lookup.js";
@@ -84,9 +84,8 @@ function sourceFacts(view: DialogView) {
   return { snapshot: ready?.snapshot ?? null, sourceError: load?.state === "failed" ? load.message : null, acknowledgment: ready?.acknowledgment };
 }
 
-function lifecycleView(machine: Machine["state"], requestFingerprint: string, requestProblem: string | null) {
-  const fingerprint = heldFingerprint(machine, requestFingerprint);
-  const view = visibleRunDialog(machine, fingerprint);
+function lifecycleView({ state, fingerprint, requestProblem }: Machine) {
+  const view = visibleRunDialog(state, fingerprint);
   return {
     fingerprint, view, plan: view.shown?.plan ?? null, ...sourceFacts(view),
     busy: view.activity.kind !== "idle", error: requestProblem ?? (typeof view.problem === "string" ? view.problem : null),
@@ -143,8 +142,7 @@ function useCloseAndReset(form: Draft, options: RunStartLifecycleOptions, send: 
 }
 
 function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, refs: Refs, submitRef: RefObject<(() => void) | null>) {
-  const [requestProblem, setRequestProblem] = useState<string | null>(null);
-  const { state: machine, send } = useRunDialogMachine({
+  const machine = useRunDialogMachine({
     stage: form.currentStage,
     setStage: next => { if (!refs.live.suppressStage) form.setCurrentStage(next); },
     fingerprint: form.requestFingerprint,
@@ -154,11 +152,8 @@ function useLifecycleMachine(form: Draft, options: RunStartLifecycleOptions, ref
         send({ type: "attend" });
       } },
   });
-  const derived = lifecycleView(machine, form.requestFingerprint, requestProblem);
-  useEffect(() => {
-    send({ type: "draft-changed" });
-    setRequestProblem(null);
-  }, [derived.fingerprint, send]);
+  const { send, setRequestProblem } = machine;
+  const derived = lifecycleView(machine);
   const scope = form.commandBinding?.scope;
   const operator = useRef(options.actorId);
   useEffect(() => {

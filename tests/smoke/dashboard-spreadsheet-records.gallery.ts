@@ -1,9 +1,10 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { mount } from "../support/helpers/dashboard/smoke/gallery-mount.js";
 import { LONG_RECORD_NAME, UNBROKEN_RECORD_NAME } from "../support/fixtures/dashboard/daily-records-fixture.js";
 
-async function openRecords(page: Page, mount: (story: string) => Promise<unknown>, story: string) {
-  await mount(`spreadsheets/records/${story}`);
+async function openRecords(page: Page, story: string) {
+  await mount(page, `spreadsheets/records/${story}`);
   await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
 }
 
@@ -26,17 +27,84 @@ function brokenWords(cell: Element, name: string) {
   return [...name.matchAll(/\S+/gu)].filter(word => lines(word) > 1).map(([word]) => word);
 }
 
-test("keeps the column names in view and names the person on every one of 96 records", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+async function expectSortButtonEnabled(button: Locator) {
+  await expect(button).toBeEnabled();
+  await expect(button).toHaveAttribute("aria-disabled", "false");
+}
+
+async function expectKeyboardSorting(page: Page) {
+  const table = page.getByRole("table", { name: "Daily record worksheet", exact: true });
+  const time = table.getByRole("button", { name: "Time", exact: true });
+  const arrow = time.locator(".lucide-arrow-down");
+  await expect(arrow).toHaveCSS("opacity", "0");
+  await time.hover();
+  await expect(arrow).toBeVisible();
+  await expect(arrow).toHaveCSS("opacity", "1");
+  await page.mouse.move(1, 1);
+  await expect(arrow).toHaveCSS("opacity", "0");
+  await table.getByRole("button", { name: "Result", exact: true }).focus();
+  await page.keyboard.press("Tab");
+  await expect(time).toBeFocused();
+  await expect(arrow).toBeVisible();
+  await expect(arrow).toHaveCSS("opacity", "1");
+  await expectSortButtonEnabled(time);
+  await time.press("Enter");
+  await expectSortButtonEnabled(time);
+  await expect(table.getByRole("columnheader", { name: "Time" })).toHaveAttribute("aria-sort", "descending");
+  await expect(time).toBeFocused();
+  await expect(time.locator(".lucide-arrow-down")).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(arrow).toHaveCSS("opacity", "1");
+  for (const name of ["Person", "Workflow", "Result"]) {
+    const heading = table.getByRole("columnheader", { name, exact: true });
+    const button = heading.getByRole("button");
+    const icon = button.locator("svg");
+    for (const direction of ["descending", "ascending", "none"]) {
+      await expectSortButtonEnabled(button);
+      await button.press("Enter");
+      await expectSortButtonEnabled(button);
+      await expect(heading).toHaveAttribute("aria-sort", direction);
+      await expect(button).toBeFocused();
+      await expect(icon).toHaveCSS("opacity", "1");
+      await time.focus();
+      await expect(icon).toHaveCSS("opacity", direction === "none" ? "0" : "1");
+    }
+  }
+}
+
+for (const width of [1024, 1440]) {
+  test(`keeps the Records controls compact and keyboard accessible at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await openRecords(page, "people");
+    const workflows = page.getByRole("button", { name: "All workflows Workflow" });
+    const toolbar = page.locator(".ds-toolbar-row").first();
+    const before = await toolbar.boundingBox();
+    await workflows.press("Enter");
+    const menu = page.getByRole("menu", { name: "Workflow" });
+    await menu.getByRole("menuitemcheckbox", { name: "Separations" }).press("Enter");
+    await menu.getByRole("menuitemcheckbox", { name: "Work-Study" }).press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "2 workflows Workflow" })).toBeFocused();
+    await expect(page.getByText("4 records · 3 people")).toBeVisible();
+    expect(await toolbar.boundingBox()).toEqual(before);
+    await page.getByRole("button", { name: "Export", exact: true }).press("Enter");
+    await expect(page.getByRole("menuitem")).toHaveText(["Separations", "Work-Study"]);
+    await page.keyboard.press("Escape");
+    await expectKeyboardSorting(page);
+  });
+}
+
+test("keeps the column names in view and names the person on every one of 96 records", async ({ page }) => {
+  await openRecords(page, "loaded");
   await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
   expect(head.top).toBe(0);
 });
 
-test("opens a row as one surface over the full table without moving a column", async ({ mount, page }) => {
+test("opens a row as one surface over the full table without moving a column", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openRecords(page, mount, "people");
+  await openRecords(page, "people");
   const frame = await page.locator(".records-frame").boundingBox();
   const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().x));
   const before = await columns();
@@ -56,25 +124,25 @@ test("opens a row as one surface over the full table without moving a column", a
   expect(Math.max(...paint.map(({ right }) => right))).toBeCloseTo(frame.x + frame.width, 0);
 });
 
-test("keeps every column in place from loading to the rows and to a search", async ({ mount, page }) => {
+test("keeps every column in place from loading to the rows and to a search", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => {
     const { x, width } = cell.getBoundingClientRect();
     return { x, width };
   }));
-  await mount("spreadsheets/records/loading");
+  await mount(page, "spreadsheets/records/loading");
   await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
   const loading = await columns();
   expect(loading).toHaveLength(5);
-  await openRecords(page, mount, "people");
+  await openRecords(page, "people");
   expect(await columns()).toEqual(loading);
   await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
   await expect(page.getByText("3 records · 2 people")).toBeVisible();
   expect(await columns()).toEqual(loading);
 });
 
-test("opens the next page at its first rows with the focus on the pager", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+test("opens the next page at its first rows with the focus on the pager", async ({ page }) => {
+  await openRecords(page, "loaded");
   const next = page.getByRole("button", { name: "Next", exact: true });
   await next.press("Enter");
   await expect(page.getByText("101–101 of 101")).toBeVisible();
@@ -84,16 +152,16 @@ test("opens the next page at its first rows with the focus on the pager", async 
   expect(section.top).toBeLessThan(section.height);
 });
 
-test("shows a failed page change without scrolling", async ({ mount, page }) => {
-  await openRecords(page, mount, "stale");
+test("shows a failed page change without scrolling", async ({ page }) => {
+  await openRecords(page, "stale");
   await page.getByRole("button", { name: "Next", exact: true }).press("Enter");
   await expect(page.getByRole("alert")).toContainText("Records changed");
   await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
 });
 
-test("breaks a long name between words and lets the keyboard reach a wide table", async ({ mount, page }) => {
+test("breaks a long name between words and lets the keyboard reach a wide table", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  await openRecords(page, mount, "long-names");
+  await openRecords(page, "long-names");
   const split = await page.locator(".records-person > span").first().evaluate(brokenWords, LONG_RECORD_NAME);
   expect(split).toEqual([]);
   const frame = page.locator(".records-frame");
@@ -112,9 +180,9 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-test("keeps the filters, Export and the table in place when Custom date opens", async ({ mount, page }) => {
+test("keeps the filters, Export and the table in place when Custom date opens", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openRecords(page, mount, "loaded");
+  await openRecords(page, "loaded");
   const exported = page.getByRole("button", { name: "Export", exact: true });
   const frame = page.locator(".records-frame");
   const before = [await exported.boundingBox(), await frame.boundingBox()];
@@ -131,9 +199,9 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   expect(label.y + label.height).toBeLessThanOrEqual(table.y);
 });
 
-test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
+test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 768 });
-  await openRecords(page, mount, "loaded");
+  await openRecords(page, "loaded");
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const fields = page.getByRole("group", { name: "Custom dates" });
@@ -159,8 +227,8 @@ test("keeps the custom dates on their own line between the filters and the table
   await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
 });
 
-test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ mount, page }) => {
-  await mount("spreadsheets/table/Spreadsheets");
+test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ page }) => {
+  await mount(page, "spreadsheets/table/Spreadsheets");
   const pin = page.getByRole("button", { name: "Pin Onboarding list.xlsx" });
   await page.mouse.move(1, 1);
   await expect(page.getByRole("button", { name: "Unpin Department roster.xlsx" })).toHaveCSS("opacity", "1");
@@ -173,8 +241,8 @@ test("shows the pin of an unpinned spreadsheet on hover and focus only", async (
   await expect(pin).toHaveCSS("opacity", "1");
 });
 
-test("keeps a tag visible on the row under the pointer", async ({ mount, page }) => {
-  await mount("spreadsheets/table/Spreadsheets");
+test("keeps a tag visible on the row under the pointer", async ({ page }) => {
+  await mount(page, "spreadsheets/table/Spreadsheets");
   const row = page.locator('li[aria-label="Onboarding list.xlsx"]');
   await row.hover();
   const fill = (element: Element) => getComputedStyle(element).backgroundColor;
@@ -183,8 +251,8 @@ test("keeps a tag visible on the row under the pointer", async ({ mount, page })
   expect(await tag.evaluate(fill)).not.toBe(await row.evaluate(fill));
 });
 
-test("draws the line under a person's last record without a gap", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+test("draws the line under a person's last record without a gap", async ({ page }) => {
+  await openRecords(page, "loaded");
   await page.mouse.move(1, 1);
   const last = page.locator(".records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child").first();
   await expect(last).toHaveCSS("border-bottom-left-radius", "0px");

@@ -4,12 +4,11 @@ import { IconActionButton } from "./icon-action-button.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import type { ActionDescriptorWire, ActionIconKey, ActionIntent } from "../../../../models/dashboard/actions.js";
 import type { ActionTarget, DashboardActionHandler } from "./actions.js";
-import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { isToggle } from "./action-toggle-model.js";
 
 export type Pressed = { key: string; version: number } | null;
-export type Flip = { runId: string; command: string; version: number; queued: boolean; confirmed: boolean } | null;
-type Press = Readonly<{ key: string; runId: string; version: number }>;
+export type Flip = { press: Press; command: string; queued: boolean; confirmed: boolean } | null;
+type Press = Readonly<{ scope: object | undefined; key: string; runId: string; version: number }>;
 
 const ICONS: Record<ActionIconKey, ReactNode> = {
   pause: <Pause aria-hidden className={dsIcon.md} />,
@@ -45,11 +44,11 @@ function shownAction(action: ActionDescriptorWire, isFlipped: boolean): { key: s
 
 type FooterButtonProps = Readonly<{
   action: ActionDescriptorWire; target: ActionTarget; onAction: DashboardActionHandler; flipped: boolean; flip: Flip;
-  setFlip: Dispatch<SetStateAction<Flip>>; pressed: Pressed; setPressed: Dispatch<SetStateAction<Pressed>>;
+  scope: object | undefined; reason: string | undefined; setFlip: Dispatch<SetStateAction<Flip>>; pressed: Pressed; setPressed: Dispatch<SetStateAction<Pressed>>;
 }>;
 
 function settleToggle(settled: ReturnType<DashboardActionHandler>, press: Press, setFlip: Dispatch<SetStateAction<Flip>>): void {
-  const settle = (confirmed: unknown) => setFlip(now => now?.runId !== press.runId || now.version !== press.version ? now
+  const settle = (confirmed: unknown) => setFlip(now => now?.press !== press ? now
     : confirmed === true ? { ...now, confirmed: true } : null);
   if (settled === undefined) settle(false);
   else void settled.then(settle, (cause: unknown) => {
@@ -66,38 +65,40 @@ function settlePending(settled: ReturnType<DashboardActionHandler>, press: Press
 
 function holdsPress(action: ActionDescriptorWire, flipped: boolean, flip: Flip, target: ActionTarget): boolean {
   if (flipped) return true;
-  return isToggle(action) && flip !== null && !flip.confirmed && flip.runId === target.runId && action.command !== flip.command;
+  return isToggle(action) && flip !== null && !flip.confirmed && flip.press.runId === target.runId && action.command !== flip.command;
 }
 
 function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): void {
   const { action, target, onAction, setFlip, setPressed } = props;
   event.stopPropagation();
-  const row = event.currentTarget.closest<HTMLElement>('[data-demo-row-id]')?.querySelector<HTMLElement>("[data-queue-open]") ?? null;
+  const row = event.currentTarget.closest("[data-demo-row-id]");
+  const opener = row?.querySelector<HTMLButtonElement>("button[aria-pressed]:enabled");
   if (holdsPress(action, props.flipped, props.flip, target)) {
-    setFlip(now => now === null ? now : { ...now, queued: true });
+    setFlip(now => now === null || now.press !== props.flip?.press ? now : { ...now, queued: true });
+    opener?.focus({ preventScroll: true });
     return;
   }
-  const pressed = { key: action.key, runId: target.runId, version: target.expectedVersion };
+  const pressed = { scope: props.scope, key: action.key, runId: target.runId, version: target.expectedVersion };
   const toggle = isToggle(action);
-  if (toggle) setFlip({ runId: pressed.runId, command: action.key, version: pressed.version, queued: false, confirmed: false });
+  if (toggle) setFlip({ press: pressed, command: action.command, queued: false, confirmed: false });
   else if (unconfirmedCommand(action)) setPressed({ key: action.key, version: target.expectedVersion });
   const settled = onAction(action, target);
   if (toggle) settleToggle(settled, pressed, setFlip);
   else if (unconfirmedCommand(action)) settlePending(settled, pressed, setPressed);
-  if (toggle) row?.focus({ preventScroll: true });
+  if (toggle) opener?.focus({ preventScroll: true });
 }
 
 export function FooterActionButton(props: FooterButtonProps) {
-  const { action, target, flipped, pressed } = props;
+  const { action, target, flipped, pressed, reason } = props;
   const shown = shownAction(action, flipped);
-  const reason = useDashboardReadOnlyReason();
-  const disabled = action.kind === "command" && reason !== undefined;
+  const stale = isToggle(action) && action.expectedVersion !== target.expectedVersion;
+  const disabled = stale || (action.kind === "command" && reason !== undefined);
   return <IconActionButton
     pending={pressed?.key === action.key && pressed.version === target.expectedVersion}
     tone={INTENT_TONE[action.intent]}
     icon={ICONS[shown.icon ?? "external"]}
     label={shown.label}
-    title={disabled ? reason : shown.label}
+    title={disabled ? reason ?? "The action is out of date." : shown.label}
     disabled={disabled}
     onClick={event => press(event, props)}
   />;

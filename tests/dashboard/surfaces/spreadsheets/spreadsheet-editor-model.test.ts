@@ -1,7 +1,7 @@
 import { Workbook, writeXlsx } from '@shbernal/ts-xlsx';
 import { default as assert_m0,default as assert_m1,default as assert_m2,default as assert_m3 } from 'node:assert/strict';
 import { readFileSync as readFileSync_m1 } from 'node:fs';
-import { afterEach as afterEach_m2,describe as describe_m1,describe as describe_m2,it as it_m0,it as it_m1,it as it_m2,it as it_m3 } from 'vitest';
+import { afterEach as afterEach_m2,describe as describe_m1,describe,it,it as it_m0,it as it_m1,it as it_m2,it as it_m3 } from 'vitest';
 import { prepareSpreadsheetColumns as prepareSpreadsheetColumns_m2 } from '../../../../src/rules/spreadsheets/column-mapping.js';
 import { selectSpreadsheetColumns as selectSpreadsheetColumns_m2, setSpreadsheetColumnField as setSpreadsheetColumnField_m2 } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { addSpreadsheetColumn as addSpreadsheetColumn_m2, cellDisplayText as cellDisplayText_m0, editSpreadsheetCell as editSpreadsheetCell_m1, editSpreadsheetCell as editSpreadsheetCell_m2, newEditableWorkbook as newEditableWorkbook_m1, newEditableWorkbook as newEditableWorkbook_m2, readSpreadsheetField as readSpreadsheetField_m2, sortSpreadsheet as sortSpreadsheet_m1, spreadsheetCellProblem as spreadsheetCellProblem_m2, spreadsheetForeground as spreadsheetForeground_m3, updateSpreadsheetFields as updateSpreadsheetFields_m2 } from '../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
@@ -128,9 +128,19 @@ describe_m1('XLSX / CSV editor round trips', () => {
 
 const _afterEachFixture0 = resetSpreadsheetMocks_m2;
 const book = (values: readonly (readonly string[])[]): EditableWorkbook_m2 => ({ name: 'Fictional.csv', themes: [], hasFormulas: false, sheets: [{ id: 'sheet', name: 'Roster', width: values[0].length, hidden: [], rows: values.map((cells, i) => ({ id: `row-${i}`, cells: cells.map(value => ({ value })) })) }] });
-describe_m2('typed spreadsheet field contract', () => {
+describe('typed spreadsheet field contract', () => {
 afterEach_m2(_afterEachFixture0);
 
+  it('reads and writes the bound field after column reordering and a header rename', () => {
+    const sheet = newEditableWorkbook_m2().sheets[0];
+    const reordered = { ...sheet, columnBindings: sheet.columnBindings?.toReversed(),
+      rows: sheet.rows.map(row => ({ ...row, cells: row.cells.toReversed() })) };
+    const renamed = editSpreadsheetCell_m2(reordered, 'header', 0, 'Custom header');
+    const updated = updateSpreadsheetFields_m2(renamed, 'row-1', { 'roster.notes': 'Synthetic note' });
+    assert_m2.equal(updated.rows[1].cells[0].value, 'Synthetic note');
+    assert_m2.equal(updated.rows[1].cells[2].value, '');
+    assert_m2.equal(readSpreadsheetField_m2(updated, 'row-1', 'roster.notes'), 'Synthetic note');
+  });
   it_m2('reads and updates by field regardless of header text, retaining cell formatting and atomic refusal', () => {
     const source = newEditableWorkbook_m2().sheets[0];
     const edited = editSpreadsheetCell_m2(source, 'header', 1, 'Custom header');
@@ -162,7 +172,7 @@ afterEach_m2(_afterEachFixture0);
   });
 });
 
-describe_m2('editor typed-cell problems', () => {
+describe('editor typed-cell problems', () => {
 afterEach_m2(_afterEachFixture0);
 
   it_m2('names the bound field for a value import would refuse and stays silent otherwise', () => {

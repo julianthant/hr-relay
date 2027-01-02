@@ -44,7 +44,7 @@ for folder owners and the [dashboard contract](../../docs/reference/dashboard-su
   inherited props, excluding props declared by external libraries.
 - Keep JSX depth at or below 6, with the outer element at depth zero. Define components at module
   level. Keep `.tsx` value exports to components.
-- Follow the [root code-shape rules](../../AGENTS.md#code-shape) for file and function size.
+- Follow the [code shape limits](../../docs/engineering/code-quality.md#code-shape-limits) for file and function size.
   Use the [shape lint config](../../.oxlintrc.shape.json) for JSX and component exports and the
   [shape arms](../../tests/architecture/tooling/helpers/shape-arms.ts) for hook and prop budgets.
 
@@ -55,7 +55,7 @@ bundle when closure variables become object properties. Apply these rules when s
 
 - Keep a factory's mutable state in its closure. When an inner function moves to module level, pass
   the values it reads as positional parameters, up to four, and return what it changes. Above four
-  inputs, use the options object the [root code-shape rules](../../AGENTS.md#code-shape) require.
+  inputs, use the options object the [code shape limits](../../docs/engineering/code-quality.md#code-shape-limits) require.
   A shared mutable state record costs every field name at every read and write (+140 bytes on a
   three-field example).
 - Pass a value only while it stays valid. A function that reads state after an `await` takes a

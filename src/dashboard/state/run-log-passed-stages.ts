@@ -7,7 +7,7 @@ type RunPosition = Pick<RunDetailWire, "header" | "outcome" | "timeline">;
 const HISTORICAL_STEPS_KEY = /^historical-steps(?:-\d+)?$/u;
 
 const isOpen = (step: LogTimelineSubstep): boolean => step.state === "pending" || step.state === "active";
-const hasRecord = (step: LogTimelineSubstep): boolean => step.state !== "pending" || step.durationLabel !== undefined;
+export const hasRecord = (step: LogTimelineSubstep): boolean => step.state !== "pending" || step.durationLabel !== undefined;
 const recordLabel = (recorded: boolean): string => recorded ? "Partly recorded" : "Not recorded";
 
 function currentStageId(stages: readonly LogTimelineStage[], { header, timeline }: RunPosition): string | undefined {
@@ -23,19 +23,19 @@ function currentStageId(stages: readonly LogTimelineStage[], { header, timeline 
   return stages.findLast((stage, index) => index >= reached && stage.state === "active" && stage.id !== historical)?.id;
 }
 
-function passedSubstep(step: LogTimelineSubstep): LogTimelineSubstep {
+export function unrecordedSubstep(step: LogTimelineSubstep): LogTimelineSubstep {
   return isOpen(step) ? { ...step, state: "unrecorded", statusLabel: recordLabel(hasRecord(step)) } : step;
 }
 
 function passedStage(stage: LogTimelineStage): LogTimelineStage {
   return { ...stage, state: "unrecorded", statusLabel: recordLabel(stage.substeps.some(hasRecord)),
-    substeps: stage.substeps.map(passedSubstep) };
+    substeps: stage.substeps.map(unrecordedSubstep) };
 }
 
 function parkedStage(stage: LogTimelineStage, nodeId: string): LogTimelineStage {
   return { ...stage, state: "parked", substeps: stage.substeps.map((step): LogTimelineSubstep => {
     if (step.state !== "active") return step;
-    return step.id === nodeId ? { ...step, state: "parked" } : passedSubstep(step);
+    return step.id === nodeId ? { ...step, state: "parked" } : unrecordedSubstep(step);
   }) };
 }
 
