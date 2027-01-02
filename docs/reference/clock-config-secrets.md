@@ -594,7 +594,9 @@ same handle before accepting its exit status. An identity check or handle close 
 the operation.
 
 The Windows probe matches process owners from [Windows Terminal Services](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/nf-wtsapi32-wtsenumerateprocessesw)
-to process IDs and creation times. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
+to process IDs and creation times. It compiles the reader before listing processes and opens the
+owners’ handles before scanning any of their mappings. A missing creation time, an unavailable
+handle or a failed close blocks the check. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
 to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
 to compare file names with the root’s device path. It reads no process memory and requests no file
 changes. A limited query can confirm that the same process exited. An uncertain region blocks the check.

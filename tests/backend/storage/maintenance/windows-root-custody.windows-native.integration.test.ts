@@ -95,11 +95,9 @@ async function setup(resources: AsyncDisposableStack) {
   const nested = join(root, "nested");
   mkdirSync(nested, { recursive: true });
   const file = join(nested, "sample.db");
-  const database = new DatabaseSync(file);
-  try {
+  {
+    using database = new DatabaseSync(file);
     database.exec("CREATE TABLE sample(value INTEGER)");
-  } finally {
-    database.close();
   }
   const run = (step: Parameters<typeof withWindowsRootCustody>[2]) => withWindowsRootCustody(admission, root, step);
   return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
@@ -220,7 +218,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     if (mode === "timeout") assert.equal(calls.mock.calls.length, 1);
     if (mode === "alternating mappings") assert.equal(calls.mock.calls.length, 5);
   });
-  it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
+  it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same", "mapped queued same"])("checks an exited process with a %s creation time", async identity => {
     const mapped = identity.startsWith("mapped");
     const same = identity.endsWith("same");
     await using resources = new AsyncDisposableStack();
@@ -232,7 +230,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       assert.ok(args && script);
       const hooked = script.replace("public static class CommandReader {", "$&\n    public static System.Diagnostics.Process Child;")
         .replace(mapped ? identity === "mapped final same" ? "Stage = 52;" : "Stage = 51;" : "long before, after;", `$&
-            if (Child != null && Child.Id == id) {
+            if (Child != null && Child.Id ${identity === "mapped queued same" ? "!=" : "=="} id) {
                 Child.StandardInput.WriteLine("exit 0");
                 Child.StandardInput.Close();
                 if (!Child.WaitForExit(3000)) throw new TimeoutException();
@@ -240,7 +238,6 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
                 Child = null;
             }`);
       const changed = hooked.replace("foreach ($p in (Get-CimInstance", String.raw`
-Initialize-CommandReader
 $start = New-Object Diagnostics.ProcessStartInfo
 $start.FileName = "${mapped ? "C:\\Windows\\System32\\cmd.exe" : "C:\\Windows\\SysWOW64\\cmd.exe"}"
 $start.Arguments = "/d /q"
@@ -256,7 +253,9 @@ $listed = [pscustomobject]@{
 $line = [CommandReader]::Read($child.Id, $child.StartTime.ToFileTimeUtc())
 if (!$line -or !$line.Contains("/d /q") -or [CommandReader]::Failure) { exit 40 }
 [CommandReader]::Child = $child
-${mapped ? `try { if ([CommandReader]::Mapped($child.Id, $listed.CreationDate.ToFileTimeUtc(), $root)) { exit 45 } } catch { if ([CommandReader]::Failure -ne "ProcessIdentity:-1") { exit 40 }; exit ([CommandReader]::Stage) }
+${mapped ? `$starts[[uint32]$child.Id] = $listed.CreationDate.ToFileTimeUtc()
+$starts[[uint32]$PID] = [Diagnostics.Process]::GetCurrentProcess().StartTime.ToFileTimeUtc()
+try { if ([CommandReader]::Mapped(@(${identity === "mapped queued same" ? "$PID, " : ""}$child.Id), $starts, $root)) { exit 45 } } catch { if ([CommandReader]::Failure -ne "ProcessIdentity:-1") { exit 40 }; exit ([CommandReader]::Stage) }
 if ([CommandReader]::Child -or ![CommandReader]::Exited) { exit 40 }
 foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance"}`);
       assert.notEqual(changed, hooked);
