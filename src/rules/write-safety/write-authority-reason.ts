@@ -69,6 +69,10 @@ export function deriveWriteAuthorityReason(
   return WriteAuthorityReasonSchema.parse({ version: 1, code, evidence: { kind, digest } });
 }
 
+export function interruptedWriteReason(): WriteAuthorityReason {
+  return deriveWriteAuthorityReason("interrupted-write", "authority-row", "worker-exited-before-receipt");
+}
+
 export class WriteSafetyAuthorityError extends Error {
   readonly authorityReason: WriteAuthorityReason;
 

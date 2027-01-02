@@ -297,6 +297,7 @@ function authenticatedLatestPark(repositories: AuthorityRepositories, run: RunRe
     if (renewed && parks.length === 1) {
       return !history.length && verifyOriginal(repositories, { intent, event, chain, timeline, pause: pendingPause(repositories, run, queued.generation, version) });
     }
+    if (renewed && intent.authorityReason.code === "interrupted-write") return false;
     if (!renewed) {
       const edit = parkedEdit(repositories, run.envelope.runId, version, { lifecycle, continuation: queued.continuation });
       if (!edit) return false;

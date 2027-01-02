@@ -191,6 +191,7 @@ it("closes after Saved on an interrupted Submit and confirms the original attemp
   assert.equal((await h.park(false)).outcomes[0]?.state, "abandoned");
   const { intent } = parkedSaveOf(database, runId);
   assert.equal(intent.parkedCode, "unknown");
+  assert.equal(intent.authorityReason.code, "interrupted-write");
   const attempt = database.authority.writeAttempts.get(intent.currentAttemptId);
   assert.ok(attempt?.outcome.state === "parked");
   assert.equal(answerParkedSave(h, runId, "Saved").state, "applied");

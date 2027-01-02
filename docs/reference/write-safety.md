@@ -725,6 +725,8 @@ audit matches the stored command outcome and proves a refusal or conflict. A sam
 unversioned competing save transition blocks close and startup resume even when its answer
 command and audit are missing. Check again supersedes earlier answers but cannot authorize a close. If another attempting, parked or retryable save names
 the same attempt, Relay refuses to close and leaves the answered run paused at startup.
+When the original Submit was interrupted, Resume checks the crash record against the worker,
+claim generation and original parked attempt. A later interrupted check has its own recovery record.
 Manual Resume, delegated Resume and worker claims also require a current answer with one owner.
 The claim check applies even if Relay stopped before recording a shutdown pause.
 Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.

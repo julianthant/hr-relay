@@ -10,7 +10,7 @@ import { FailureRecordSchema, settledWriteState, type FailureRecord } from "../.
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
-import { deriveWriteAuthorityReason } from "../../../../rules/write-safety/write-authority-reason.js";
+import { deriveWriteAuthorityReason, interruptedWriteReason } from "../../../../rules/write-safety/write-authority-reason.js";
 import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import { RunLifecycleCommandAuditRecordSchema } from "../../../../rules/commands/commands.js";
 import { crashRecoveryReads } from "../migrations.js";
@@ -131,7 +131,7 @@ function fenceMismatch(port: Pick<RecoveryRepository, "getWriteAttempt">, intent
 function parkLostAttempt(port: Pick<RecoveryRepository, "parkAttempt">, intent: Attempting, now: string) {
   port.parkAttempt({ writeIntentId: intent.writeIntentId, generation: intent.generation, expectedVersion: intent.version,
     code: "unknown", message: crashMessage("RUN_CRASH_WRITE_UNRESOLVED"), now,
-    authorityReason: deriveWriteAuthorityReason("interrupted-write", "authority-row", "worker-exited-before-receipt") });
+    authorityReason: interruptedWriteReason() });
 }
 
 function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
