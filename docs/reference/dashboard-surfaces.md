@@ -800,7 +800,11 @@ When one read of the list fails after a good one, the rows stay with their actio
 the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
-closes the popover. An open failure appears in the panel's status region, with focus and unread state
+closes the popover. When a run opens, the dashboard requests focus on its main region.
+If the main region already has focus when the popover closes, it keeps focus.
+If the operator moves to another control such as Search before the next frame, focus stays there.
+The request leaves focus in an open dialog or menu and cannot move it into a replacement dashboard.
+An open failure appears in the panel's status region, with focus and unread state
 preserved for another attempt. Each refusal updates the same mounted status region, including repeated
 refusals with identical text. An enabled recovery notice without a destination announces a refusal.
 While a row is opening, activating it again does nothing. If Settings
@@ -825,7 +829,7 @@ without opening Settings. Clear all skips the warning while the condition is sti
 People with one displayed name count as different people when the server's `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
 Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. When only the workflow label is known, the same failure folds only within its own run. Unread failures and waits, and every notice still waiting on the operator, sit under
-Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
+Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover. Focus returns to the bell unless it has already moved elsewhere. A ping uses
 the shared toast; the bell opens the inbox.
 
 The mounted inbox reads the canonical notification snapshot and resolves targets through the typed client. Read state is persisted by the notification command owner. The search adapter reads cross-date results.

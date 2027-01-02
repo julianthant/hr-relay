@@ -124,6 +124,10 @@ function InboxModalPresence() {
   return null;
 }
 
+function keepNewerFocus(event: Event): void {
+  if (document.activeElement !== null && document.activeElement !== document.body) event.preventDefault();
+}
+
 export function NotificationsPopover({ state, view: { open, onOpenChange, show, onShow }, actions: { onReadAll, onClearAll, onClear, ...handlers }, notice = "", openError }: Readonly<{
   state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string; openError?: NotificationOpenError | undefined;
 }>) {
@@ -155,7 +159,7 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
       <IconButton variant="ghost" size="sm" className="notice-bell" label={label} title="" icon={<BellIcon unread={unread} />} />
     </PopoverTrigger></Tooltip>
     <PopoverContent title="Notifications" hideTitle side="bottom" align="start" sideOffset={8} className="notice-popover font-ui outline-none"
-      onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
+      onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }} onCloseAutoFocus={keepNewerFocus}>
       <InboxModalPresence />
       <header ref={headRef} tabIndex={-1} className={cn("notice-popover-head", dsFocus)}>
         <p className="notice-popover-title">Notifications</p>

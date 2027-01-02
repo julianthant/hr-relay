@@ -6,6 +6,7 @@ import { afterEach, it, vi } from "vitest";
 import { PRODUCT_WORKFLOW_COMPOSITION } from "../../../src/dashboard/app/workflow-sources.js";
 import { applyNotificationReads } from "../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
 import type { InboxWiring } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
+import { DASHBOARD_MAIN_REGION_ID } from "../../../src/dashboard/surfaces/settings/settings-model.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../src/models/config/settings.js";
@@ -230,6 +231,126 @@ it("cancels closed or superseded notification reads and resumes a visible run on
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
+
+function holdFrames() {
+  const schedule = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+  const pending = new Map<number, FrameRequestCallback>();
+  let holding = true, lastHandle = 0;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+    if (!holding) return schedule(callback);
+    pending.set(--lastHandle, callback);
+    return lastHandle;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(handle => {
+    if (!pending.delete(handle)) cancel(handle);
+  });
+  const drain = () => {
+    for (const [handle, callback] of pending) {
+      pending.delete(handle);
+      callback(performance.now());
+    }
+  };
+  return {
+    passNewFrames() { holding = false; },
+    drain,
+    deliver: () => act(async () => { drain(); }),
+  };
+}
+
+async function openRunWithHeldFrames(watchClose?: (frames: ReturnType<typeof holdFrames>) => () => Element | null | undefined) {
+  const { prepare, notificationId, runId, day } = notificationJourney();
+  const relay = await world.open(undefined, undefined, prepare);
+  const reads = controlledReads(relay.origin);
+  assert.equal((await relay.client.readProfileSession()).state, "active");
+  const { header } = await relay.client.runDetail(runId);
+  const detail = reads.hold(`/api/v1/runs/${runId}`);
+  await screen.mountSurface(reads.client, createElement(DashboardApp));
+  await relay.press(() => document, /^Notifications,/u);
+  await relay.press(panel, /Run failed/u);
+  await relay.waitFor(() => detail.request, "the verified run detail response");
+  const frames = holdFrames();
+  const closed = watchClose?.(frames);
+  await act(async () => {
+    detail.release.resolve();
+    await detail.decoded.promise;
+  });
+  await relay.waitFor(() => selected() === runId || undefined, "the opened run route");
+  if (closed === undefined) await relay.waitFor(() => document.activeElement?.closest('button[aria-label^="Notifications,"]'), "the closed panel's focus return to its bell");
+  else await relay.waitFor(closed, "the panel's close event after the focus frame");
+  frames.passNewFrames();
+  await relay.waitFor(() => document.querySelector('[aria-label="Selected run logs"] [aria-label="Run logs"]')
+    ?.closest('[aria-label="Selected run logs"]')?.textContent?.includes(header.title) || undefined, "the opened run's Logs");
+  await relay.waitFor(() => relay.stored.notificationStatus(notificationId) === "read" || undefined, "the acknowledged notice");
+  assert.equal(new URLSearchParams(window.location.search).get("day"), day);
+  assert.equal(panel() === null, true);
+  const main = document.getElementById(DASHBOARD_MAIN_REGION_ID);
+  assert.ok(main);
+  const acknowledgedOnce = () => {
+    assert.equal(relay.stored.notificationStatus(notificationId), "read");
+    assert.equal(reads.commands(), 1);
+    assert.equal(relay.stored.writeIntents(), 0);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+  };
+  return { relay, frames, main, acknowledgedOnce };
+}
+
+it("moves focus from the bell to the main region when an opened run's focus frame is uncontested", async () => {
+  const { relay, frames, main, acknowledgedOnce } = await openRunWithHeldFrames();
+  await frames.deliver();
+  await relay.waitFor(() => document.activeElement === main || undefined, "focus on the active main region");
+  acknowledgedOnce();
+}, 120_000);
+
+it("keeps focus on the main region when an opened run's focus frame arrives before the panel's close event", async () => {
+  const focus: { beforeFrame?: Element | null; afterFrame?: Element | null; afterClose?: Element | null } = {};
+  const { main, acknowledgedOnce } = await openRunWithHeldFrames(frames => {
+    const dialog = panel();
+    assert.ok(dialog);
+    dialog.addEventListener("focusScope.autoFocusOnUnmount", () => {
+      focus.beforeFrame = document.activeElement;
+      frames.passNewFrames();
+      frames.drain();
+      focus.afterFrame = document.activeElement;
+      queueMicrotask(() => { focus.afterClose = document.activeElement; });
+    }, { capture: true, once: true });
+    return () => focus.afterClose;
+  });
+  assert.equal(focus.beforeFrame === main, false);
+  assert.equal(focus.afterFrame === main, true);
+  assert.equal(focus.afterClose === main, true);
+  assert.equal(document.activeElement === main, true);
+  acknowledgedOnce();
+}, 120_000);
+
+it("keeps a newer keyboard focus when an opened run's focus frame arrives late", async () => {
+  const { frames, acknowledgedOnce } = await openRunWithHeldFrames();
+  const search = document.querySelector<HTMLButtonElement>('button[aria-label="Search"]');
+  assert.ok(search);
+  await act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    search.focus();
+  });
+  assert.equal(document.activeElement === search, true);
+  await frames.deliver();
+  assert.equal(document.activeElement === search, true);
+  acknowledgedOnce();
+}, 120_000);
+
+it("leaves a replacement dashboard's focus alone when the retired dashboard's focus frame arrives late", async () => {
+  const { relay, frames, main: retired, acknowledgedOnce } = await openRunWithHeldFrames();
+  await screen.dispose();
+  const replacement = controlledReads(relay.origin);
+  await screen.mountSurface(replacement.client, createElement(DashboardApp));
+  await relay.waitFor(() => document.querySelector('button[aria-label^="Notifications,"]'), "the replacement dashboard's served notices");
+  const main = await relay.waitFor(() => document.getElementById(DASHBOARD_MAIN_REGION_ID), "the replacement main region");
+  assert.equal(main === retired, false);
+  const focused = document.activeElement;
+  assert.equal(focused === main, false);
+  await frames.deliver();
+  assert.equal(document.activeElement === focused, true);
+  assert.equal(replacement.commands(), 0);
+  acknowledgedOnce();
+}, 120_000);
 
 function runNoticeComposition(base: ReturnType<typeof sampleRunNotice>) {
   function useRunInbox() {
