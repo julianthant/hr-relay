@@ -13,7 +13,7 @@ import { browseToken, retainPopulation, awaitsOpeningDay, freshPopulation, usePo
 import { systemClock } from "../../rules/time/clock.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { dashboardVisible, subscribeDashboardVisibility } from "./served-clock.js";
-import { keptActivityRanges, subscribeRunData } from "./run-data-changes.js";
+import { keptActivityRanges, subscribeRunData, trackRunDataRead } from "./run-data-changes.js";
 import { SettingsReadSuperseded, type SettingsRead } from "./settings-read-model.js";
 export type { ActivityClient } from "./activity-periods.js";
 
@@ -53,7 +53,8 @@ function useActivityRange(client: ActivityClient | undefined, range: Slot, openi
     queueMicrotask(() => {
       if (!current()) return;
       const readAt = systemClock.monotonicMs();
-      void resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal), "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(next => {
+      void trackRunDataRead(activeClient, request, resource.read(signal => activeClient.activityPopulation(request.from, request.to, signal),
+        "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }), ({ report }) => report).then(next => {
         if (!current()) return;
         keptActivityRanges.keep(activeClient, owner, rangeKey, { value: { selection: next, revision, reset, readVersion: version, readAt,
           lifetimeMs: (Date.parse(next.snapshot.expiresAt) - Date.parse(next.snapshot.generatedAt)) / 2 }, at: version });
