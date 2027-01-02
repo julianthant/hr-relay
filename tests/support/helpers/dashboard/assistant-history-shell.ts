@@ -7,6 +7,7 @@ import type { DashboardCommandBinding } from "../../../../src/dashboard/app/dash
 import { createDashboardClient, createRowStore } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
+import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
@@ -48,6 +49,7 @@ async function settleShell(): Promise<void> {
 }
 
 type ShellOptions = Readonly<{
+  sample?: boolean;
   answerSend?: boolean;
   answeredOther?: boolean;
   title?: string;
@@ -133,7 +135,8 @@ export async function shell(openAtOnce: boolean, commands?: DashboardCommandBind
   if (options) await account.signIn({ usePlan: true });
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, options
     ? createElement(ChatGptAccountContext.Provider, { value: { ...account, mode: "live" } }, shellNode) : shellNode));
-  await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
+  const dashboard = createElement(DashboardClientProvider, { client, children });
+  await act(async () => root.render(options?.sample ? createElement(DashboardAccessContext.Provider, { value: "sample" }, dashboard) : dashboard));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
   opened.resolve();
   await settleShell();

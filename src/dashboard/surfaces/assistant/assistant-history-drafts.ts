@@ -103,7 +103,7 @@ export function saveDraft(store: HistoryStore, id: string, draft: string, compos
     return;
   }
   const { promise: drain, resolve, reject } = Promise.withResolvers<boolean>();
-  const previous = saving?.previous ?? store.shownEdits.get(id)?.detail ?? conversation;
+  const previous = saving?.previous ?? store.reconciled.get(id) ?? store.shownEdits.get(id)?.detail ?? conversation;
   const entry: DraftEntry = { previous: { draft: previous.draft, composer: previous.composer }, latest, next: latest, state: 'saving', drain };
   if (saving?.attempted !== undefined) entry.attempted = saving.attempted;
   drafts.set(id, entry);

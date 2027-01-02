@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell, typeDraft } from "../../../support/helpers/dashboard/assistant-history-shell.js";
@@ -41,10 +41,14 @@ it.each([
   } finally { await view.close(); }
 });
 
-async function switchChats(whileAway?: () => Promise<void>): Promise<void> {
+async function switchAway(): Promise<void> {
   await click(history);
   await click(".hub-chat-open:not([aria-current])");
   expect(document.querySelector(".hub-chat-title")?.textContent).toBe("Other chat");
+}
+
+async function switchChats(whileAway?: () => Promise<void>): Promise<void> {
+  await switchAway();
   await whileAway?.();
   await click(history);
   await click(".hub-chat-open:not([aria-current])");
@@ -82,6 +86,105 @@ it.each(["empty", "locally saved"] as const)("shows the peer composer on returni
     expect(writes.slice(start)).toEqual([{ operation: "draft", conversationId: CHAT, previous: saved, ...next }]);
     expect(await client.assistantConversation(CHAT)).toMatchObject(next);
   } finally { await view.close(); }
+});
+
+it.each(["empty", "locally saved"] as const)("refuses a newer detail on return to a previously %s chat until the operator retries", async initial => {
+  const view = await shell(true, undefined, undefined, {});
+  const { client, writes } = view.server, peer = view.connect();
+  const release = Promise.withResolvers<void>();
+  const list = client.assistantHistory.bind(client), detail = client.assistantConversation.bind(client);
+  const summary = vi.spyOn(client, "assistantHistory"), transcript = vi.spyOn(client, "assistantConversation");
+  try {
+    const local = { draft: "Local text", composer: "Local text" };
+    if (initial === "locally saved") await typeDraft(local.composer);
+    await switchAway();
+    await click(history);
+    const start = writes.length;
+    const listed = Promise.withResolvers<Awaited<ReturnType<typeof list>>>();
+    summary.mockImplementationOnce(async signal => {
+      const snapshot = await list(signal);
+      listed.resolve(snapshot);
+      return snapshot;
+    });
+    transcript.mockImplementationOnce(async (id, signal) => {
+      await release.promise;
+      return detail(id, signal);
+    });
+    await click(".hub-chat-open:not([aria-current])");
+    const row = (await listed.promise).chats.find(chat => chat.id === CHAT);
+    assert.ok(row);
+    const rename = { operation: "rename", conversationId: CHAT, title: "Peer title",
+      expectedRevision: row.revision, expectedEditToken: row.editToken } as const;
+    const saved = { draft: "Peer draft", composer: "Peer composer" };
+    const draft = { operation: "draft", conversationId: CHAT, ...saved,
+      ...(initial === "locally saved" ? { previous: local } : {}) } as const;
+    expect(await peer.assistantHistoryWrite?.(rename)).toMatchObject({ state: "saved" });
+    expect(await peer.assistantHistoryWrite?.(draft)).toMatchObject({ state: "saved" });
+    await act(async () => release.resolve());
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+    expect(document.querySelector(".hub-chat-open[aria-current]")?.textContent).toContain("Other chat");
+    expect(writes.slice(start)).toEqual([{ operation: "select", conversationId: CHAT, expectedRevision: row.revision - 1 }, rename, draft]);
+    expect(await detail(CHAT)).toMatchObject({ ...saved, title: "Peer title", revision: row.revision + 1 });
+    await click(".hub-chat-open:not([aria-current])");
+    expect(document.querySelector(".hub-chat-title")?.textContent).toBe("Peer title");
+    const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    assert.ok(field !== null);
+    expect(field.value).toBe(saved.composer);
+    expect(writes.slice(start + 3)).toEqual([{ operation: "select", conversationId: CHAT, expectedRevision: row.revision + 1 }]);
+    await click(history);
+    await click('[aria-label="Delete chat Peer title"]');
+    assert.ok(document.querySelector('[role="dialog"]') === null);
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+    expect(writes.slice(start + 4)).toEqual([]);
+  } finally {
+    release.resolve();
+    summary.mockRestore();
+    transcript.mockRestore();
+    await view.close();
+  }
+});
+
+it("keeps the sample composer disabled across chat switches without writing", async () => {
+  const view = await shell(true, undefined, undefined, { sample: true });
+  try {
+    const start = view.server.writes.length;
+    const field = () => document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    expect(field()?.disabled).toBe(true);
+    await switchChats(async () => { expect(field()?.disabled).toBe(true); });
+    expect(field()?.disabled).toBe(true);
+    expect(view.server.writes.slice(start)).toEqual([]);
+  } finally { await view.close(); }
+});
+
+it("keeps newer local typing on return while a draft receipt is held", async () => {
+  const hold = Promise.withResolvers<void>();
+  const view = await shell(true, undefined, undefined, {
+    draft: async (input, write) => {
+      const receipt = await write();
+      if (input.composer === "First") await hold.promise;
+      return receipt;
+    },
+  });
+  const { client, writes } = view.server;
+  try {
+    const first = { draft: "First", composer: "First" }, next = { draft: "Later", composer: "Later" };
+    await typeDraft(first.composer);
+    await typeDraft(next.composer);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(first);
+    const start = writes.length;
+    await switchChats();
+    const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    assert.ok(field !== null);
+    expect(field.value).toBe(next.composer);
+    expect(writes.slice(start)).toMatchObject([{ operation: "select", conversationId: OTHER }, { operation: "select", conversationId: CHAT }]);
+    await act(async () => hold.resolve());
+    expect(writes.slice(start + 2)).toEqual([{ operation: "draft", conversationId: CHAT, previous: first, ...next }]);
+    expect(await client.assistantConversation(CHAT)).toMatchObject(next);
+    expect(field.value).toBe(next.composer);
+  } finally {
+    hold.resolve();
+    await view.close();
+  }
 });
 
 it.each(["Rename", "Delete"] as const)("opens %s on the first click after switching away and back", async action => {

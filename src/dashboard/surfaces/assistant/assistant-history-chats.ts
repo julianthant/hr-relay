@@ -52,6 +52,18 @@ async function saveSelection(store: HistoryStore, unverified: Set<string>, id: s
   return saved.revision;
 }
 
+function selectionRow(store: HistoryStore, id: string, saved: number, { conversation, list, reported }: Awaited<ReturnType<typeof readBack>>) {
+  const latest = store.reported !== reported ? store.reported : list;
+  const needed = Math.max(saved, listedRevision(store.view, id) ?? Infinity);
+  const stillSelected = list.selectedId === id && latest.selectedId === id;
+  const row = latest.chats.find(chat => chat.id === id);
+  if (conversation.id !== id || conversation.revision < needed || store.readOnlyReason === undefined && !stillSelected
+    || !matchesSummary(row, conversation) || latest !== list && !matchesSummary(list.chats.find(chat => chat.id === id), conversation)) {
+    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  }
+  return { row, newerReport: latest !== list };
+}
+
 async function selectChat(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<void> {
   const returning = store.view.selectedId !== id && store.conversations.has(id);
   const draft = store.drafts.get(id);
@@ -59,22 +71,15 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   const writable = store.readOnlyReason === undefined;
   if (!writable && listedRevision(store.view, id) === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
   const saved = writable ? await inTurn(store, () => saveSelection(store, unverified, id, signal), 'selections') : 0;
-  const { conversation, list, reported, started } = await readBack(store, id, signal);
+  const snapshot = await readBack(store, id, signal);
   signal.throwIfAborted();
-  const newerReport = store.reported !== reported;
-  const latest = newerReport ? store.reported : list;
-  const needed = Math.max(saved, listedRevision(list, id) ?? Infinity, listedRevision(store.view, id) ?? Infinity, listedRevision(latest, id) ?? Infinity);
-  const stillSelected = list.selectedId === id && latest.selectedId === id;
-  if (conversation.id !== id || conversation.revision < needed || writable && !stillSelected) {
-    throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  }
+  const { conversation, list, started } = snapshot;
+  const { row, newerReport } = selectionRow(store, id, saved, snapshot);
   if (!observe(store, conversation, started)) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
-  const row = latest.chats.find(chat => chat.id === id);
-  const matched = matchesSummary(row, conversation);
-  if (returning && matched && draft === store.drafts.get(id) && conflict === draft?.conflict) {
+  if (returning && draft === store.drafts.get(id) && conflict === draft?.conflict) {
     restoreSelection(store, draft, conversation);
   }
-  const chats = matched ? store.view.chats.map(chat => chat.id === id ? row : chat) : store.view.chats;
+  const chats = store.view.chats.map(chat => chat.id === id ? row : chat);
   store.view = { ...store.view, chats, selectedId: id };
   unverified.delete(id);
   if (store.conversations.get(id) === conversation) rememberDetail(store, row, conversation, { started, selected: true });

@@ -940,7 +940,8 @@ Clearing the box after confirmation leaves the controller prompt intact.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript
-loads. The transcript must include the saved revision and be as new as the chat's list entry.
+loads. The transcript must include the saved revision. Its title and revision must match the
+selection list and any newer list reported during the read.
 Otherwise History keeps the prior chat with the reason, and the chat can be chosen again.
 The read-only dashboard checks the list entry and skips saving the choice and checking the server's selection.
 In both modes, History stays open if the chat or its message queue is older than the copy in the window.
@@ -979,7 +980,8 @@ A matching attempted pair confirms the save. Newer typing stays local. If both v
 switching away and back loads the reviewed peer text only while both text fields still match.
 A delayed reply uses the current cached draft and composer. When the operator returns to a chat
 with no pending or failed save, Relay restores the composer from the matching History read.
-The next save checks both saved text fields. Reselecting a chat checks the entire displayed
+The next save checks both restored text fields, even on the first edit in this window.
+Rename and Delete still use the displayed chat evidence. Reselecting a chat checks the entire displayed
 transcript and queue, including any reviewed local reply.
 A change to the saved draft, composer or waiting messages can invalidate the token at the same
 conversation revision. If opening or submitting an edit finds stale evidence, confirmation stays
