@@ -4,6 +4,7 @@ import { refusePayPathOperations } from "./paypath-fake.js";
 import { UcpathTransactionFindingsSchema } from "../../../../models/ui/ucpath-transaction-findings.js";
 import type { UcpathTransactionFindings } from "../../../../models/ui/ucpath-transaction-findings.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { deterministicContactOperations } from "./contact-fake.js";
 import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
 import type { Eid } from "../../../../rules/identity/ids.js";
@@ -22,12 +23,10 @@ import {
   UCPATH_SS_SMART_HR_DISPLAYED_NAME,
   UcpathCommitRefusedError,
   UcpathEmplIdNotRecognizedError,
-  UcpathPendingSweepStagingSchema,
   UcpathTerminationStagingSchema,
   UcpathTransactionScanSchema,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type {
-  UcpathPendingSweepStaging,
   UcpathSsSmartHrSettlementDiagnostic,
   UcpathTerminationEmploymentRecordObservation,
   UcpathTerminationStaging,
@@ -35,7 +34,7 @@ import type {
   UcpathTransactionRow,
   UcpathTransactionScan,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import { worldCommit, worldSweep } from "./smart-hr-world-writes.js";
+import { worldCommit } from "./smart-hr-world-writes.js";
 
 function refuse(half: string, operation: string): never {
   throw new Error(
@@ -79,8 +78,6 @@ export interface DeterministicSmartHrOptions {
 
   readonly staging?: UcpathTerminationStaging;
 
-  readonly sweepStaging?: UcpathPendingSweepStaging;
-
   readonly displayedName?: string;
 
   readonly commitPerformed?: boolean;
@@ -104,6 +101,9 @@ function fixtureBase(half: string, fixture: { readonly findings?: UcpathTransact
       if (result.emplId !== input.emplId) throw new Error("the findings fixture belongs to another subject");
       return result;
     },
+    async stagePendingTerminationSweep(): Promise<never> {
+      throw new Error(ERROR_CATALOG.PENDING_TERMINATIONS.text);
+    },
     async waitFor(stateId) {
       return PageStateProofSchema.parse({ system: "ucpath", stateId, matched: true });
     },
@@ -117,7 +117,7 @@ function fixtureBase(half: string, fixture: { readonly findings?: UcpathTransact
 }
 
 function fixtureReads(options: DeterministicSmartHrOptions, half: string):
-  Pick<UcpathStoreDriver, "scanTerminationTransactions" | "stageTermination" | "stagePendingTerminationSweep"> {
+  Pick<UcpathStoreDriver, "scanTerminationTransactions" | "stageTermination"> {
   return {
     async scanTerminationTransactions(input: Readonly<{ emplId: Eid; transactionId?: string }>) {
       if (options.scanThrows !== undefined) throw new Error(options.scanThrows);
@@ -146,14 +146,6 @@ function fixtureReads(options: DeterministicSmartHrOptions, half: string):
       }
       return parsed;
     },
-    async stagePendingTerminationSweep(input) {
-      if (options.sweepStaging === undefined) refuse(half, "stagePendingTerminationSweep");
-      const parsed = UcpathPendingSweepStagingSchema.parse(options.sweepStaging);
-      if (parsed.emplId !== input.emplId) {
-        throw new Error(`${half} holds a sweep staging for ${directIdentifierDisplay(parsed.emplId)}, not ${directIdentifierDisplay(input.emplId)}`);
-      }
-      return parsed;
-    },
   };
 }
 
@@ -162,8 +154,8 @@ function fixtureCommit(options: DeterministicSmartHrOptions, half: string):
   return {
     async commit(id, capability: MutationCapability): Promise<UiActionProof> {
       assertMintedMutationCapability(capability);
-      if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON
-        && id !== UCPATH_SMART_HR_DELETE_SELECTED_BUTTON) {
+      if (id === UCPATH_SMART_HR_DELETE_SELECTED_BUTTON) throw new Error(ERROR_CATALOG.PENDING_TERMINATIONS.text);
+      if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON) {
         throw new Error(`${half} has no commit element ${String(id)}`);
       }
       if (options.commitPerformed === false) {
@@ -225,6 +217,7 @@ export interface UcpathSmartHrFakeWorld {
   displayedName: string;
 
   displayedNameAfterStage?: string;
+  effectivePosition: string;
 
   rows: UcpathTransactionRow[];
   employmentRecords: UcpathTerminationEmploymentRecordObservation[];
@@ -244,8 +237,6 @@ export interface UcpathSmartHrFakeWorld {
   nextTransactionId: string;
 
   staged?: UcpathTerminationTarget;
-
-  stagedSweepTransactionIds?: string[];
 }
 
 const DEFAULT_FIXTURE_RECEIPT = "T009000001";
@@ -266,6 +257,7 @@ export function createUcpathSmartHrFakeWorld(input: Readonly<{
     rows: input.rows === undefined ? [] : [...input.rows],
     employmentRecords: input.employmentRecords === undefined ? [] : [...input.employmentRecords],
     employmentRecordsReadable: true,
+    effectivePosition: "40012345",
     events: [],
     commitPerformed: true,
     nextTransactionId: input.nextTransactionId === undefined
@@ -357,7 +349,6 @@ export function createDeterministicUcpathSmartHrWorldDriver(
         observedAt: observedAt(),
       });
     },
-    ...worldSweep(world, half, observedAt),
     ...worldCommit(world, half),
     ...worldNavigation(world, half),
   };

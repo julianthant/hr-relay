@@ -242,8 +242,8 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
     options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
-      const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
-      return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
+      const needsNotes = notes !== undefined && (descriptor.id === "person-lookup" || descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction"));
+      return { ...(!needsNotes ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
       idFactory: { next: () => randomUUID() }, adapters: { "ocr.extract": provider, ...(options.checks === undefined ? {} : { "workbooks.library": createWorkbookLibraryAdapter({ repository: database.authority.workbooks, runId: run.envelope.runId, clock,
         references: { runId: run.envelope.runId, write: () => { throw new Error("the reference check must not write a reference"); }, readFields: command => runWorkbooks.readReferenceFields(run, command) } }) }),
         "ocr.approved-snapshot": createOcrApprovedSnapshotAdapter({clock,

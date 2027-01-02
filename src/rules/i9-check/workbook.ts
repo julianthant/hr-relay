@@ -1,6 +1,8 @@
+import { I9_ID_MISMATCH } from "./retention.js";
 import type { I9CheckRow } from "../../models/workflows/i9-check/check.js";
 import { I9CheckRowsSchema } from "../../models/workflows/i9-check/check.js";
 import { WorkbookTableSchema } from "../../models/processing/workbooks/read-result.js";
+import { EID_PATTERN } from "../identity/ids.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 
 export function i9CheckWorkbookTable(rows: readonly I9CheckRow[]) {
@@ -8,7 +10,10 @@ export function i9CheckWorkbookTable(rows: readonly I9CheckRow[]) {
     "Employee Name", "PPS EID", "UCPATH Employee ID", "Hire Date (from I-9)", "Separation Date",
     "Found in UCPath?", "Action", "Reviewer Name", "Notes",
   ], rows: rows.map(row => ({ id: row.recordId, values: [row.employeeName, row.ppsEid, row.ucpathEmplId,
-    row.hireDate, row.separationDate, row.foundInUcpath, row.action, row.reviewerName, row.notes] })) });
+    row.hireDate, row.separationDate,
+    row.foundInUcpath === I9_ID_MISMATCH.foundInUcpath && row.notes === I9_ID_MISMATCH.notes ? I9_ID_MISMATCH.label : row.foundInUcpath,
+    row.foundInUcpath === "Yes" && EID_PATTERN.test(row.ucpathEmplId) ? row.action : "",
+    row.reviewerName, row.notes] })) });
 }
 
 export function i9CheckTrackerTable(records: readonly Readonly<{ payload: unknown; projectedAt: string }>[]) {

@@ -64,6 +64,7 @@ export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORD
 
 export const manualFinish = (taskId: string, reviewSavedHire = false): string => {
   const system = savedRecordSystem(taskId), saved = PARKED_WRITE_RECORDS[taskId];
+  if (system === "I-9") return "Check I-9. Finish this onboarding by hand.";
   if (saved?.byHand === undefined) return `Check and finish it in ${system}. Relay cannot save this record again.`;
   return reviewSavedHire ? "File by hand only if this is a different hire and no earlier save is still open."
     : `${saved.byHand} If they match, file only a missing hire.`;

@@ -2,12 +2,44 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import type { LogAppendResult } from "../../../../src/backend/storage/events/log-mutations.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
+import { openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
 import { doctorAuthorityStorage } from "../../../../src/backend/storage/sqlite/index.js";
-import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import type { TimelineEventRecord } from "../../../../src/models/events/timeline.js";
+import { type RunRecord, RunRecordSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import {
   AFTER_NOW, CLOCK, admissionFor, backupDirectory, createImportedTimelineFixtureWriter, emitQueuedSpan, openDatabase, testRoot,
 } from "./storage-recovery-fixtures.js";
+
+function captureQueuedRoot(database: ReturnType<typeof openDatabase>, run: RunRecord) {
+  const captured = captureLogs(database);
+  try {
+    database.withAuthorityTransaction(({ runs, timelineEvents }) => {
+      assert.equal(runs.enqueue(run).state, "inserted");
+      const event = runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" });
+      createTimelineEmitter({ repository: timelineEvents, clock: CLOCK }).emit(event);
+      assert.equal(captured.mutations.length, 0);
+    });
+    assert.equal(captured.mutations.length, 1);
+    const [mutation] = captured.mutations;
+    assert.ok(mutation?.kind === "append");
+    const { payload } = mutation.record;
+    assert.ok(payload.kind === "span" && payload.event.t === "run.queued");
+    assert.equal(payload.event.attempt, run.envelope.attempt);
+    assert.equal(payload.event.ts, QUEUED_RUN.envelope.enqueuedAt);
+    assert.equal(mutation.record.recordedAt, QUEUED_RUN.envelope.enqueuedAt);
+    return mutation;
+  } finally {
+    captured.unbind();
+  }
+}
 
 describe("fail-closed degraded boot and read-only doctor", () => {
   it("refuses a missing span corpus when exact authority proves runs already exist", async () => {
@@ -287,6 +319,148 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     if (problem?.state !== "malformed") throw new Error("expected out-of-order malformed diagnosis");
     assert.equal(problem.table, "span_stream");
     assert.match(problem.summary, /item attempt 1 did not strictly increase after 2/);
+  });
+
+  it.each([
+    { delivery: "only attempt two", gap: true },
+    { delivery: "both attempts in order", gap: false },
+  ])("reconciles same-item queued roots after delivery of $delivery", async ({ gap }) => {
+    const root = await testRoot();
+    const authorityPath = join(root, "state.db");
+    const admission = admissionFor(root);
+    const database = openDatabase(authorityPath);
+    const first = RunRecordSchema.parse(QUEUED_RUN);
+    const second = RunRecordSchema.parse({
+      ...first,
+      envelope: {
+        ...first.envelope,
+        runId: "99999999-0009-4000-8000-999900000099",
+        traceId: "pl-170002-9999",
+        attempt: 2,
+        enqueuedAt: AFTER_NOW,
+      },
+      createdAt: AFTER_NOW,
+      updatedAt: AFTER_NOW,
+    });
+    const readLog = () => {
+      const reader = openTimelineLogReader(root, admission.profileBinding, 100);
+      try {
+        return readTimelineRecords(reader);
+      } finally {
+        reader.close();
+      }
+    };
+    const logs = openLogDatabases(authorityPath, root);
+    let captured: ReturnType<typeof captureLogs>;
+    try {
+      logs.reconcile(true);
+      assert.deepEqual(readLog(), { records: [], cursor: 0 });
+      captured = captureLogs(database);
+      try {
+        for (const run of [first, second]) {
+          database.withAuthorityTransaction(repositories => {
+            assert.equal(repositories.runs.enqueue(run).state, "inserted");
+            createTimelineEmitter({ repository: repositories.timelineEvents, clock: CLOCK })
+              .emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
+          });
+          assert.equal(captured.mutations.length, run.envelope.attempt);
+        }
+      } finally {
+        captured.unbind();
+      }
+      assert.deepEqual(logs.apply(gap ? captured.mutations.slice(1) : captured.mutations).results,
+        gap ? ["inserted"] : ["inserted", "inserted"]);
+    } finally {
+      logs.close();
+    }
+    const [one, two] = captured.mutations;
+    assert.ok(one?.kind === "append" && two?.kind === "append");
+    assert.notEqual(one.record.eventId, two.record.eventId);
+    const authority = readTimelineRecords(database.authority.timelineEvents);
+    assert.deepEqual(authority, { cursor: 2, records: [{ ...one.record, cursor: 1 }, { ...two.record, cursor: 2 }] });
+    const delivered = { ...two.record, cursor: 1 };
+    assert.deepEqual(readLog(), gap ? { cursor: 1, records: [delivered] } : authority);
+
+    const issue = "run.queued item attempt 1 did not strictly increase after 2";
+    const expectedLog = gap ? { cursor: 2, records: [delivered, { ...one.record, cursor: 2 }] } : authority;
+    for (let boot = 0; boot < 2; boot++) {
+      const restarted = openLogDatabases(authorityPath, root);
+      try {
+        restarted.reconcile(true);
+      } finally {
+        restarted.close();
+      }
+      assert.deepEqual(readTimelineRecords(database.authority.timelineEvents), authority);
+      assert.deepEqual(readLog(), expectedLog);
+    }
+    const queuedRoot = ({ payload }: TimelineEventRecord) => {
+      assert.ok(payload.kind === "span" && payload.event.t === "run.queued");
+      return [payload.event.runId, payload.event.attempt];
+    };
+    const roots = [[first.envelope.runId, 1], [second.envelope.runId, 2]];
+    assert.deepEqual(authority.records.map(queuedRoot), roots);
+    assert.deepEqual(readLog().records.map(queuedRoot), gap ? [roots[1], roots[0]] : roots);
+    const options = {
+      stateRootTrustAnchor: root, stateRoot: root, authorityPath, backupDirectory: backupDirectory(root), busyTimeoutMs: 100,
+    };
+    const readiness = await doctorAuthorityStorage(admission, options, CLOCK, undefined, undefined, true);
+    assert.deepEqual(readiness.spanAuthority, { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
+    const report = await doctorAuthorityStorage(admission, options, CLOCK);
+    assert.deepEqual(report.spanAuthority, gap ? {
+      state: "degraded", streamRunCount: 2, liveRunCount: 1, deleted: [],
+      problems: [{ state: "malformed", runId: first.envelope.runId, table: "span_stream", summary: issue }],
+    } : { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
+  });
+
+  it.each(["delayed", "omitted"] as const)("tracks independent publishers with attempt one %s before replay", async delivery => {
+    const root = await testRoot();
+    const statePath = join(root, "state.db");
+    const first = openDatabase(statePath);
+    const second = openDatabase(statePath);
+    const retry = RunRecordSchema.parse({
+      ...QUEUED_RUN,
+      envelope: { ...QUEUED_RUN.envelope, runId: "99999999-0009-4000-8000-999900000099", traceId: "pl-170002-9999", attempt: 2 },
+    });
+    const faults: Error[] = [];
+    const writer = startLogWriter({ statePath, root, onFault: error => faults.push(error) });
+    try {
+      await writer.ready;
+      const reader = openTimelineLogReader(root, admissionFor(root).profileBinding, 100);
+      try {
+        const one = captureQueuedRoot(first, RunRecordSchema.parse(QUEUED_RUN));
+        const two = captureQueuedRoot(second, retry);
+        assert.notEqual(one.record.eventId, two.record.eventId);
+        const authority = { cursor: 2, records: [{ ...one.record, cursor: 1 }, { ...two.record, cursor: 2 }] };
+        assert.deepEqual(readTimelineRecords(first.authority.timelineEvents), authority);
+        assert.deepEqual(readTimelineRecords(reader), { cursor: 0, records: [] });
+
+        const receipts: [string, LogAppendResult | undefined, Error | undefined][] = [];
+        const deliver = async (mutation: typeof one) => {
+          writer.publish(mutation, (error, result) => receipts.push([mutation.record.eventId, result, error]));
+          await writer.flush();
+        };
+        await deliver(two);
+        const secondOnly = { cursor: 1, records: [{ ...two.record, cursor: 1 }] };
+        assert.deepEqual(receipts, [[two.record.eventId, "inserted", undefined]]);
+        assert.deepEqual(readTimelineRecords(reader), secondOnly);
+        const inverted = { cursor: 2, records: [...secondOnly.records, { ...one.record, cursor: 2 }] };
+        if (delivery === "delayed") await deliver(one);
+        const expected = delivery === "delayed"
+          ? [[two.record.eventId, "inserted", undefined], [one.record.eventId, "inserted", undefined]]
+          : [[two.record.eventId, "inserted", undefined]];
+        assert.deepEqual(receipts, expected);
+        assert.deepEqual(readTimelineRecords(reader), delivery === "delayed" ? inverted : secondOnly);
+        await writer.reconcile();
+        assert.deepEqual(readTimelineRecords(reader), inverted);
+        assert.deepEqual(receipts, expected);
+        assert.deepEqual(readTimelineRecords(second.authority.timelineEvents), authority);
+      } finally {
+        reader.close();
+      }
+    } finally {
+      await writer.close();
+    }
+    assert.deepEqual(faults, []);
   });
 
   it("accepts a native requeue retaining the immutable run attempt", async () => {

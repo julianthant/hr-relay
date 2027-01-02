@@ -1,8 +1,8 @@
+import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { hasHeldWriteRecheckEvidence, launchHeld, queuedWriteRecheck } from "./held-write-recheck.js";
 import type { RunRecordServiceDependencies } from "./run-record-service.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { delegationGroupForChild } from "../../storage/sqlite/delegation-authority.js";
 import { finishedEmergencyContactFilingClaim } from "../../storage/sqlite/emergency-contact-filing-retry.js";
@@ -30,7 +30,7 @@ function assertDispatchDefinition(parent: RunRecord, child: RunRecord,
 function assertDispatchEdge(node: Extract<ReturnType<typeof descriptorRuntimeNodes>[number], { kind: "child-run" }>, target: AnyWorkflowDescriptor,
   { manifest, invocation }: { manifest: ReturnType<typeof delegationGroupForChild>["manifest"]; invocation: ReturnType<typeof delegationGroupForChild>["group"]["invocation"] }) {
   if (node.target.id !== target.id || node.edgeId !== manifest.edgeId || node.cardinality !== manifest.cardinality
-    || node.join !== manifest.join || canonicalJsonStringify(node.policy) !== canonicalJsonStringify(manifest.policy)
+    || !admittedJoinMatches(node, manifest)
     || deriveSchemaHash(node.target.input, "input") !== invocation.target.inputSchemaHash
     || deriveSchemaHash(node.target.result, "output") !== invocation.target.resultSchemaHash) throw new Error("delegation-dispatch-definition-mismatch");
 }

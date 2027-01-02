@@ -281,6 +281,8 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
     { protectRead: settlement !== "settled", useStatusIndex: settlement === "unresolved" && taskId !== undefined }),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", [RunIdSchema.parse(runId)]),
     listOwned: (runId: string) => listWriteIntents(connection, "run_id = ?", [RunIdSchema.parse(runId)]),
+    listOpenByRun: (runId: string) => listWriteIntents(connection, "(run_id = ? AND status IN ('attempting', 'parked', 'retryable')) OR "
+      + "(json_extract(payload_json, '$.runId') = ? AND run_id IS NOT ?)", [RunIdSchema.parse(runId), runId, runId], { protectRead: true }),
     listForShutdown: () => listWriteIntents(connection, "status IN ('attempting', 'parked', 'retryable')", [], { protectRead: true }),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),

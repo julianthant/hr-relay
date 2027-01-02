@@ -9,7 +9,7 @@ import { clickWithMutationCapability } from "../../browser-shared/mutation-click
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { textOf } from "./transaction-findings-operation.js";
-import { UCPATH_HIRE_UI as ui } from "./hire-ui-registry.js";
+import { requireSearchCriteria, UCPATH_HIRE_UI as ui } from "./hire-ui-registry.js";
 import { hireProofForTarget, ucpathHireVerdict } from "../../../../rules/ucpath/hire-verdict.js";
 
 const BOUND_MS = 30_000;
@@ -107,13 +107,14 @@ async function readHireList(controls: HireControls, requireInKey: (name: string)
 async function searchHireIdentity({ page, assertCurrent, requireApp }: HireControls,
   input: UcpathHireIdentity) {
   assertCurrent(); await page.goto(ui.searchUrl, { waitUntil: "domcontentloaded", timeout: BOUND_MS }); requireApp("search");
-  for (const filter of [...ui.searchFilters(page), ui.searchName(page)]) if ((await filter.inputValue()).trim() !== "") throw new Error("ucpath-hire-search-filter-not-cleared");
-  if (normalize(await ui.nameOperator(page).locator("option:checked").innerText()) !== "begins with" || await ui.caseSensitive(page).isChecked()) throw new Error("ucpath-hire-search-operator-refused");
+  await requireSearchCriteria(page, "", "");
+  if (normalize(await ui.nameOperator(page).locator("option:checked").innerText()) !== "begins with") throw new Error("ucpath-hire-search-operator-refused");
   const searchName = `${input.employee.firstName} ${input.employee.lastName}`;
   const requireInKey = (name: string) => { if (!normalize(name).startsWith(normalize(searchName))) throw new Error("ucpath-hire-search-result-outside-key"); };
   await ui.searchName(page).fill(searchName, { timeout: BOUND_MS });
   if (await ui.searchName(page).inputValue() !== searchName) throw new Error("ucpath-hire-search-key-mismatch");
   if (await ui.rows(page).count() !== 0 || await ui.transactionId(page).count() !== 0 || await ui.empty(page).count() !== 0) throw new Error("ucpath-hire-stale-search-markers");
+  await requireSearchCriteria(page, "", searchName);
   await ui.search(page).click({ timeout: BOUND_MS });
   await Promise.race([ui.rows(page).first().waitFor({ state: "visible", timeout: BOUND_MS }),
     ui.transactionId(page).waitFor({ state: "visible", timeout: BOUND_MS }), ui.empty(page).waitFor({ state: "visible", timeout: BOUND_MS })]);

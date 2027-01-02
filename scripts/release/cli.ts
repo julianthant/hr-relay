@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { githubRelease } from "./github.js";
 import { checkPersonLookupCanaryUnderReleaseLock } from "./lookup-canary.js";
 import { productionRelease } from "./production.js";
-import { runRelease } from "./release.js";
+import { releaseFailureLine, runRelease } from "./release.js";
 import { verifyToolingTree } from "./tooling-tree.js";
 
 function runPromotionCommand(program: string, args: string[]): string {
@@ -48,6 +48,6 @@ try {
     await production.close();
   }
 } catch (error) {
-  process.stderr.write(`Release stopped. ${error instanceof Error ? error.message : String(error)}\n`);
+  process.stderr.write(releaseFailureLine(error));
   process.exitCode = 1;
 }

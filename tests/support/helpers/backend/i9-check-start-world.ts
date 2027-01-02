@@ -1,5 +1,9 @@
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { i9CheckWorkflow } from "../../../../src/workflows/i9-check/workflow.js";
+import { i9CheckStartWorkflow } from "../../../../src/workflows/i9-check-start/workflow.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { i9CheckStartModule } from "../registered-workflows.js";
+import { i9CheckModule, i9CheckStartModule, i9LookupModule, ocrModule, ocrPageModule, personLookupModule } from "../registered-workflows.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -48,11 +52,34 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
+type StartOptions = Readonly<{ failOnce?: boolean; missAt?: 1 | 2;
+  personDescriptor?: () => typeof i9CheckModule.descriptor; missingRoster?: boolean; wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
+  dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
-async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
-  const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
+
+export function savedCheckDescriptors(state: string) {
+  const invalid = state === "invalid new miss", retry = state === "retry" || state === "current retry";
+  const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
+  const currentPolicy = invalid || state === "current retry" || state === "invalid current miss", storedMiss = invalid || state === "saved miss";
+  const startDefinition: typeof i9CheckStartWorkflow = { ...i9CheckStartWorkflow,
+    steps: currentPolicy ? i9CheckStartWorkflow.steps : i9CheckStartWorkflow.steps.map(([group, entries]) =>
+    [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
+      ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) };
+  const original = compileWorkflow(startDefinition, currentPolicy ? i9CheckStartModule.descriptor : undefined);
+  let person = i9CheckModule.descriptor;
+  if (storedMiss) {
+    const personDefinition: typeof i9CheckWorkflow = { ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
+      const output = i9CheckWorkflow.result.derive(scope);
+      return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
+    } } };
+    person = compileWorkflow(personDefinition).descriptor;
+  }
+  bindWorkflowDelegationTargets([original.descriptor, person, ...[ocrModule, ocrPageModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
+  return { original: original.descriptor, person, invalid, retry, freshMiss, currentPolicy, storedMiss };
+}
+
+function syntheticExtraction() {
   const pages = new Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>();
   const renderer = defineTask(ExtractPdfPages, { sessions: [], async run({ input, ctx }) {
     const output = pages.get(input.document.id); assert.ok(output);
@@ -62,12 +89,23 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
   const stores: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { renderer })];
   const tasks = stores.flatMap(store => Object.values(store.tasks));
   const registry = defineTaskStoreRegistry(stores, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
+  return { pages, registry };
+}
+
+async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
+  const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
+  const { pages, registry } = syntheticExtraction();
   const candidates = [
     { ...i9Candidate, emplId: EidSchema.parse("10000001"), name: "Example, Avery", startDate: "06/01/2020" },
     { ...i9Candidate, emplId: EidSchema.parse("10000002"), name: "Example, Blair", startDate: "06/01/2020" },
   ];
-  const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
+  const searches: string[] = [];
+  const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => ({
+    ...createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }),
+    ...(options.failSigner ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}),
+  }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
+      if (options.missAt !== undefined && input.kind === "by-name" && input.name === `Example, ${searches[options.missAt - 1]}`) return i9Search([]);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
@@ -75,12 +113,16 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
       ]));
     },
     async searchPersonMatch(input) {
-      if (options.personMatch === "none") return { hits: [], confirmed: [], dropped: [] };
-      const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`).map(candidate => ({ emplId: candidate.emplId, name: candidate.name }));
+      searches.push(input.firstName);
+      if (options.failOnce && input.firstName === "Blair" && searches.filter(name => name === "Blair").length === 1) throw new Error("UCPath unavailable");
+      if (options.personMatch === "none" || searches.length === options.missAt) return { hits: [], confirmed: [], dropped: [] };
+      const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`)
+        .map(candidate => ({ emplId: options.wrongEmployee ? EidSchema.parse("10000002") : candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };
     },
   }) });
-  const root = i9CheckStartModule, harness = await world.executorHarness({ descriptor: root.descriptor, stores: registry, sessions });
+  const root = { ...i9CheckStartModule, descriptor: options.descriptor?.() ?? i9CheckStartModule.descriptor };
+  const harness = await world.executorHarness({ descriptor: root.descriptor, stores: registry, sessions });
   const { database, path, clock } = harness.authority, admission = boundProfileAdmission(path);
   const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
@@ -91,7 +133,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const artifacts = createContentAddressedArtifactWriter({ admission }); await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission }); await artifactReader.ready;
-  return { publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
+  return { options, searches, publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
 }
 
 type OpenI9 = Awaited<ReturnType<typeof openI9>>;
@@ -108,18 +150,20 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
     })] });
   const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
     ? [rosterSheet("history", "Action History", options.multiSheet === "two-conflicts" ? [0, 1] : [0]), rosterSheet("archive", "Archive", [0, 1])]
-    : [rosterSheet("history", "Action History", [0, 1])] });
+    : [rosterSheet("history", "Action History", options.missingRoster ? [1] : [0, 1])] });
   database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
   library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
   const referenceVersion = library.read(saved.libraryId).version;
   return { library, saved, referenceVersion };
 }
 
-function i9Execution({ database, clock, admission, artifacts, candidates, harness, path, projections, fieldReads, publishCalls }: OpenI9,
+function i9Execution({ options, database, clock, admission, artifacts, candidates, harness, path, projections, fieldReads, publishCalls }: OpenI9,
   { library }: ReturnType<typeof createRoster>) {
   const runWorkbooks = createRunWorkbookService({ database, clock }), readRefusals = new Set<string>();
   const projector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
-  const resolve = (id: string) => (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
+  const resolve = (id: string) => id === "i9-check-start" && options.descriptor !== undefined ? options.descriptor()
+    : id === "i9-check" && options.personDescriptor !== undefined ? options.personDescriptor()
+    : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const canonical = canonicalChildExecution({ ...harness.deps, artifacts, taskNotes: createNoteTimelineWriter({ repository:
     database.authority.timelineEvents, clock }) }, database, path, { resolve, checkpointPublication: createOcrCheckpointPublication, options: { workbooks: library,
     resources: (reader, run) => ({ artifactProjector: { projectOutbox: (...args) => { projections.push(args[0]); return projector.projectOutbox(...args); } }, providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
@@ -156,15 +200,19 @@ function i9Execution({ database, clock, admission, artifacts, candidates, harnes
   return { canonical, readRefusals };
 }
 
+export function i9PersonPages(eid: string, firstName: string): readonly I9FixturePage[] {
+  return [
+    { eid, firstName, kind: "i9-section1", dob: "01/15/2000" },
+    { eid, firstName, kind: "i9-section2", hireDate: "06/01/2020" },
+  ];
+}
+
 async function startI9({ database, clock, artifacts, artifactReader, admission, candidates, pages, root }: OpenI9,
   { library, saved, referenceVersion }: ReturnType<typeof createRoster>,
   { canonical }: ReturnType<typeof i9Execution>, options: StartOptions) {
   const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader, assertCurrent: () => admission.assertProfileRuntime() });
   const image = await artifacts.put(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64"), { mediaType: "image/png" });
-  const pagesByPerson = candidates.map((candidate, index): readonly I9FixturePage[] => [
-    { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section1", dob: "01/15/2000" },
-    { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
-  ]);
+  const pagesByPerson = candidates.map((candidate, index) => i9PersonPages(candidate.emplId, index === 0 ? "Avery" : "Blair"));
   const documents = [], pagesByDocument = new Map<string, readonly I9FixturePage[]>();
   const packets = options.singlePdf === true ? [pagesByPerson.flat()] : pagesByPerson;
   for (const [index, facts] of packets.entries()) {
@@ -214,13 +262,15 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
         ? { ...answer, raw: "02/03/2001", value: "2001-02-03" } : answer);
       const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };
       const command: z.input<typeof CommandRequestSchema> = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "ocr-review",
-        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision }, payload: { recordId: record.recordId, fields, assertedEid: eid } };
+        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision },
+        payload: { recordId: record.recordId, fields, assertedEid: eid } };
       assert.equal(canonical.kernel.execute(command).state, "applied");
       const next = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(next); review = next;
     }
     const current = database.authority.runs.get(child.envelope.runId); assert.ok(current);
+    const selected = review.records.filter(record => !record.discarded);
     const commandId = randomUUID(), snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: child.envelope.runId, revision: review.revision,
-      reviewDigest: ocrReviewDigest(review), selectedRecordIds: review.records.map(record => record.recordId), records: review.records, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
+      reviewDigest: ocrReviewDigest(review), selectedRecordIds: selected.map(record => record.recordId), records: selected, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
     assert.equal(canonical.kernel.execute({ commandId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
       target: { runId: child.envelope.runId, gateId: "approve-records", expectedVersion: current.version }, payload: {
         result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: child.envelope.runId,
@@ -244,7 +294,7 @@ export function createI9CheckStartWorld() {
     const started = await startI9(opened, roster, execution, options);
     const { run, input } = started;
     const { changeDefaultReference, approveNext } = i9Actions(opened, roster, execution, started);
-    return { harness, database, clock, admission, artifacts, canonical, run, input, root, library, referenceId: saved.libraryId,
+    return { searches: opened.searches, harness, database, clock, admission, artifacts, canonical, run, input, root, library, referenceId: saved.libraryId,
       referenceVersion, changeDefaultReference, readRefusals, approveNext, publishCalls, fieldReads, projections, plan: canonical.plans.at(-1) };
   } };
 }
