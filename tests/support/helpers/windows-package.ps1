@@ -44,7 +44,45 @@ $probe = {
     $entry = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object { $_.UninstallString -like "*$install\*" }
     if (@($entry).Count -ne 1) { exit 14 }
+    function Protect-Text([string]$text) {
+        if ($text -match 'token|key|passw|secret|credential|authorization|bearer|cookie|session|://|-----BEGIN|-----END') { return '[redacted]' }
+        $text = $text -replace [regex]::Escape($profileRoot), '[profile]' -replace [regex]::Escape((Split-Path $profileRoot -Leaf)), '[user]'
+        $text = $text -replace '[a-z]:[\\/]+Users[\\/]+[^\\/]+', '[profile]'
+        $text = $text -replace '[a-z0-9_+/=-]{24,}', '[redacted]' -replace '[\x00-\x1f]', ' '
+        return $text.Substring(0, [Math]::Min(320, $text.Length))
+    }
+    if ((Protect-Text "$profileRoot $($principal.Identity.Name.Split('\')[-1])") -ne '[profile] [user]' -or
+        (Protect-Text 'token=sample') -ne '[redacted]' -or (Protect-Text 'key=sample') -ne '[redacted]') {
+        throw 'Unsafe Setup diagnostics'
+    }
+    function Save-Diagnostics {
+        $snapshot = [ordered]@{ logExists = $null; logBytes = $null; tail = @(); children = @(); title = $null }
+        try {
+            $snapshot.logExists = Test-Path -LiteralPath $log -PathType Leaf
+            if ($snapshot.logExists) {
+                $snapshot.logBytes = (Get-Item -LiteralPath $log).Length
+                $snapshot.tail = @(Get-Content -LiteralPath $log -Tail 12 | ForEach-Object { Protect-Text $_ })
+            }
+        } catch { $snapshot.logError = $_.Exception.GetType().Name }
+        try {
+            $app.Refresh()
+            if ($app.HasExited) { $snapshot.exitCode = $app.ExitCode }
+            else { $snapshot.title = Protect-Text $app.MainWindowTitle }
+            $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)" -Property Name,ProcessId
+            foreach ($child in $children) {
+                $process = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+                $snapshot.children += @{ name = Protect-Text $child.Name; title = Protect-Text $process.MainWindowTitle }
+            }
+        } catch { $snapshot.processError = $_.Exception.GetType().Name }
+        try {
+            $snapshot.tracker = Test-Path -LiteralPath "$data\.tracker"
+            $snapshot.installation = Test-Path -LiteralPath "$data\.tracker\control\installation.json"
+        }
+        catch { $snapshot.trackerError = $_.Exception.GetType().Name }
+        [IO.File]::WriteAllText("$PSScriptRoot\diagnostics.json", ($snapshot | ConvertTo-Json -Compress -Depth 4))
+    }
     $app = Start-Process "$install\Relay.exe" -WorkingDirectory $install -PassThru
+    $passed = $false
     try {
         $log = "$data\electron\backend.log"
         $stage = 18
@@ -56,15 +94,21 @@ $probe = {
                 $node = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id) AND Name = 'node.exe'"
                 if (@($node).Count -eq 1 -and (Get-Process -Id $node.ProcessId).Path -eq "$install\resources\node\node.exe") {
                     $stage = 17
-                    if (Test-Path "$data\.tracker\data\profiles\*\state.db" -PathType Leaf) { exit 0 }
+                    if (Test-Path "$data\.tracker\data\profiles\*\state.db" -PathType Leaf) { $passed = $true; exit 0 }
                 }
             }
             Start-Sleep -Milliseconds 500
         }
         exit $stage
     } finally {
-        if (!$app.HasExited) { $app.Kill($true) }
-        $app.WaitForExit()
+        try {
+            if (!$passed) { Save-Diagnostics }
+        } catch {
+            [Console]::Error.WriteLine("Setup diagnostics unavailable: $($_.Exception.GetType().Name)")
+        } finally {
+            if (!$app.HasExited) { $app.Kill($true) }
+            $app.WaitForExit()
+        }
     }
 }
 
@@ -101,6 +145,10 @@ try {
     [IO.FileSystemAclExtensions]::SetAccessControl($directory, $acl)
     Copy-Item -LiteralPath $Setup -Destination "$directory\Setup.exe"
     Set-Content -LiteralPath "$directory\probe.ps1" -Value $probe.ToString() -Encoding utf8
+    $diagnostics = New-Item -ItemType File -Path "$directory\diagnostics.json"
+    $fileAcl = Get-Acl -LiteralPath $diagnostics.FullName
+    $fileAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($user.SID, 'Write', 'Allow'))
+    [IO.FileSystemAclExtensions]::SetAccessControl($diagnostics, $fileAcl)
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $password)
     $launch = @{
         FilePath = "$PSHOME\pwsh.exe"
@@ -116,8 +164,11 @@ try {
         $result = Start-Process @launch -Wait -PassThru
         if ($result.ExitCode -ne 0) { throw "Standard user Setup proof failed at stage $($result.ExitCode)" }
     } catch {
-        [Console]::Error.WriteLine("Setup probe command=$command length=$($command.Length) workingDirectory=$($launch.WorkingDirectory)")
-        [Console]::Error.WriteLine("user=$($credential.UserName) loadUserProfile=$($launch.LoadUserProfile) useNewEnvironment=$($launch.UseNewEnvironment)")
+        [Console]::Error.WriteLine("Setup probe command=$command length=$($command.Length) workingDirectory=$env:ProgramData\[user]")
+        [Console]::Error.WriteLine("user=[local]\[user] loadUserProfile=$($launch.LoadUserProfile) useNewEnvironment=$($launch.UseNewEnvironment)")
+        $details = [IO.File]::ReadAllText($diagnostics.FullName)
+        if (!$details) { $details = 'snapshot unavailable' }
+        [Console]::Error.WriteLine("Setup diagnostics: $details")
         throw
     }
     foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
