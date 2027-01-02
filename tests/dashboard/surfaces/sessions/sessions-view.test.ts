@@ -152,8 +152,8 @@ it("reveals each Starting card once and preserves the operator's scroll and focu
   await render("pending");
   assert.equal(strip.scrollLeft, 240);
   await render("refused");
-  assert.equal(strip.querySelector("[aria-busy]"), null);
-  assert.equal(host.querySelector('[role="status"]'), null);
+  assert.ok(strip.querySelector("[aria-busy]") === null);
+  assert.ok(host.querySelector('[role="status"]') === null);
   assert.equal(strip.scrollLeft, 240);
   await render("pending");
   assert.equal(strip.scrollLeft, 0);
@@ -184,7 +184,7 @@ it("measures the Sessions separator on each open and keeps its keyboard range ac
   await render(true);
   assert.equal(separator.getAttribute("aria-valuemax"), "340");
   await render(false);
-  assert.equal(grip(), null);
+  assert.ok(grip() === null);
   await render(true);
   assert.equal(grip()?.getAttribute("aria-valuemax"), "540");
   assert.equal(grip()?.getAttribute("aria-valuenow"), "340");
