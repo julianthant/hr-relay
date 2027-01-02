@@ -9,7 +9,7 @@ import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { Workspace } from "./workspace-model.js";
 
 function WorkspaceRunLogs({ workspace, row }: { workspace: Workspace; row: QueueSurfaceWire | undefined }) {
-  const { route, setRoute, catalog: { harness }, workflow, actions: { logAction }, confirmation, openRelatedRun } = workspace;
+  const { route, setRoute, catalog: { harness }, rows: { heldLogRow }, workflow, actions: { logAction }, confirmation, openRelatedRun } = workspace;
   const identity = row === undefined ? undefined : JSON.stringify([row.workflowId, row.traceId, row.attempt]);
   const viewState = useRunViewState(workspace.commandScope.epoch, identity);
   if (row === undefined) return <RunPanelRegion key={viewState.key} />;
@@ -20,7 +20,7 @@ function WorkspaceRunLogs({ workspace, row }: { workspace: Workspace; row: Queue
     <LogSample viewState={viewState} confirm={confirmation.confirmDecision} onAction={row.workflowUnavailable === true ? undefined : logAction}
       reviewOpen={route.section === "review"} reviewFocus={member?.kind === "record" ? member.record : undefined}
       onOpenLinked={openRelatedRun} onReview={() => setRoute(current => ({ ...current, section: "review" }))} onLogs={() => setRoute(current => ({ ...current, section: "logs" }))}
-      initialStepId={failure !== undefined && failure.runId === route.run ? failure.failureId : undefined} selection={selection} />
+      initialStepId={failure !== undefined && failure.runId === route.run ? failure.failureId : undefined} selection={{ ...selection, heldLogRow }} />
   </RunPanelRegion>;
 }
 

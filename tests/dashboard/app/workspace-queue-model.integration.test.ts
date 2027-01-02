@@ -235,7 +235,7 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
   const id = await relay.start("person-lookup", { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, emplId: EXECUTOR_EID });
   await relay.ends(id, "interrupted");
   const send = globalThis.fetch.bind(globalThis);
-  const freshQueue = Promise.withResolvers<void>();
+  let freshQueue = Promise.withResolvers<void>();
   let hold = false, pauseQueue = false, refreshRequested = false;
   const stream = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const route = new URL(url instanceof Request ? url.url : url);
@@ -302,9 +302,24 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
     await relay.waitFor(() => historicalQueueRow(id, "done"), "Queue to show the replacement while Logs keeps the original panel");
     const pane = logs();
     assert.ok(pane);
-    assert.ok(retry() === undefined);
-    assert.ok(pane.querySelector('form[aria-label="The worker could not start"]') === null);
-    assert.match(pane.textContent ?? "", /The worker could not start\. This run never began\./u);
+    const assertWithdrawnRetry = () => {
+      assert.ok(logs() === pane);
+      assert.ok(retry() === undefined);
+      assert.ok(form() === null);
+      assert.match(pane.textContent ?? "", /The worker could not start\. This run never began\./u);
+    };
+    assertWithdrawnRetry();
+    freshQueue = Promise.withResolvers<void>();
+    refreshRequested = false;
+    pauseQueue = true;
+    await relay.press(() => document.body, /^Refresh Queue fixture$/u);
+    await relay.waitFor(() => refreshRequested || undefined, "the held Queue refresh after withdrawal");
+    assert.equal(document.querySelector(".dashboard-queue-column")?.getAttribute("aria-busy"), "true");
+    assertWithdrawnRetry();
+    pauseQueue = false;
+    freshQueue.resolve();
+    await relay.waitFor(() => document.querySelector(".dashboard-queue-column:not([aria-busy])"), "the refreshed Queue after withdrawal");
+    assertWithdrawnRetry();
     assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["interrupted", "done"]);
     assert.deepEqual(relay.stored.runCommands(id, "retry").map(command => command.state), ["applied"]);
     assert.equal(relay.stored.writeIntents(), 0);

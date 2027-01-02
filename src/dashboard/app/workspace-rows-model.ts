@@ -41,7 +41,7 @@ function useLogRow(epoch: WorkspaceEpoch, route: AppRouteState, dayView: Workspa
   else if (!loading || retained.current?.identity !== identity) retained.current = undefined;
   const held = selected === undefined && loading ? retained.current?.row ?? routed : undefined;
   const heldView = useMemo(() => held === undefined ? undefined : { ...held, actions: [] }, [held]);
-  return { selectedRow: selected, logRow: selected ?? heldView };
+  return { selectedRow: selected, logRow: selected ?? heldView, heldLogRow: held };
 }
 
 export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, catalog: WorkspaceCatalog, dayView: WorkspaceDay) {
@@ -49,12 +49,12 @@ export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, ca
   const served = workflows.filter(flow => workflowSource(flow.id, catalog.composition.sources) === "served");
   const { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(served.length > 0 ? served : catalog.workflowCatalog);
   const { runRows, starts, unavailableScopes, shownQueueRows } = useShownRows(dayView, catalog);
-  const { selectedRow, logRow } = useLogRow(epoch, route, dayView, runRows);
+  const { selectedRow, logRow, heldLogRow } = useLogRow(epoch, route, dayView, runRows);
   const requested = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, runRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
   const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
   const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
     || unavailableScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
   const cards = useMemo(() => queueCards(shownQueueRows), [shownQueueRows]);
   return { runRows, cards, starts, unavailableScopes, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
-    selectedRow, logRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
+    selectedRow, logRow, heldLogRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
 }
