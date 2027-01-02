@@ -14,6 +14,7 @@ import { controlUpgradeFile, fail, privateDirectory, privateFile, readProfileEvi
 import type { InstallationLocator } from "./locator-records.js";
 import {
   ProfileContinuitySchema,
+  StoppedProfileRegistryDocumentV4Schema, StoppedProfileOperationSchema, securityKeyOnlyRegistry,
   StoppedRegistryV5Schema,
   StoppedOperationV5Schema,
   ProfileVerifierDocumentSchema,
@@ -205,7 +206,15 @@ export function readProfilePublicationSource(control: string, locator: Installat
   return publicationSource(control, locator, 11, ProfileRegistryDocumentSchema);
 }
 
-export function stoppedPublicationSource(control: string, locator: InstallationLocator) {
+export function stoppedPublicationSource(control: string, locator: InstallationLocator, marker: 9): z.infer<typeof StoppedRegistryV5Schema>;
+export function stoppedPublicationSource(control: string, locator: InstallationLocator): ReturnType<typeof publicationSource<z.infer<typeof StoppedRegistryV5Schema>>>;
+export function stoppedPublicationSource(control: string, locator: InstallationLocator, marker?: 9) {
+  if (marker === 9) {
+    const { path, document, witness } = publicationSource(control, locator, marker, StoppedProfileRegistryDocumentV4Schema);
+    if (!same(profileRegistryWitness(locator.installationId, path, document, StoppedProfileOperationSchema), witness)) fail("profile-registry-continuity-mismatch");
+    if (document.profiles.some(row => row.registration.onboardingCompletion?.touch === undefined)) fail("release-onboarding-proof-missing");
+    return securityKeyOnlyRegistry(document);
+  }
   return publicationSource(control, locator, 10, StoppedRegistryV5Schema);
 }
 

@@ -169,6 +169,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/chatgpt-credential-worker.ts` | inherited-lifetime ChatGPT transaction exclusion; requires the fake keychain |
 | `processes/failure-resolution-peer.ts` | failure resolution peer |
 | `helpers/backend/http-route-harness.ts` | http route harness |
+| `fixtures/release/main-installation.ts` | Stopped format 9 installation, quit records and shutdown backup for release preflight. |
+| `fixtures/storage/retained-historical-data.ts` | Historical runs, settings and evidence, including the schema 30 store for release preflight. |
 | `fixtures/storage/retired-integrity-notice.ts` | Stored notification whose publications carry the retired `integrity-check` concern. |
 | `fixtures/storage/retained-workbook-merge.ts` | Authenticated completed merge record retained for historical replay and retired-action route proofs. |
 | `helpers/backend/served-database-surfaces-fixtures.ts` | served database surfaces fixtures |

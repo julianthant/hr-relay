@@ -70,13 +70,16 @@ Briefs, receipts, and task evidence live in the main checkout's gitignored `.wor
 
 `scripts/release/production.ts` calls `src/backend/storage/admission/release-control.ts` after
 shutdown verification under the stopped launcher and lifetime locks, before merge, tag, or sync PR.
-The preflight checks marker 10 or 11 registry continuity, accepts only completed logout operations,
+The preflight checks marker 9, 10 or 11 registry continuity, accepts only completed logout operations,
 and requires a current, installation-bound browser registry with no retained publication stage.
-For marker 10, `profile-login-journal.ts` checks the retained control-upgrade archive through the
+For markers 9 and 10, `profile-login-journal.ts` checks the retained control-upgrade archive through the
 same validator used by conversion. `control-files.ts` shares browser control validation with startup.
-The preflight uses `readonly-authority-snapshot.ts` to inspect
+`backup-inspection.ts` uses `readonly-authority-snapshot.ts` to inspect
 an isolated read-only SQLite copy for integrity, a supported schema, and installation and person
-binding. It requires settled stopped-store proof for each registered person and compares the
+binding. For marker 9, `release-store.ts` checks shutdown manifests and compares the generation
+and content fingerprint of each inspected schema 30 backup with the stopped store until one matches.
+`backup-inspection.ts` rehearses the upgrade on a separate disposable copy before publication.
+For markers 10 and 11, the preflight requires settled stopped-store proof for each registered person and compares the
 schema, generation, and protected write-fence digest with the witness.
 Missing installation control, an empty registry, interrupted control, and unproved sources hold
 publication. The backed predecessor conversion in `scripts/release/lookup-canary.ts` runs later
