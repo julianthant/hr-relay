@@ -3,7 +3,7 @@ import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fi
 import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
 import { ChatGptAccountStateSchema } from '../../../../src/models/dashboard/chatgpt-account.js';
 import { ERROR_CATALOG } from '../../../../src/models/failures/error-catalog.js';
-import { ASSISTANT_MODEL_COMMAND, ASSISTANT_DEFAULT_EFFORT, type AssistantM1Request } from '../../../../src/models/dashboard/assistant.js';
+import { ASSISTANT_MODEL_COMMAND, ASSISTANT_DEFAULT_EFFORT, type AssistantM1Request, type AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
 import { AssistantPanel as ShellAssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
@@ -73,6 +73,49 @@ it('isolates retained chats, cancels cross-chat replies and invalidates every ch
   assert.equal(current.state.messages.some(message => message.text === 'Stale account'), false);
   await act(async () => current.forgetSession('b'));
   await render('b'); assert.equal(current.state.draft, ''); assert.equal(current.state.messages.length, 0);
+});
+
+it('keeps direct sends to the shown chat through a held upload, a switch, a reopen and an unmount', async () => {
+  vi.stubGlobal('ResizeObserver', MeasurementFreeResizeObserver);
+  const upload = Promise.withResolvers<AssistantStageResult>(), stage = vi.fn(() => upload.promise);
+  const sends: { message: string; signal: AbortSignal | undefined }[] = [];
+  const client = resultClient({ assistantStageAttachment: stage, assistantRespond({ message }: AssistantM1Request, signal?: AbortSignal) {
+    sends.push({ message, signal });
+    return new Promise<ScriptedReply>(() => {});
+  } });
+  const preview = createPreviewChatGptAccountPort(); await preview.signIn({ usePlan: true });
+  const account = { ...preview, mode: 'live' as const }, toast = vi.fn<(input: { title: string }) => string>(() => 'toast');
+  const file: AssistantFile = { id: 'report', name: 'report.pdf', status: 'Attached', stage: { state: 'ready', source: new File(['%PDF-1.4'], 'report.pdf') } };
+  const drafts = { a: createSessionDraft('Check this file', undefined, [file]), b: createSessionDraft('Second question') };
+  function Harness({ chat }: { chat: keyof typeof drafts }) {
+    const served = useAssistantController(client, 'current', { shellMounted: false, chatId: chat, toast });
+    return createElement(ShellAssistantPanel, { key: chat, served, draft: drafts[chat], conversationPort: { initial: () => ({ id: chat, title: 'New chat', files: [] }) } });
+  }
+  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  const show = (chat: keyof typeof drafts) => act(async () => root?.render(
+    createElement(ChatGptAccountContext.Provider, { value: account, children: createElement(TooltipProvider, { children: createElement(Harness, { chat }) }) })));
+  const send = () => act(async () => {
+    const button = host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]');
+    assert.ok(button); assert.equal(button.disabled, false);
+    button.click();
+  });
+  const sent = () => sends.map(({ message, signal }) => ({ message, aborted: signal?.aborted }));
+  await show('a');
+  await send();
+  await vi.waitFor(() => assert.equal(stage.mock.calls.length, 1));
+  await show('b');
+  await act(async () => { upload.resolve({ state: 'staged', attachment: { id: crypto.randomUUID(), mediaType: 'application/pdf', name: file.name, byteLength: 8, expiresAt: '2099-01-01T00:00:00.000Z' } }); });
+  await vi.waitFor(() => assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Message not sent, open the chat to retry']));
+  assert.deepEqual(sent(), []);
+  await send();
+  await vi.waitFor(() => assert.deepEqual(sent(), [{ message: 'Second question', aborted: false }]));
+  await show('a');
+  assert.deepEqual(sent(), [{ message: 'Second question', aborted: true }]);
+  await send();
+  await vi.waitFor(() => assert.deepEqual(sent(), [{ message: 'Second question', aborted: true }, { message: 'Check this file', aborted: false }]));
+  assert.equal(stage.mock.calls.length, 1);
+  await act(async () => root?.unmount());
+  assert.deepEqual(sent(), [{ message: 'Second question', aborted: true }, { message: 'Check this file', aborted: true }]);
 });
 
 it('clears only the submitted composer version on a valid reply and retains newer edits, files, failures and cancellation', async () => {
