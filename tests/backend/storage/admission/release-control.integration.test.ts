@@ -39,8 +39,20 @@ function watchRehearsal() {
 }
 
 function refusal(reason: string) {
-  return (error: unknown) => error instanceof Error && error.name === "ProductionStoragePreflightError"
-    && error.cause instanceof Error && error.cause.message.includes(reason);
+  return (error: unknown) => {
+    if (!(error instanceof Error) || error.name !== "ProductionStoragePreflightError"
+      || !(error.cause instanceof Error) || !error.cause.message.includes(reason)) return false;
+    const line = releaseFailureLine(error);
+    if (reason === "release-profile-control-interrupted") {
+      assert.equal(line, "Release stopped. release-profile-control-interrupted. Keep production stopped for recovery.\n");
+    }
+    if (["release-browser-custody-unproved", "release-sign-out-unfinished", "workbook-no-versions-historical-reference-unresolvable"].includes(reason)) {
+      assert.ok(line.includes(reason));
+      assert.match(line, /Open the installed version.*Control\+Q.*Pause all and quit.*run the release command again/u);
+    }
+    if (reason === "workbook-no-versions-historical-reference-unresolvable") assert.doesNotMatch(line, /[0-9a-f]{8}-[0-9a-f]{4}/u);
+    return true;
+  };
 }
 
 function advanceStore(path: string, generation: boolean) {
@@ -68,10 +80,15 @@ it.each([
       if (fault === "older" || fault === "different content") advanceStore(database, fault === "older");
     }
     const before = snapshot();
-    assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) =>
-      refusal("release-matching-shutdown-backup-required")(error) && error instanceof Error && error.message.includes("Quit Relay")
-      && error.cause instanceof AggregateError && (reason === undefined ? error.cause.errors.length === 0
-        : error.cause.errors.some((item: unknown) => item instanceof Error && item.message === reason)));
+    assert.throws(() => assertStoppedReleaseControl(workspace, lifetime), (error: unknown) => {
+      if (!refusal("release-matching-shutdown-backup-required")(error) || !(error instanceof Error) || !(error.cause instanceof AggregateError)) return false;
+      const line = releaseFailureLine(error);
+      assert.match(line, /release-matching-shutdown-backup-required.*Open the installed version.*Control\+Q.*Pause all and quit.*run the release command again/u);
+      assert.match(line, /held at startup.*clean quit.*Keep production stopped for recovery/u);
+      if (reason === undefined) return error.cause.errors.length === 0;
+      assert.ok(line.includes(reason));
+      return error.cause.errors.some((item: unknown) => item instanceof Error && item.message === reason);
+    });
     assert.deepEqual(snapshot(), before);
   },
 );
@@ -148,7 +165,7 @@ it.each([
   ["in use", "profile-process-closure-unproved"],
   ["missing verifier", "profile-control-upgrade-verifier-membership"],
   ["open browser", "release-browser-custody-unproved"],
-  ["unfinished logout", "unfinished profile operation"],
+  ["unfinished logout", "release-sign-out-unfinished"],
 ] as const)(
   "refuses stopped marker 9 with %s and preserves the source", async (fault, reason) => {
     const { workspace, lifetime, machine, control, profileId, profileRoot, database, snapshot } =
