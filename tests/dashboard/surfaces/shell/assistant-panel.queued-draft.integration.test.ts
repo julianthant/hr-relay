@@ -12,6 +12,7 @@ import type { ComposerDraftPort } from '../../../../src/dashboard/surfaces/shell
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
+import { CatalogedError } from '../../../../src/models/failures/cataloged-error.js';
 import { ASSISTANT_DEFAULT_MODEL, ASSISTANT_DEFAULT_EFFORT, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema } from '../../../../src/models/dashboard/assistant.js';
 import { resultClient, type ScriptedReply } from '../../../support/helpers/dashboard/assistant-served-client.js';
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
@@ -33,9 +34,12 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
+type Served = ReturnType<typeof useAssistantController>;
+type Queue = NonNullable<Served['queue']>;
+type Enqueue = Queue['enqueue'];
+type Recovery = Pick<Served, 'stageAttachment'> & Pick<Queue, 'unresolved'> & Pick<ReturnType<typeof createHubAssistantSession>, 'conversationPort'>;
 
-async function mountPanel(initialText: string, enqueue: Enqueue, draft?: ComposerDraftPort) {
+async function mountPanel(initialText: string, enqueue: Enqueue, draft?: ComposerDraftPort, recovery?: Recovery) {
   const toast = vi.fn(() => 'toast');
   const preference = Promise.withResolvers<void>();
   const assistantModelPreference = vi.fn(async () => {
@@ -46,11 +50,12 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
   const client = resultClient({ assistantModelPreference, async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
   function Harness({ messages, queued, panelKey }: { messages: readonly AssistantMessage[]; queued: boolean; panelKey: number }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
-    return createElement(AssistantPanel, { key: panelKey, conversationPort, initialText, draft,
+    return createElement(AssistantPanel, { key: panelKey, conversationPort: recovery?.conversationPort ?? conversationPort, initialText, draft,
       onAttachFile: async file => file ? { id: crypto.randomUUID(), name: file.name, status: 'Attached' as const } : null, served: {
       ...served, canCompose: true, state: { ...served.state, messages: [...messages, ...served.state.messages],
         turnQueue: { revision: 1, activeId: null, items: queued ? [item] : [] } },
-      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+      stageAttachment: file => recovery ? recovery.stageAttachment(file) : served.stageAttachment(file),
+      queue: { displayedRevision: () => 0, unresolved: () => recovery?.unresolved(), enqueue, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -105,11 +110,11 @@ it('clears a setup command when its local reply arrives beside a served queue', 
 
 function sessionDraft() {
   const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
-  const { draft } = createHubAssistantSession('chat', adapter);
+  const { draft, conversationPort } = createHubAssistantSession('chat', adapter);
   const other = createHubAssistantSession('other', adapter).draft;
   draft.retain({ text: 'Check again', files: [] });
   other.retain({ text: 'Other draft', files: [] });
-  return { draft, other };
+  return { draft, other, conversationPort };
 }
 
 async function unmountPanel() {
@@ -129,6 +134,41 @@ it('clears the retained draft when a queued send succeeds after unmount', async 
   assert.equal(remounted.text(), '');
   assert.equal(other.read().text, 'Other draft');
   assert.equal(enqueue.mock.calls.length, 1);
+});
+
+it('settles a missing file receipt when the chat closes during the check', async () => {
+  const { draft, conversationPort } = sessionDraft();
+  const source = new File(['%PDF-1.4'], 'report.pdf');
+  const message = 'Check again';
+  draft.retain({ text: message, files: [{ id: 'report', name: source.name, status: 'Attached', stage: { state: 'ready', source } }] });
+  const id = crypto.randomUUID();
+  const stageAttachment = vi.fn<Served['stageAttachment']>(async () => ({ state: 'staged',
+    attachment: { id, name: source.name, mediaType: 'application/pdf', byteLength: source.size, expiresAt: '2099-01-01T00:00:00.000Z' } }));
+  const unresolved = vi.fn<Queue['unresolved']>().mockReturnValue(undefined);
+  const gate = Promise.withResolvers<void>();
+  const enqueue = vi.fn<Enqueue>().mockRejectedValueOnce(new AssistantTurnDeliveryUnknown()).mockReturnValueOnce(gate.promise);
+  const panel = await mountPanel('', enqueue, draft, { stageAttachment, unresolved, conversationPort });
+  await panel.send();
+  assert.equal(enqueue.mock.calls.length, 1);
+  assert.equal(panel.text(), message);
+  unresolved.mockReturnValue({ key: JSON.stringify([message, [id], [], undefined]), operation: {
+    operation: 'enqueue', expectedQueueRevision: 1, request: { conversationId: crypto.randomUUID(), messageId: crypto.randomUUID(),
+      expectedRevision: 1, message, attachments: [id] },
+  } });
+  vi.spyOn(source, 'arrayBuffer').mockRejectedValue(new DOMException('Unavailable', 'NotFoundError'));
+  await panel.send();
+  assert.equal(enqueue.mock.calls.length, 2);
+  assert.equal(enqueue.mock.calls[1]?.[3]?.receiptOnly, true);
+  assert.deepEqual(enqueue.mock.calls[1]?.[2], [id]);
+  await unmountPanel();
+  await act(async () => {
+    gate.reject(new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' }));
+  });
+  assert.equal(stageAttachment.mock.calls.length, 1);
+  assert.equal(enqueue.mock.calls.length, 2);
+  assert.deepEqual(panel.toast.mock.calls, []);
+  assert.deepEqual(draft.read(), { text: '', files: [] });
+  assert.deepEqual(conversationPort.initial().files, []);
 });
 
 it('clears the retained draft of a closed chat when its unclear message turns out to be received', async () => {
