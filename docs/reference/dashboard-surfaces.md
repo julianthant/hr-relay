@@ -953,7 +953,8 @@ A refused or unknown send keeps the draft and its file list. Confirmation clears
 and only the refusals present at Send in the originating chat, even after a chat switch.
 An open chat keeps the files once when Relay accepts the message, including when a later queue
 read confirms its message ID. The files stay with that chat if the operator switches before the
-panel redraws. A change of authority, a closed panel or a stopped send leaves no new sent files.
+panel redraws. Closing the panel before confirmation skips retention for that send, even if the
+operator reopens it before confirmation. A change of authority or a stopped send also leaves no new sent files.
 It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.

@@ -38,7 +38,6 @@ function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string
   if (attachedSources(value.files).length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
   return undefined;
 }
-
 export type UnsentFile = FileProblem & { readonly id: string };
 type SendRound = Readonly<{ value: ComposerValue; served: Served; ports: AssistantPorts;
   isCurrent: () => boolean; progress: SendProgress; onReceived: (upload: AssistantUpload) => void }>;
@@ -105,12 +104,14 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
   const [busy, setBusy] = useState(false);
   const [unsentFile, setUnsentFile] = useState<UnsentFile>();
   const generation = useRef(0);
+  const closeCount = useRef(0);
   const pending = useRef(false);
   useEffect(() => () => { generation.current += 1; }, []);
   function acceptOnce(isCurrent: () => boolean) {
+    const closesAtSend = closeCount.current;
     let accepted = false;
     return ({ sent }: AssistantUpload) => {
-      if (accepted || !isCurrent() || !sent.length) return;
+      if (accepted || closesAtSend !== closeCount.current || !isCurrent() || !sent.length) return;
       accepted = true;
       const next = { ...latest.current, files: [...latest.current.files, ...sent] };
       conversationPort.retain?.(next);
@@ -134,9 +135,8 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return completed;
   }
-  return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform, acceptOnce };
+  return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, closeCount, perform, acceptOnce };
 }
-
 type OpenTarget = (target: AssistantDataTarget) => void;
 function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
   const latest = useRef(onOpenTarget);
@@ -156,7 +156,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
 }) {
   const onOpen = useSteadyOpen(onOpenTarget);
-  const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform, acceptOnce } = usePanelWork(conversationPort);
+  const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, closeCount, perform, acceptOnce } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
@@ -187,7 +187,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
     reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile, draft });
     return progress.result;
   }
-  return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, ...scrolling, send, changeQueue: perform,
+  return { conversation, error, busy, onOpen, unsentFile, stoppingId, closeCount, refuseAttachments, ...scrolling, send, changeQueue: perform,
     attachFile: (file?: File) => attachFile(ports, served.state.draft, file),
     stopTurn: (activeId: string, stop: () => Promise<void>) => {
       setStoppingId(activeId);

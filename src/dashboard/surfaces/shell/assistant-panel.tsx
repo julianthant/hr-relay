@@ -123,7 +123,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const [local] = useState(() => draft ?? createSessionDraft(initialText ?? ''));
   const port = draft ?? local;
   const model = useAssistantPanel({ conversationPort, draft: port, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
-  const { conversation, transcript, atLatest, busy } = model;
+  const { conversation, transcript, atLatest, busy, closeCount } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
   const queued = turnQueue?.items ?? NO_ITEMS;
@@ -145,11 +145,12 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { onOpen } = model;
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
+    if (shown === false) closeCount.current += 1;
     const element = transcript.current;
     if (element && atLatest.current) element.scrollTop = element.scrollHeight;
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
-  }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown]);
+  }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown, closeCount]);
   const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
     {historyFailed && <ChatUnavailable onRetry={onRetry} />}
