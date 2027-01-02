@@ -32,6 +32,7 @@ import { readRunPanel, serveRunPanel } from "../../support/helpers/dashboard/ser
 import { happySessionHarness, personLookupQueuedRun } from "../../support/helpers/phase1f-executor-harness.js";
 import { personLookupModule } from "../../support/helpers/registered-workflows.js";
 import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createRunExecutorTestWorld();
 let root: Root | undefined;
@@ -56,16 +57,20 @@ async function heldSearch() {
   const running = new Promise<void>(resolve => { entered = resolve; });
   const h = await world.executorHarness({ stores: registryWithUcpathSearch(holding), sessions: happySessionHarness() });
   const { database, clock, stateRoot } = h.authority;
+  const files = bindFixtureLogFiles(database, h.authority.profile);
+  world.disposers.unshift(files.close);
+  const timeline = { ...database.authority.timelineEvents, ...files.reader };
   const claimed = world.enqueueAndClaim(database, personLookupQueuedRun(), clock.now().toISOString());
   createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(runQueuedSpanEvent({ run: claimed.run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: personLookupModule.descriptor.label }));
   execution = executeClaimedRun({ ...h.deps, taskNotes: createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) }, { ...claimed, signal: world.SIGNAL });
-  await running;
+  const first = await Promise.race([running.then(() => "searching"), execution.then(outcome => outcome.state)]);
+  assert.equal(first, "searching");
 
   const runReader = new RunRecordService({ database, clock, ids: { uuid: () => "eeeeeeee-0001-4000-8000-000000000002" }, publishQueued: () => {} });
   const descriptors = { resolve: (workflow: string) => workflow === personLookupModule.descriptor.id ? personLookupModule.descriptor : undefined };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader: runReader, appVersion: "0.1.0",
+  const projection = createOperatorProjection({ database, stateRoot, clock, timeline, reader: runReader, appVersion: "0.1.0",
     descriptorSetHash: descriptorSetHash([personLookupModule.descriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority), descriptors });
-  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader,
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader, timeline,
     trust: createReceiptService({ database, runReader, descriptors: [personLookupModule.descriptor] }), canonical: { database, reader: runReader, descriptors } });
   const runId = claimed.run.envelope.runId;
   const currentRow = (): QueueSurfaceWire => {
@@ -89,7 +94,7 @@ async function heldSearch() {
     runSection: async (id: string, section: string) => { pageReads.push(`${section} ${id}`); throw new Error("the page does not read run sections"); } } as unknown as DashboardClient;
   const rows = createRowStore();
   const stream = async () => {
-    projection.rebuildFromTimeline();
+    projection.ingestFromTimeline();
     const panel = await readRunPanel(server, runId);
     if (panel.detail.outcome.state === "absent") {
       const { events, steps } = panel.detail.timeline;
@@ -110,8 +115,18 @@ async function heldSearch() {
       children: createElement(LogSample, { selection: { row, workflowLabel: "Person Lookup" } }) }) }));
   }
   const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  const frame = async (row = currentRow()) => { await act(async () => { root?.render(createElement(Panel, { row })); await new Promise(resolve => setTimeout(resolve, 0)); }); };
-  const serve = async () => { await act(async () => { await stream(); await new Promise(resolve => setTimeout(resolve, 0)); }); };
+  const frame = async (row = currentRow()) => {
+    await act(async () => {
+      root?.render(createElement(Panel, { row }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  };
+  const serve = async () => {
+    await act(async () => {
+      await stream();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  };
   const skeleton = () => document.querySelector("[aria-label='Loading logs']") !== null;
   const panelText = () => spokenText(document.querySelector("[aria-label='Selected run logs']"));
   const cancel = () => runReader.transition({
@@ -201,5 +216,6 @@ it("keeps a search still behind a queued row and spins it while cancellation is 
   assert.equal(currentRow().status, "cancelled");
   await serve();
   assert.match(panelText(), /Run cancelled/u);
+  assert.doesNotMatch(panelText(), /Search for person · Running/u);
   assert.equal(document.querySelectorAll('[aria-label="Run logs"] svg.lucide-loader-circle.animate-spin').length, 0);
 });
