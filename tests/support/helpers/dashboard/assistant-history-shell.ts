@@ -85,8 +85,7 @@ function changeTurn(server: HistoryServer, body: RequestInit["body"], options?: 
   assert.ok(typeof body === "string");
   const operation = AssistantTurnOperationSchema.parse(JSON.parse(body));
   if (operation.operation === "enqueue" && (options?.answerSend || options?.title === "New chat")) {
-    const preference = { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT };
-    assert.equal(server.repository.changeQueue(operation, server.now(), preference), true);
+    assert.equal(server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT }), true);
     answerQueued(server, operation);
   } else {
     assert.equal(operation.operation, "edit");

@@ -57,7 +57,7 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
         uploaded.push(name);
         return upload(name);
       },
-      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue: queued, editQueued: change, steerQueued: change, removeQueued: change, stopTurn },
+      queue: { displayedRevision: () => 0, reconcile() {}, unresolved: () => undefined, enqueue: queued, editQueued: change, steerQueued: change, removeQueued: change, stopTurn },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));

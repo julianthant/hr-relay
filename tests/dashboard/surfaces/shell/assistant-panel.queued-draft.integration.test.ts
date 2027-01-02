@@ -55,7 +55,16 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
       ...served, canCompose: true, state: { ...served.state, messages: [...messages, ...served.state.messages],
         turnQueue: { revision: 1, activeId: null, items: queued ? [item] : [] } },
       stageAttachment: file => recovery ? recovery.stageAttachment(file) : served.stageAttachment(file),
-      queue: { displayedRevision: () => 0, unresolved: () => recovery?.unresolved(), enqueue, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+      queue: {
+        displayedRevision: () => 0,
+        reconcile() {},
+        unresolved: () => recovery?.unresolved(),
+        enqueue,
+        editQueued: unexpected,
+        steerQueued: unexpected,
+        removeQueued: unexpected,
+        stopTurn: unexpected,
+      },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));

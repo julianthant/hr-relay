@@ -5,6 +5,7 @@ import type { AssistantQueries } from "../../../../src/dashboard/client/index.js
 import type { AssistantHistory } from "../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
 import {
   AssistantM1ConversationWireSchema, AssistantHistoryOperationSchema, AssistantHistoryResultSchema, AssistantHistoryWireSchema,
+  type AssistantHistoryOperation,
 } from "../../../../src/models/dashboard/assistant.js";
 import { assistantM1HistoryFixture } from "../assistant-m1-history-fixture.js";
 
@@ -17,7 +18,7 @@ export function captureHistoryEdit({ chats }: AssistantHistory, id: string) {
 export function assistantHistoryServer(profileId: string = randomUUID(), now: () => string = () => new Date().toISOString()) {
   const stamp = now(), storage = assistantM1HistoryFixture({ now: stamp, acceptedAt: stamp, profileId });
   const { database, history: repository } = storage;
-  const writes: unknown[] = [];
+  const writes: AssistantHistoryOperation[] = [];
   let failWrite: ((input: unknown) => "before" | "after" | undefined) | undefined;
   const client: Required<Pick<AssistantQueries, "assistantHistory" | "assistantConversation" | "assistantHistoryWrite">> = {
     async assistantHistory() { return AssistantHistoryWireSchema.parse({ ...repository.list(now()), needsYou: storage.proposals().needsYou(now()) }); },
