@@ -56,7 +56,8 @@ test("notification row: hovering puts Erase in the time's place and moves nothin
   await seeded.drive.publishNotification();
   await expect.poll(() => unreadCount(page)).toBe(before + 1);
   await page.getByRole("button", { name: /^Notifications, \d+ unread$/u }).click();
-  const row = page.getByRole("dialog", { name: "Notifications" }).locator(".notice-row").first();
+  const popover = page.getByRole("dialog", { name: "Notifications" });
+  const row = popover.locator(".notice-row").first();
   await expect(row).toBeVisible();
   const boxes = () => row.evaluate(node => [node, ...node.querySelectorAll(".notice-title, .notice-age, .notice-detail")].map(part => {
     const box = part.getBoundingClientRect(); return [box.x, box.y, box.width, box.height];
@@ -66,6 +67,7 @@ test("notification row: hovering puts Erase in the time's place and moves nothin
   await expect(remove).toHaveCSS("opacity", "0");
   await expect(row.locator(".notice-age")).toBeVisible();
   await expect(row.locator(".notice-age")).toHaveCSS("opacity", "1");
+  await expect.poll(() => popover.evaluate(node => !node.hasAttribute("data-starting-style") && node.getAnimations().length === 0)).toBe(true);
   const resting = await boxes();
   await row.hover();
   await expect(remove).toHaveCSS("opacity", "1");

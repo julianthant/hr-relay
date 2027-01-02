@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { randomUUID, webcrypto } from "node:crypto";
-import { act, createElement } from "react";
+import { act, createElement, useLayoutEffect } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
+import { runDetailMatches } from "../../../src/dashboard/app/navigation/run-navigation.js";
 import { WORKFLOW_SOURCES } from "../../../src/dashboard/app/workflow-sources.js";
 import { useDashboardCommandBinding } from "../../../src/dashboard/state/client-context-model.js";
-import { DashboardDayWireSchema } from "../../../src/models/dashboard/projection.js";
-import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
+import type { DashboardDayState } from "../../../src/dashboard/state/use-dashboard-day.js";
+import { DashboardDayWireSchema, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import {
+  DashboardStreamEnvelopeSchema, type DashboardStreamEnvelope, type RunPanel, type StreamRow,
+} from "../../../src/models/dashboard/subscription.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
@@ -201,7 +205,34 @@ it("offers Retry in Queue and Logs when a worker never starts and keeps the firs
   assert.deepEqual(relay.stored.writeAttempts(), []);
 }, 180_000);
 
-function holdPanelUpdates(response: Response, runId: string, held: () => boolean): Response {
+type HeldPanel = { day: DashboardDayWire; panel: Extract<RunPanel, { state: "available" }> };
+type PanelDelivery = { last?: RunPanel; held?: HeldPanel };
+
+function holdPanelUpdates(envelope: DashboardStreamEnvelope, runId: string, delivery: PanelDelivery) {
+  if (envelope.type !== "change" && envelope.type !== "snapshot") return envelope;
+  const original = (row: StreamRow) => row.model === "run-panel" && row.key === runId;
+  if (!delivery.held) {
+    const row = envelope.rows.find(original);
+    if (row?.model === "run-panel") delivery.last = row.value;
+    return envelope;
+  }
+  if (envelope.type === "change") return { ...envelope, rows: envelope.rows.filter(row => !original(row)) };
+  const { day, panel } = delivery.held;
+  const { payload } = envelope;
+  assert.equal(payload.day, day.day);
+  assert.equal(payload.descriptorHash, day.descriptorHash);
+  assert.equal(payload.projectionGeneration, day.projectionGeneration);
+  assert.equal(payload.snapshotCursor, envelope.cursor);
+  const queue = payload.queueSurfaces.find(row => row.runId === runId);
+  assert.ok(queue && runDetailMatches(panel.detail, queue));
+  const matching = envelope.rows.filter(original);
+  assert.equal(matching.length, 1);
+  assert.ok(matching[0]?.model === "run-panel" && matching[0].value.state === "available");
+  const rows = envelope.rows.map(row => original(row) ? { ...row, value: panel } : row);
+  return DashboardStreamEnvelopeSchema.parse({ ...envelope, rows });
+}
+
+function holdPanelStream(response: Response, runId: string, delivery: PanelDelivery): Response {
   assert.ok(response.body);
   const decoder = new TextDecoder(), encoder = new TextEncoder();
   let rest = "";
@@ -211,22 +242,17 @@ function holdPanelUpdates(response: Response, runId: string, held: () => boolean
       rest = frames.pop() ?? "";
       for (const frame of frames) {
         const start = frame.indexOf("data: ");
-        if (!held() || start === -1) {
+        if (start === -1) {
           output.enqueue(encoder.encode(`${frame}\n\n`));
           continue;
         }
         const envelope = DashboardStreamEnvelopeSchema.parse(JSON.parse(frame.slice(start + 6)));
-        const next = "rows" in envelope
-          ? { ...envelope, rows: envelope.rows.filter(row => row.model !== "run-panel" || row.key !== runId) } : envelope;
-        output.enqueue(encoder.encode(`${frame.slice(0, start)}data: ${JSON.stringify(next)}\n\n`));
+        const next = holdPanelUpdates(envelope, runId, delivery);
+        const outgoing = next === envelope ? frame : `${frame.slice(0, start)}data: ${JSON.stringify(next)}`;
+        output.enqueue(encoder.encode(`${outgoing}\n\n`));
       }
     },
   })), response);
-}
-
-function QueueRefreshControl() {
-  const binding = useDashboardCommandBinding();
-  return createElement("button", { onClick: () => binding?.authority.dayState.refresh() }, "Refresh Queue fixture");
 }
 
 it("retires failed-launch Retry from cached Logs when Queue withdraws it at the same revision", async () => {
@@ -236,7 +262,14 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
   await relay.ends(id, "interrupted");
   const send = globalThis.fetch.bind(globalThis);
   let freshQueue = Promise.withResolvers<void>();
-  let hold = false, pauseQueue = false, refreshRequested = false;
+  const delivery: PanelDelivery = {};
+  let observed: DashboardDayState | undefined;
+  let pauseQueue = false, refreshRequested = false, detailReads = 0;
+  function QueueRefreshControl() {
+    const binding = useDashboardCommandBinding();
+    useLayoutEffect(() => { observed = binding?.authority.dayState; }, [binding]);
+    return createElement("button", { onClick: () => binding?.authority.dayState.refresh() }, "Refresh Queue fixture");
+  }
   const stream = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     const route = new URL(url instanceof Request ? url.url : url);
     const servesDay = route.pathname === "/events/v1" && route.origin === relay.origin;
@@ -245,11 +278,18 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
       await freshQueue.promise;
     }
     const response = await send(url, init);
-    return servesDay && response.ok ? holdPanelUpdates(response, id, () => hold) : response;
+    const selected = route.searchParams.get("topics")?.split(",").includes(`run:${id}`);
+    return servesDay && selected && response.ok ? holdPanelStream(response, id, delivery) : response;
   });
   try {
     const day = systemClock.todayLocal();
     const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: (url, init) => {
+      const route = new URL(url, relay.origin);
+      if (delivery.held && (route.pathname === `/api/v1/runs/${encodeURIComponent(id)}` ||
+        (route.pathname === "/api/v1/runs/panels" && route.searchParams.get("ids")?.split(",").includes(id)))) {
+        detailReads++;
+        assert.fail("The held Logs panel must come from the original stream delivery");
+      }
       const headers = new Headers(init?.headers);
       headers.set("origin", relay.origin);
       return fetch(url, { ...init, headers });
@@ -291,7 +331,21 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
     const command = composeCommandRequest(action, target, { actorId: "local-operator", source: "queue", retryRow: source, commandId: randomUUID() });
     assert.ok(command.state === "ready");
     assert.equal((await relay.client.readProfileSession()).state, "active");
-    hold = true;
+    assert.ok(observed?.day.state === "loaded");
+    const confirmed = observed.day.value;
+    const original = confirmed.queueSurfaces.find(row => row.runId === id);
+    const panel = delivery.last;
+    assert.ok(original && panel?.state === "available");
+    assert.deepEqual(observed.rows.runPanel(id), panel);
+    assert.ok(observed.rows.logsConfirmed(id));
+    assert.ok(runDetailMatches(panel.detail, original));
+    assert.equal(panel.detail.rowRevision, source.rowRevision);
+    assert.deepEqual(original.actions.find(candidate => candidate.key === "retry-launch"), action);
+    const decision = panel.detail.decision;
+    assert.ok(decision?.type === "failed-retryable");
+    assert.ok(decision.options.some(option => option.id === "retry-launch" &&
+      option.send.via === "row-action" && option.send.actionKey === "retry-launch"));
+    delivery.held = { day: confirmed, panel };
     relay.repairWorkerLaunch();
     assert.equal((await relay.client.executeCommand(command.request)).state, "applied");
     const next = await relay.waitFor(() => relay.stored.runs().find(candidate => candidate.runId !== id), "the other client's replacement");
@@ -302,24 +356,33 @@ it("retires failed-launch Retry from cached Logs when Queue withdraws it at the 
     await relay.waitFor(() => historicalQueueRow(id, "done"), "Queue to show the replacement while Logs keeps the original panel");
     const pane = logs();
     assert.ok(pane);
-    const assertWithdrawnRetry = () => {
+    const assertWithdrawnRetry = (expected: "loaded" | "loading") => {
+      const state = observed;
+      assert.ok(state && state.day.state !== "failed");
+      assert.equal(state.day.state, expected);
+      const frame = state.day.state === "loaded" ? state.day.value : state.day.kept?.value;
+      const row = frame?.queueSurfaces.find(candidate => candidate.runId === id);
+      assert.ok(row && runDetailMatches(panel.detail, row));
+      assert.equal(row.actions.some(candidate => candidate.key === "retry-launch"), false);
+      if (state.day.state === "loaded") assert.deepEqual(state.rows.runPanel(id), panel);
+      assert.equal(detailReads, 0);
       assert.ok(logs() === pane);
       assert.ok(retry() === undefined);
       assert.ok(form() === null);
       assert.match(pane.textContent ?? "", /The worker could not start\. This run never began\./u);
     };
-    assertWithdrawnRetry();
+    assertWithdrawnRetry("loaded");
     freshQueue = Promise.withResolvers<void>();
     refreshRequested = false;
     pauseQueue = true;
     await relay.press(() => document.body, /^Refresh Queue fixture$/u);
     await relay.waitFor(() => refreshRequested || undefined, "the held Queue refresh after withdrawal");
     assert.equal(document.querySelector(".dashboard-queue-column")?.getAttribute("aria-busy"), "true");
-    assertWithdrawnRetry();
+    assertWithdrawnRetry("loading");
     pauseQueue = false;
     freshQueue.resolve();
     await relay.waitFor(() => document.querySelector(".dashboard-queue-column:not([aria-busy])"), "the refreshed Queue after withdrawal");
-    assertWithdrawnRetry();
+    assertWithdrawnRetry("loaded");
     assert.deepEqual(relay.stored.runs().map(run => run.outcome), ["interrupted", "done"]);
     assert.deepEqual(relay.stored.runCommands(id, "retry").map(command => command.state), ["applied"]);
     assert.equal(relay.stored.writeIntents(), 0);
