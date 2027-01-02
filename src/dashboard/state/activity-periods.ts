@@ -78,10 +78,14 @@ function isRefused(read: RetainedRead<unknown>) {
   return read.state === "failed" || read.state === "loading" && !!read.refusal;
 }
 
+function assistantSummary(report: ActivityPopulationSelection["report"]) {
+  return { assistant: projectAssistantUsage(report), totals: { from: report.from, to: report.to, days: report.days.map(({ day, runs }) => ({ day, runs })) } };
+}
+
 function useSummary(client: ActivityClient | undefined, range: PeriodRequest | undefined, openingDay?: string) {
   const { from, to, attempt } = range ?? inactive;
   const active = range ? client : undefined;
-  const resource = useSettingsRead<ReturnType<typeof projectAssistantUsage>>(client ?? unavailableActivityClient, "activity-usage:" + key(range ?? inactive), { invalidation: "retain-deferred" });
+  const resource = useSettingsRead<ReturnType<typeof assistantSummary>>(client ?? unavailableActivityClient, "activity-usage:" + key(range ?? inactive), { invalidation: "retain-deferred" });
   const subscribe = useCallback((notify: () => void) => {
     const unsubscribe = resource.subscribe(notify);
     return () => {
@@ -98,14 +102,17 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
     const stop = subscribeRunData(active, revision, () => {
       resource.invalidate();
       notify();
+    }, () => {
+      const held = resource.snapshot();
+      return held.state === "loaded" ? held.value.totals : undefined;
     });
     const controller = new AbortController();
     const current = () => !controller.signal.aborted && dashboardVisible() && resource.stale() === reset;
     if (ready && resource.snapshot().state !== "loaded") queueMicrotask(() => {
       if (!current() || !active.activityReport) return;
       const report = active.activityReport;
-      void resource.read(async signal => projectAssistantUsage(await trackRunDataRead(active, revision, report(revision.from, revision.to, signal), totals => totals)),
-        "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }).then(() => undefined, () => resource.snapshot());
+      void trackRunDataRead(active, revision, resource.read(async signal => assistantSummary(await report(revision.from, revision.to, signal)),
+        "DASHBOARD_READ_FAILED", undefined, { signal: controller.signal, current }), ({ totals }) => totals).then(() => undefined, () => resource.snapshot());
     });
     return () => {
       controller.abort();
@@ -115,7 +122,7 @@ function useSummary(client: ActivityClient | undefined, range: PeriodRequest | u
   const read = useSyncExternalStore(subscribe, resource.snapshot, resource.snapshot);
   useSyncExternalStore(listen, resource.stale, resource.stale);
   const failed = !active?.activityReport || isRefused(read);
-  return { failed, reading: !failed && read.state !== "loaded", owner: resource, assistant: failed ? undefined : read.value };
+  return { failed, reading: !failed && read.state !== "loaded", owner: resource, assistant: failed ? undefined : read.value?.assistant };
 }
 
 export function useAssistantUsage(client: ActivityClient | undefined, range?: PeriodRequest, population?: ActivityRange, openingDay?: string) {

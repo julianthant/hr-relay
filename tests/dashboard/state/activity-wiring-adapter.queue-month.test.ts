@@ -21,19 +21,25 @@ const SEPTEMBER = "2026-09-10";
 const THREE_RUNS = selection();
 const TWO_RUNS = selection([{ status: "done", durationMs: 0 }, { status: "queued" }]);
 const NO_RUNS = selection([]);
+const USAGE_DAY = "2026-08-10";
+const USAGE_PERIOD = { from: "2026-08-08", to: "2026-08-14" };
+type UsageRead = DashboardClient["activityReport"];
+const usageReport = (runs: number): Awaited<ReturnType<UsageRead>> => ({ ...THREE_RUNS.report, ...USAGE_PERIOD,
+  days: THREE_RUNS.report.days.map(row => ({ ...row, day: USAGE_DAY, runs })) });
 
-function mountBesideQueue({ report = THREE_RUNS, analytics = true } = {}) {
+function mountBesideQueue({ report = THREE_RUNS, analytics = true, usage }: { report?: ActivityPopulationSelection; analytics?: boolean; usage?: UsageRead } = {}) {
   const population = vi.fn<DashboardClient["activityPopulation"]>(async () => report);
+  const periods = usage && { workflows: { from: report.report.from, to: report.report.to, attempt: 0 }, assistant: { ...USAGE_PERIOD, attempt: 0 } };
   let subscription: Parameters<DashboardClient["subscribeDay"]>[0] | undefined;
   const client: DashboardClient = { ...createDashboardClient({ baseUrl: "http://fixture.test" }), ...clientOf(report), activityPopulation: population,
-    subscribeDay: input => {
+    ...(usage && { activityReport: usage }), subscribeDay: input => {
       subscription = input;
       return { select() {}, close() {} };
     } };
   let total: number | undefined;
   function Probe({ day, enabled }: { day: string; enabled: boolean }) {
     useDashboardDay(day);
-    const { data } = useActivityWiring(client, report.report, null, { sources, enabled });
+    const { data } = useActivityWiring(client, report.report, null, { sources, enabled, periods: enabled ? periods : undefined });
     total = data.state === "loaded" ? data.report.total : undefined;
     return null;
   }
@@ -51,7 +57,7 @@ function mountBesideQueue({ report = THREE_RUNS, analytics = true } = {}) {
     const monthCounts = Object.entries(counts).map(([counted, count]) => ({ day: LocalDateSchema.parse(counted), count }));
     await act(async () => active.onDay({ ...frame, monthCounts }, "pc:2", "ready"));
   };
-  return { population, serve, selectDay: (day: string) => show({ day }), openAnalytics: () => show({ enabled: true }),
+  return { population, serve, selectDay: (day: string) => show({ day }), openAnalytics: () => show({ enabled: true }), closeAnalytics: () => show({ enabled: false }),
     shows: (reads: number, runs: number) => assert.deepEqual({ reads: population.mock.calls.length, runs: total }, { reads, runs }),
     unmount: () => act(async () => root.unmount()) };
 }
@@ -165,6 +171,47 @@ it("lets Analytics still open at the first ready month finish, then reads it aga
     page.shows(2, 3);
     await page.serve(AUGUST, { [REPORT_DAY]: 3 });
     page.shows(2, 3);
+  } finally { await page.unmount(); }
+});
+
+it("reads a settled Assistant period again when later counts differ from its daily totals", async () => {
+  const usage = vi.fn<UsageRead>(async () => usageReport(1));
+  const page = mountBesideQueue({ usage });
+  const counts = { [REPORT_DAY]: 3, [USAGE_DAY]: 2 };
+  try {
+    await page.serve(AUGUST, counts, () => {
+      page.shows(1, 3);
+      assert.equal(usage.mock.calls.length, 1);
+      usage.mockResolvedValue(usageReport(2));
+    });
+    page.shows(1, 3);
+    assert.equal(usage.mock.calls.length, 2);
+    await page.serve(AUGUST, counts);
+    page.shows(1, 3);
+    assert.equal(usage.mock.calls.length, 2);
+  } finally { await page.unmount(); }
+});
+
+it("ignores the late totals of reads cancelled by closing Analytics once their replacements have loaded", async () => {
+  const usage = vi.fn<UsageRead>(async () => usageReport(2));
+  const page = mountBesideQueue({ usage });
+  const cancelledRuns = Promise.withResolvers<ActivityPopulationSelection>();
+  const cancelledUsage = Promise.withResolvers<Awaited<ReturnType<UsageRead>>>();
+  page.population.mockReturnValueOnce(cancelledRuns.promise);
+  usage.mockReturnValueOnce(cancelledUsage.promise);
+  try {
+    await page.serve(AUGUST, { [REPORT_DAY]: 3, [USAGE_DAY]: 2 });
+    assert.deepEqual([page.population.mock.calls.length, usage.mock.calls.length], [1, 1]);
+    await page.closeAnalytics();
+    await page.openAnalytics();
+    page.shows(2, 3);
+    assert.equal(usage.mock.calls.length, 2);
+    await act(async () => {
+      cancelledRuns.resolve(TWO_RUNS);
+      cancelledUsage.resolve(usageReport(1));
+    });
+    page.shows(2, 3);
+    assert.equal(usage.mock.calls.length, 2);
   } finally { await page.unmount(); }
 });
 

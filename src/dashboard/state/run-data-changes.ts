@@ -18,8 +18,6 @@ export const keptActivityRanges = createKeptResults<{
   readonly lifetimeMs: number;
 }>(16);
 
-type ChangeListener = (touched: ReadonlySet<string>, version: number) => void;
-
 type DayCounts = ReadonlyMap<string, number>;
 
 type ReportDays = Readonly<{ from: string; to: string }>;
@@ -30,6 +28,12 @@ interface OpenRead extends RunDataRevision {
   firstVisit?: string;
 }
 
+interface Reader {
+  readonly revision: RunDataRevision;
+  readonly notify: () => void;
+  readonly totals?: () => DayTotals | undefined;
+}
+
 export const HELD_MONTHS_LIMIT = 12;
 
 interface Changes {
@@ -38,13 +42,13 @@ interface Changes {
   watchedMonth?: string | undefined;
   readonly months: Map<string, DayCounts | undefined>;
   readonly reading: Set<OpenRead>;
-  readonly listeners: Set<ChangeListener>;
+  readonly readers: Set<Reader>;
 }
 const changes = new WeakMap<object, Changes>();
 const stateFor = (client: object): Changes => {
   let held = changes.get(client);
   if (held === undefined) {
-    held = { seq: 0, months: new Map(), reading: new Set(), listeners: new Set() };
+    held = { seq: 0, months: new Map(), reading: new Set(), readers: new Set() };
     changes.set(client, held);
   }
   return held;
@@ -121,9 +125,11 @@ function firstVisitDays(client: object, state: Changes, month: string, counts: D
     if (includesMonth(range, month)) range.firstVisit = month;
   }
   const days = new Set<string>(opening ? [] : counts.keys());
-  keptActivityRanges.forEach(client, ({ value: { selection: { report } } }) => {
-    for (const day of differingDays(report, month, counts)) days.add(day);
-  });
+  const compare = (report: DayTotals | undefined) => {
+    if (report !== undefined) for (const day of differingDays(report, month, counts)) days.add(day);
+  };
+  keptActivityRanges.forEach(client, ({ value }) => compare(value.selection.report));
+  for (const { totals } of state.readers) compare(totals?.());
   return [...days];
 }
 
@@ -163,7 +169,7 @@ function touchDays(client: object, state: Changes, touched: ReadonlySet<string>)
   const version = ++state.seq;
   for (const range of state.reading) reviseRange(range, touched, version);
   keptActivityRanges.forEach(client, ({ value }) => { reviseRange(value.revision, touched, version); });
-  for (const listener of [...state.listeners]) listener(touched, version);
+  for (const { revision, notify } of [...state.readers]) if (reviseRange(revision, touched, version)) notify();
 }
 
 function reviseRange(revision: RunDataRevision, touched: ReadonlySet<string>, version: number): boolean {
@@ -175,9 +181,9 @@ function reviseRange(revision: RunDataRevision, touched: ReadonlySet<string>, ve
   return false;
 }
 
-export function subscribeRunData(client: object, revision: RunDataRevision, notify: () => void): () => void {
-  const { listeners } = stateFor(client);
-  const listener: ChangeListener = (touched, version) => { if (reviseRange(revision, touched, version)) notify(); };
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+export function subscribeRunData(client: object, revision: RunDataRevision, notify: () => void, totals?: Reader["totals"]): () => void {
+  const { readers } = stateFor(client);
+  const reader = { revision, notify, totals };
+  readers.add(reader);
+  return () => { readers.delete(reader); };
 }
