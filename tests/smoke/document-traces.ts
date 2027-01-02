@@ -57,7 +57,7 @@ export async function downloadDocuments({ dashboard, seeded, page, failures }: T
   await expect.poll(() => status(runId), { message: "the finished run is done" }).toBe("done");
   await expect(dashboard.runPanel.getByText("Done", { exact: true }).first()).toBeVisible();
   expect(seeded.scripted.writes()).toHaveLength(0);
-  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toEqual(["July 6/July 6.zip"]);
+  expect(crmDocFiles(seeded.scripted.documentsDirectory())).toEqual([`${runId}/July 6/July 6.zip`]);
 }
 
 export async function failDownload({ dashboard, seeded, page, failures }: TraceFixtures) {

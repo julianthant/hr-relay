@@ -76,7 +76,8 @@ it.each(["single", "collection", "crm-collection"] as const)("publishes a task's
       : [{ path: "July 6/July 6.zip", person: "Synthetic One", document: "synthetic one" }, { path: "August 2/August 2.zip", person: "Synthetic Two", document: "synthetic two" }];
     const observed = [];
     for (const destination of destinations) {
-      const path = join(f.snapshot.config.paths.onboardingDocsDir, destination.path), retained = readFileSync(path);
+      const path = join(f.snapshot.config.paths.onboardingDocsDir, kind === "crm-collection" ? runId : "", destination.path);
+      const retained = readFileSync(path);
       const published = await JSZip.loadAsync(retained);
       assert.equal(await published.file(`${destination.person}/document.pdf`)?.async("string"), destination.document);
       if (kind === "single") {
@@ -341,8 +342,8 @@ it.each(["configured root", "ancestor"] as const)("handles a symlink at the CRM 
       const projected = await f.make(undefined, f.db, directory).projectOutbox([f.row.outboxId], undefined, f.assertClaim);
       assert.deepEqual(projected, { projected: 1 });
       assert.deepEqual(readdirSync(target), ["onboarding"]);
-      assert.equal(existsSync(join(directory, "First", "First.zip")), true);
-      assert.equal(existsSync(join(directory, "Second", "Second.zip")), true);
+      assert.equal(existsSync(join(directory, f.row.sourceRunId, "First", "First.zip")), true);
+      assert.equal(existsSync(join(directory, f.row.sourceRunId, "Second", "Second.zip")), true);
     } else {
       mkdirSync(parent, { recursive: true });
       symlinkSync(target, directory, "dir");
@@ -369,7 +370,7 @@ it("preserves a replacement stage after CRM publication loses stage custody", as
     }).projectOutbox([f.row.outboxId], undefined, f.assertClaim), /staged-bytes-changed/u);
     assert.equal(swapped, true);
     assert.equal(readFileSync(staged, "utf8"), replacement);
-    assert.equal(statSync(moved).ino, statSync(join(directory, "First", "First.zip")).ino);
+    assert.equal(statSync(moved).ino, statSync(join(directory, f.row.sourceRunId, "First", "First.zip")).ino);
     assert.equal(f.db.authority.artifactOutbox.get(f.row.outboxId)?.state, "pending");
     assert.equal(f.db.authority.artifactSinkHeads.get(f.sinkId), undefined);
     assert.equal(f.writerLockExists(), false);
