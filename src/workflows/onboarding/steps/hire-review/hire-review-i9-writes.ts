@@ -48,7 +48,7 @@ export function buildI9Writes({ author, crm, ucpath, i9, reviewed }: HireWriteSo
     plan: outputs["hire-plan"], lookup: outputs["i9-lookup"].state === "checked" ? { state: "not-required" as const, subjectState: "review-required" as const } : outputs["i9-lookup"],
   }));
   const profile = author.transaction(entries.transaction("i9-profile-save", { label: "Save I-9 profile", prepare: I9StageProfile, commit: I9CreateProfile,
-    dryRun: "stop-after-prepare", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval], {
+    dryRun: "stop-after-prepare", onAbsence: "stay-parked", probePolicy: "always", probeToFenceMaxMs: 120_000 }), [plan, approval], {
     prepareBind: ({ outputs }) => I9ProfileTargetSchema.parse(outputs["write-plan"].i9),
     commitBind: ({ outputs }) => I9ProfileTargetSchema.parse(outputs["write-plan"].i9),
   });

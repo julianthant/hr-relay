@@ -157,7 +157,7 @@ function countedReads({ database: { authority } }: Stored) {
         return authority.deletedRuns.listByItem(item);
       },
     },
-    writeIntents: { listUnresolved: () => {
+    writeIntents: { listForShutdown: () => authority.writeIntents.listForShutdown(), listUnresolved: () => {
       reads.unresolved += 1;
       return authority.writeIntents.listUnresolved();
     } },

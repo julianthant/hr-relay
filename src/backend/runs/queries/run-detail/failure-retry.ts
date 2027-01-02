@@ -6,6 +6,7 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { I9CreateProfile } from "../../../../models/systems/i9/create-profile.js";
 import { UcpathCreateHire } from "../../../../models/systems/ucpath/create-hire.js";
 import { OnboardingWritePlanSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
 import { ucpathHireKey } from "../../../../models/ui/ucpath-hire.js";
@@ -198,7 +199,9 @@ export function queueEarlierSave(canonical: SaveReader, failure: SaveFailure) {
 
 function saveStatus(save: WriteIntentRecord, earlier: RunRecord | undefined, context: Pick<EarlierSave, "sentence" | "run">): EarlierSave {
   const byHand = PARKED_WRITE_RECORDS[save.taskId]?.byHand;
-  if (save.status === "retryable" && byHand !== undefined) return { ...context, state: "ended", next: manualFinish(save.taskId) };
+  if (save.status === "retryable" && (byHand !== undefined || save.taskId === I9CreateProfile.id)) {
+    return { ...context, state: "ended", next: manualFinish(save.taskId) };
+  }
   if (save.status !== "parked" && save.status !== "attempting") return { ...context, state: "settled" };
   if (earlier === undefined || earlier.lifecycle.state === "terminal") return { ...context, state: "ended", next: manualFinish(save.taskId) };
   if (save.status === "attempting") return { ...context, state: "attempting" };
