@@ -11,6 +11,7 @@ import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/co
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { valueFreeProtectedData, retainedRunProtectedBindings, hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
+import { operatorAbsenceRetryRefusal } from "../../../rules/write-safety/parked-resolution.js";
 
 import { z } from "zod";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -586,6 +587,8 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       if (context.intent.status !== "parked" || context.command.payload.occurrenceKeyDigest !== context.intent.idempotencyKeyDigest) {
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
+      const refusal = operatorAbsenceRetryRefusal(context.intent.taskId);
+      if (refusal !== undefined) rejectCommandRequest(context.command, "invalid-state", refusal);
       const { node } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
       const intent=context.intent;
       if(intent.status !== "parked") throw new Error("parked-write-resolution-required");

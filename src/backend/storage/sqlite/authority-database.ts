@@ -57,7 +57,7 @@ import { interruptTransition } from "../../../rules/runs/run-interrupt.js";
 import { capturedInstantClock } from "../../../rules/time/clock.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { DelegationManifestSchema,DependencyRecordSchema,delegationJoinDisposition,type DelegationManifest,type DelegationReadiness } from "../../../rules/workflow/dependencies.js";
-import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateAuditedParkedWriteResolution,authenticateParkedWriteRecheck,authenticateParkedWriteResolution,operatorAbsenceRetryRefusal,queuedOperatorAbsenceRetryRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import { rebuildRuntimeIsolation } from "../../app/config/runtime-isolation.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -5870,6 +5870,7 @@ export class AuthorityDatabase implements Disposable {
             this.#assertBusinessWriteAdmission(intent);
             const refusal = this.#writeFenceRefusal(intent, claim);
             if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
+            this.#assertCorrectionSensitiveWriteFence(intent);
             const existing = this.#findPermanentWriteIntent(intent.system, intent.idempotencyKey);
             if (existing !== undefined) {
               return PermanentWriteResolutionSchema.parse({ state: "existing", intent: existing });
@@ -5888,6 +5889,7 @@ export class AuthorityDatabase implements Disposable {
             const refusal = this.#writeFenceRefusal(intent, claim);
             if (refusal !== undefined) return PermanentWriteResolutionSchema.parse({ state: "refused", refusal });
             const stored = this.#readWrite(intent.writeIntentId, {});
+            this.#assertCorrectionSensitiveWriteFence(stored.intent);
             if (canonicalJsonStringify(stored.intent.status === "observed-present" ? null : stored.intent.occurrence ?? null)
               !== canonicalJsonStringify(intent.occurrence ?? null)) {
               throw new Error("re-fence may not change permanent occurrence authorization");
@@ -7045,6 +7047,21 @@ export class AuthorityDatabase implements Disposable {
       throw error;
     }
     return undefined;
+  }
+
+  #assertCorrectionSensitiveWriteFence(intent: WriteIntentRecord): void {
+    const refusal = operatorAbsenceRetryRefusal(intent.taskId);
+    if (refusal === undefined) return;
+    const rows = this.#database.prepare(`
+      SELECT * FROM write_intents WHERE status IN ('parked', 'retryable')
+        AND json_extract(payload_json, '$.workflowId') = ?
+        AND json_extract(payload_json, '$.itemId') = ?
+    `).all(intent.workflowId, intent.itemId);
+    if (rows.map(row => this.#parseNativeRow("write_intents", row, WriteIntentRecordSchema))
+      .some(prior => operatorAbsenceRetryRefusal(prior.taskId) !== undefined
+        && (prior.status === "parked" || queuedOperatorAbsenceRetryRefusal(prior) !== undefined))) {
+      throw Object.assign(new Error(refusal), { code: "ONBOARDING_UNRESOLVED_WRITE" });
+    }
   }
 
   #assertBusinessWriteAdmission(intent: WriteIntentRecord): void {

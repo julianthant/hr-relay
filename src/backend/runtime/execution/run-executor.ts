@@ -27,6 +27,7 @@ import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validati
 import { observationLeafPaths, resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import { TransactionDryRunPreviewSchema, TransactionOutcomeSchema, type TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
+import { queuedOperatorAbsenceRetryRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AnyReadTaskContract } from "../../../models/task/task-contract.js";
 import type { GateResultRecord } from "../../../models/workflow/gates.js";
@@ -543,6 +544,11 @@ export async function executeClaimedRun(
     transitionTo({ state: "validating", workerId: claim.workerId, claimedAt, heartbeatAt: instant() });
 
     pauseAtBoundary();
+    const retryRefusal = !envelope.dryRun && envelope.startAt !== undefined ? deps.authority.withAuthorityTransaction?.(repositories =>
+      repositories.writeIntents.listByRun(runId).map(queuedOperatorAbsenceRetryRefusal).find(message => message !== undefined)) : undefined;
+    if (retryRefusal !== undefined) return await terminalizeAsFailure(buildEntryValidationFailureRecord({
+      code: "ONBOARDING_UNRESOLVED_WRITE", run: getRun(), failureId: deps.ids.uuid(), problems: [retryRefusal], occurredAt: instant(),
+    }));
     const accounting = deps.authority.withAuthorityTransaction?.(repositories => {
       const current = getRun();
       checkPause(current);
