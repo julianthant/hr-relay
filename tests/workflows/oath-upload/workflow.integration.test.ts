@@ -346,7 +346,7 @@ it("starts no live signer run from Oath Upload while the hold stands", async () 
   expect(withdrawn.intents).toEqual([]);
 });
 
-async function replayUpload(fixture: Fixture, signerOutcome: "failed" | "done", fileName?: string) {
+async function replayUpload(fixture: Fixture, fileName?: string) {
   const { canonical, database, parentRun, root } = fixture;
   assert.ok("workbookReferences" in fixture && fixture.workbookReferences);
   const input = OathUploadInputSchema.parse(parentRun.input.parsed.value);
@@ -358,17 +358,11 @@ async function replayUpload(fixture: Fixture, signerOutcome: "failed" | "done", 
   const ocr = database.authority.runs.listChildren(runId).find(child => child.envelope.workflow === "ocr");
   assert.ok(ocr?.lifecycle.state === "parked-gate");
   approveReview(fixture, reviewCommands(fixture, ocr, [{ reading: fixture.reading, corrected: fixture.corrected }]));
-  await canonical.execute(next, signal);
+  const { run } = await canonical.execute(next, signal);
   expect(database.authority.dependencies.evidence(runId, "members").children).toMatchObject([{
-    run: { envelope: { workflow: "oath-signature" }, lifecycle: { state: "terminal", outcome: signerOutcome } },
+    run: { envelope: { workflow: "oath-signature" }, lifecycle: { state: "terminal", outcome: "done" } },
   }]);
-  if (signerOutcome === "failed") {
-    const parent = await canonical.step(next, signal);
-    expect(parent.run.envelope.runId).toBe(runId);
-  }
-  const settled = database.authority.runs.get(runId);
-  expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
-  return runId;
+  return { runId, run };
 }
 
 it("blocks a second inquiry for the same PDF and filename after Mark as failed", async () => {
@@ -403,19 +397,21 @@ it("blocks a second inquiry for the same PDF and filename after Mark as failed",
     currentAttemptId: original.currentAttemptId, bindingProofDigest: original.bindingProofDigest, idempotencyKeyDigest: original.idempotencyKeyDigest,
   });
 
-  const nextId = await replayUpload(fixture, "failed");
+  const { runId: nextId, run: replayed } = await replayUpload(fixture);
   expect(nextId).not.toBe(runId);
+  expect(replayed?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
   const signers = dependencies.evidence(nextId, "members").children;
   expect(signers).toMatchObject([{
-    run: { envelope: { workflow: "oath-signature" }, lifecycle: { state: "terminal", outcome: "failed" } },
+    run: { envelope: { workflow: "oath-signature" }, lifecycle: { state: "terminal", outcome: "done" } },
+    result: { result: { value: { emplId: OATH_TARGET.emplId, signatureDate: OATH_TARGET.signatureDate } } },
   }]);
   const [signer] = signers;
   assert.ok(signer);
   const signerId = signer.run.envelope.runId;
-  expect(database.authority.failures.listByRun(signerId)).toMatchObject([{
-    taskId: "ucpath/save-oath-signature", code: "EARLIER_SAVE_UNRESOLVED", earlierWriteIntentId: writeIntentId,
+  expect(database.authority.failures.listByRun(signerId)).toEqual([]);
+  expect(database.authority.failures.listByRun(nextId)).toMatchObject([{
+    taskId: "servicenow/submit-inquiry", code: "EARLIER_SAVE_UNRESOLVED", earlierWriteIntentId: writeIntentId,
   }]);
-  expect(database.authority.failures.listByRun(nextId)).toMatchObject([{ code: "OATH_SIGNERS_UNVERIFIED" }]);
   expect(writeIntents.listByRun(signerId)).toEqual([]);
   expect(writes()).toEqual(["save", "stage", "submit"]);
   expect(writeIntents.listByRun(nextId)).toEqual([]);
@@ -431,7 +427,8 @@ it("refuses to reuse a committed inquiry for the same PDF under a different file
   const { database } = fixture;
   const [original] = intents;
   assert.ok(original?.status === "committed");
-  const runId = await replayUpload(fixture, "done", "Renamed.pdf");
+  const { runId, run: settled } = await replayUpload(fixture, "Renamed.pdf");
+  expect(settled?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
   const failures = database.authority.failures.listByRun(runId);
   expect(failures).toMatchObject([{ taskId: "servicenow/submit-inquiry" }]);
   expect(failures[0]?.summary).toContain("retained proof does not match the current request");
