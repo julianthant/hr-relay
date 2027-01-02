@@ -103,3 +103,36 @@ export function checkFixtureCensus(run: (step: () => undefined) => void, calls: 
   }
   assert.ok(calls.mock.calls.length >= 4);
 }
+
+export function checkAntimalwareCensus(
+  run: (step: () => undefined) => void,
+  calls: ReturnType<typeof watchQueries>,
+  mode: string | number,
+) {
+  const answer = (records: string) => ({ pid: 1, output: [], status: 0, signal: null, stdout: "clear" + records, stderr: "" });
+  const antivirus = "|42:123:3:sample.exe";
+  const level = typeof mode === "number" ? String(mode) : "8";
+  const other = `|43:124:${level}:DefenderSessionHelper.exe`;
+  const entries: number[] = [];
+  const step = () => { entries.push(calls.mock.calls.length); return undefined; };
+  if (mode === "stable" || mode === "start and stop") {
+    calls.mockReturnValue(answer(antivirus));
+    if (mode === "start and stop") calls.mockReturnValueOnce(answer("")).mockReturnValueOnce(answer(antivirus)).mockReturnValueOnce(answer(""));
+    run(step);
+    assert.deepEqual(entries, [2]);
+    assert.equal(calls.mock.calls.length, 4);
+    return;
+  }
+  calls.mockReturnValue(answer(other));
+  if (mode === "mixed") calls.mockReturnValueOnce(answer(antivirus + other));
+  if (mode === "drift") calls.mockReturnValueOnce(answer(antivirus + "|43:125:8:DefenderSessionHelper.exe"));
+  assert.throws(() => run(step), error => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, mode === "drift" ? "windows-root-unproved" : "windows-root-protected-process");
+    assert.equal(custodyFailureStage(error), mode === "drift" ? "protected-set-drift"
+      : `protected-process DefenderSessionHelper.exe level=${level}`);
+    return true;
+  });
+  assert.deepEqual(entries, []);
+  assert.equal(calls.mock.calls.length, 2);
+}

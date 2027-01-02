@@ -595,7 +595,7 @@ against new visitors or authorize a later write.
 | Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
 | Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch refuses. For a still-hidden command in the current session, Relay requires a different owner SID or proof that the process exited. File and folder checks apply across accounts and sessions. |
 | Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. Sharing checks alone cannot rule out handles limited to reading or changing attributes or changing permissions. |
-| Mapped files | A mapped name reported by `lsof` refuses. | Relay scans file-backed views only in processes owned by the current account, including Relay itself. If Windows denies a live process scan, Relay refuses even when the protection level is stable. A detected view under the root breaks the clear streak even after both handles close. |
+| Mapped files | A mapped name reported by `lsof` refuses. | Relay scans file-backed views only in processes owned by the current account, including Relay itself. A denied scan blocks backup unless Windows reports antimalware protection level 3. A detected view under the root breaks the clear streak even after both handles close. |
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
 | Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict, mapped view, listed holder or process race resets the streak. An uncertain query or timeout stops the check immediately. A visit entirely between passes can go undetected. |
 
@@ -626,10 +626,16 @@ to compare file names with the root’s device path. It reads no process memory 
 changes. A limited query can confirm that the same process exited. An uncertain region blocks the check.
 If Windows denies a live same-user mapping query, Relay requires a recognized
 [process protection level](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_protection_level_information)
-on the same process. Two readings must agree on the process ID, creation time and protection level.
-An unknown, absent or failed protection result refuses. A stable protected process also blocks
-entry because Relay cannot rule out a read-only view. The backup message identifies the denied
-scan without exposing process details. Native refusal diagnostics identify only the executable
+on the same process. Relay checks the process ID and creation time before and after the query.
+A missing, failed, unknown or conflicting result blocks backup. Only Windows protection level 3
+(`PROTECTION_LEVEL_ANTIMALWARE_LIGHT`) lets backup continue after a denied mapping scan.
+These antivirus processes can start or stop between passes. Relay still checks for changes in
+the other protected processes and refuses even if they stay the same.
+
+Relay can miss an antivirus process that still has a file mapped read-only. This risk also applies
+to the browser profile check during backup. A detected mapping or open file still blocks the pass.
+The backup message identifies a denied scan without exposing process details.
+Native refusal diagnostics identify only the executable
 name from the Windows Terminal Services snapshot and its numeric protection level. Names outside
 the accepted executable format appear as `unavailable`. An executable name never grants an exception.
 
