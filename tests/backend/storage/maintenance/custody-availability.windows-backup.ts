@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import fs, { existsSync, readdirSync, readFileSync } from "node:fs";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { dirname, join, relative } from "node:path";
-import { channel } from "node:diagnostics_channel";
-import * as entry from "../../../../src/backend/app/host/backend-entry.js";
-import * as roots from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
-import { checkCloseFailure, childDiagnostics, maskedChild, traceBackup } from "./custody-availability.windows-diagnostics.js";
+import { traceBackup } from "./custody-availability.windows-diagnostics.js";
+import { checkCloseFailure, childDiagnostics, freshStartupWarnings, maskedChild } from "./custody-availability.windows-child.js";
+import { countCustody, watchRefusals } from "./custody-availability.windows-watchers.js";
 import { vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
@@ -13,7 +12,6 @@ import * as startup from "../../../../src/backend/app/composition/startup-person
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import * as closure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import * as retention from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
-import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
 import { parseIsolatedImportBackupManifest } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
@@ -155,31 +153,6 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   } finally { await second.close(); }
 }
 
-function watchRefusals(trace: ReturnType<typeof traceBackup>) {
-  const recover = attempts.recoverWindowsAttempts;
-  const resume = retention.resumeShutdownBackupRetirement;
-  const recovery = vi.spyOn(attempts, "recoverWindowsAttempts").mockImplementation((...args) => {
-    try {
-      return recover(...args);
-    } catch (error) {
-      trace.refused(error);
-      throw error;
-    }
-  });
-  const retirement = vi.spyOn(retention, "resumeShutdownBackupRetirement").mockImplementation(async (...args) => {
-    try {
-      return await resume(...args);
-    } catch (error) {
-      trace.refused(error);
-      throw error;
-    }
-  });
-  return { [Symbol.dispose]() {
-    recovery.mockRestore();
-    retirement.mockRestore();
-  } };
-}
-
 async function checkLinkedMove(f: Profile, directory: string, previous: string) {
   using trace = traceBackup("move-child");
   await crashBackup(f.workspace, directory, "move");
@@ -228,17 +201,6 @@ async function checkLinkedMove(f: Profile, directory: string, previous: string) 
   }
 }
 
-async function freshStartupWarnings(workspace: string) {
-  const { stderr } = await captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
-    import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
-    import { initializeRegisteredPersonStores } from "./src/backend/app/composition/startup-person-stores.ts";
-    import { manualClock } from "./src/rules/time/clock.ts";
-    const lock = await RuntimeLifetimeLock.acquire(0);
-    try { await initializeRegisteredPersonStores(process.argv[1], lock, { primaryDisplay: null }, manualClock(new Date(process.argv[2]))); }
-    finally { await lock.close(); }
-  `, workspace, clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
-  return stderr.split("An unfinished backup file could not be identified.").length - 1;
-}
 export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
   f.admission.release();
   f.machine.release();
@@ -274,44 +236,16 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
     await restart();
     if (scenario === "linked") {
       assert.equal(existsSync(broken + ".reported"), false);
-      assert.equal(await freshStartupWarnings(f.workspace), 1);
+      assert.equal(await freshStartupWarnings(f.workspace, clock), 1);
       assert.equal(existsSync(broken + ".reported"), false);
       assert.equal(fs.lstatSync(broken + ".attempt").nlink, 2);
       fs.unlinkSync(broken + ".attempt");
       await restart(false);
       assert.equal(readFileSync(broken + ".reported").length, 0);
-      assert.equal(await freshStartupWarnings(f.workspace), 0);
+      assert.equal(await freshStartupWarnings(f.workspace, clock), 0);
       assert.equal(readFileSync(broken + ".sqlite.tmp", "utf8"), "keep");
     }
   } finally { warnings.mockRestore(); }
-}
-
-function countCustody() {
-  const census = roots.windowsClosureCensus;
-  const backendEntry = entry.backendEntry;
-  const counts = { censuses: 0, readers: 0, compiles: 0, queries: 0 };
-  const activity = channel("relay.windows.process-query");
-  const observe = (event: unknown) => {
-    if (event === "compiled") counts.compiles++;
-    if (event === "query") counts.queries++;
-  };
-  const censuses = vi.spyOn(roots, "windowsClosureCensus").mockImplementation((...args) => {
-    const check = census(...args);
-    return pins => {
-      counts.censuses++;
-      check(pins);
-    };
-  });
-  const readers = vi.spyOn(entry, "backendEntry").mockImplementation(module => {
-    if (/\/windows-query-worker\.[jt]s$/u.test(String(module))) counts.readers++;
-    return backendEntry(module);
-  });
-  activity.subscribe(observe);
-  return { counts, [Symbol.dispose]() {
-    activity.unsubscribe(observe);
-    censuses.mockRestore();
-    readers.mockRestore();
-  } };
 }
 
 export async function checkBackupFailure(f: Profile, id: string, scenario: "close" | "retention" | "retry" | "identity" | "publish") {
