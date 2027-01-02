@@ -4,21 +4,20 @@ import { defineTaskContract } from "../../task/task-contract.js";
 import { ExtractPdfPagesOutputSchema } from "../../processing/extraction/extract-pdf-pages.js";
 import { OcrInputSchema, OCR_INPUT_EXAMPLE } from "./input.js";
 import { OcrSourceManifestHeadSchema, buildOcrSourceManifest, ocrPageInputs } from "./source-manifest.js";
-import { bindCanonicalManualOcrReading } from "./page-accounting.js";
+import { bindCanonicalManualOcrReading, OcrManualEntryAccountingSchema } from "./page-accounting.js";
 import { manualOcrPageInput, OCR_PAGE_EXAMPLE } from "../ocr-page/input.js";
 
 export const OCR_SOURCE_MANIFEST_EXAMPLE = buildOcrSourceManifest(OCR_INPUT_EXAMPLE.document, { pageCount: 1,
   pages: [{ sourcePage: 1, image: OCR_PAGE_EXAMPLE.page.image }] });
 
-/** Every original page paired with its reading, derived from the rendered pages; throws when manual assertions do not cover every page once. */
 export function ocrPageWorkInputs(request: Pick<z.infer<typeof OcrInputSchema>, "document" | "readingId" | "formType" | "reading" | "extractWithOcr" | "assertedPageCount">, rendered: z.infer<typeof ExtractPdfPagesOutputSchema>) {
   const manifest = buildOcrSourceManifest(request.document, rendered);
   if (request.assertedPageCount !== undefined && request.assertedPageCount !== manifest.pageCount) {
     throw new Error("The typed page count does not match the original PDF.");
   }
   if (request.extractWithOcr === false) {
-    if (request.formType !== "emergency-contact" || request.reading.kind !== "subscription") {
-      throw new Error("Starting without OCR requires Emergency Contact and no manual reading assertions.");
+    if (!OcrManualEntryAccountingSchema.shape.formType.safeParse(request.formType).success || request.reading.kind !== "subscription") {
+      throw new Error("Starting without OCR requires Emergency Contact or Oath Upload and no manual reading assertions.");
     }
     return { manifest, pages: [] };
   }
@@ -38,7 +37,6 @@ export function ocrPageWorkInputs(request: Pick<z.infer<typeof OcrInputSchema>, 
   }) };
 }
 
-// The page lists stay out of this output: one observed origin per page leaf would exceed a timeline event for a long scan.
 export const ReadOcrSourcePages = defineTaskContract({
   id: taskId("workflow:ocr/read-source-pages"), title: "Bind original pages", effect: "read",
   input: z.strictObject({ request: OcrInputSchema, rendered: ExtractPdfPagesOutputSchema }),

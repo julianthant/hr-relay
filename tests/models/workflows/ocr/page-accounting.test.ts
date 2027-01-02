@@ -3,6 +3,7 @@ import { describe, it } from "vitest";
 import { extractFormPageTask } from "../../../../src/backend/processing/ocr/tasks/extract-form-page.js";
 import { OCR_EXTRACTION_RESPONSE_HASH } from "../../../../src/models/processing/ocr/extract-form-page.js";
 import { accountOcrPages, bindManualOcrPageReading, bindOcrPageReading, ocrExtractionItemId, OcrPageAccountingSchema, OcrPageOutcomeSchema, OcrPageReadingSchema } from "../../../../src/models/workflows/ocr/page-accounting.js";
+import { ocrPageWorkInputs } from "../../../../src/models/workflows/ocr/read-source-pages.js";
 import { buildOcrReviewSeed } from "../../../../src/models/workflows/ocr/review-seed.js";
 import { ocrExtractionId, type OcrPageInput } from "../../../../src/models/workflows/ocr/source-manifest.js";
 import { admittedPage, donePage, READ_AT, READING_ID, SOURCE_RUN_ID, sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
@@ -16,6 +17,23 @@ async function fakeProviderPage(input: OcrPageInput, response: unknown, requests
 }
 
 describe("OCR source-bound page processing", () => {
+  it("binds every oath page to manual review without provider work or prefilled assertions", () => {
+    const { manifest } = sourceFixture(2, "oath");
+    const { document, pageCount, pages } = manifest;
+    const request = { document, readingId: READING_ID, formType: "oath", extractWithOcr: false, reading: { kind: "subscription" } } as const;
+    const rendered = { pageCount, pages };
+    assert.deepEqual(ocrPageWorkInputs(request, rendered), { manifest, pages: [] });
+    const accounting = accountOcrPages(manifest, READING_ID, [], request);
+    const seed = buildOcrReviewSeed({ accounting, roster: null });
+    assert.deepEqual(seed.pages, [{ sourcePage: 1, disposition: "manual-entry" }, { sourcePage: 2, disposition: "manual-entry" }]);
+    assert.deepEqual(seed.records, []);
+    assert.throws(() => ocrPageWorkInputs({ ...request, formType: "i9" }, rendered));
+    assert.throws(() => ocrPageWorkInputs({ ...request, reading: { kind: "manual", actorId: "local-operator", assertions: [] } }, rendered));
+    assert.throws(() => ocrPageWorkInputs({ ...request, assertedPageCount: 1 }, rendered));
+    assert.throws(() => ocrPageWorkInputs(request, { pageCount, pages: pages.slice(1) }));
+    assert.throws(() => accountOcrPages(manifest, READING_ID, [], { formType: "oath" }));
+  });
+
   it("processes a valid multi-page positive control through the real OCR task using a fake provider", async () => {
     const { manifest, inputs } = sourceFixture(3);
     const kinds = ["emergency-contact", "blank", "oath"] as const;
