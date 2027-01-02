@@ -1,5 +1,6 @@
 import { readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
+import { TaskError } from "../../../workflow-kit/errors.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
@@ -200,6 +201,11 @@ export function taskCheckpoint(env: TaskEnvironment, details: { node: TaskRuntim
   const { node, contract, spanPath, collector } = details;
   const provenance = collector.finalizeRead(raw);
   const parsedOutput: unknown = contract.output.parse(raw);
+  const entry = env.preparedPlan.plan.get(node.id);
+  if (entry?.mode === "execute" && entry.retainedPage !== undefined
+    && canonicalJsonStringify(parsedOutput) !== canonicalJsonStringify(entry.retainedPage.output.value)) {
+    throw new TaskError(contract.id, "ONBASE_IMPORT_UNPROVED", "The approved OnBase page changed. Review the original PDF and page selection before retrying.");
+  }
   return RunCheckpointRecordSchema.parse({
     workflowId: descriptor.id,
     itemId: envelope.itemId,
