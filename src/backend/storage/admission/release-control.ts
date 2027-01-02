@@ -5,10 +5,9 @@ import { ProfileOperationSchema, readyPeople } from "../../../models/profiles/pr
 import { isRetainedBrowserRegistryStage } from "../browser-root-contract.js";
 import { fixedLayoutAdmits, readFixedLayoutIntent } from "../maintenance/fixed-layout.js";
 import { proveProfileRootsUnused } from "../maintenance/process-closure.js";
-import { inspectReleaseStore, ShutdownBackupRequired } from "./release-store.js";
-import { prepareReleaseUpgrade } from "../sqlite/backup-inspection.js";
-import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import { requireShutdownBackup, ShutdownBackupRequired } from "./release-store.js";
+import { assertReleaseAuthority } from "../sqlite/backup-inspection.js";
+import { systemClock } from "../../../rules/time/clock.js";
 import { assertLoginMembership, ProfileVerifierDocumentSchema, type StoppedRegistryV5Schema } from "../stopped-login-formats.js";
 import { CONTROL, fail, readLocator, type InstallationLocator } from "./installation-locator.js";
 import { assertAccountDeletionPublicationClear } from "./installation/account-deletion-intent.js";
@@ -75,7 +74,7 @@ function assertRegistryContinuity(locator: InstallationLocator, source: ReleaseS
 }
 
 function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitness>[0], key: Buffer, paths: ReleasePaths): void {
-  const { initialWorkspace, locator } = paths;
+  const { initialWorkspace, installation } = paths;
   const witness = assertConversionStoreWitness(store, key, initialWorkspace !== undefined);
   if (initialWorkspace !== undefined && witness !== null) fail("release-unexpected-store-enrollment");
   const root = join(store.stateRoot, "profiles", store.binding.profileId);
@@ -87,78 +86,73 @@ function assertReleaseStore(store: Parameters<typeof assertConversionStoreWitnes
       if (lstatMaybe(folder)) privateDirectory(folder);
     }
   }
-  const rehearse = initialWorkspace === undefined ? undefined
-    : prepareReleaseUpgrade([initialWorkspace, locator.stateRoot, locator.artifactRoot, root], store.binding);
-  withReadonlyAuthoritySnapshot(join(root, "state.db"), database => {
-    const inspection = inspectReleaseStore(database, store.binding, initialWorkspace === undefined ? undefined : directory);
-    using fences = captureRestoreWriteFenceProof(readSource => readSource(database));
-    if (rehearse) return rehearse(database);
-    if (witness === null) fail("release-stopped-store-witness-missing");
-    if (inspection.schemaVersion !== witness.schemaVersion || inspection.authorityGeneration !== witness.generation
-      || fences.digest !== witness.fences) fail("release-authority-witness-mismatch");
+  assertReleaseAuthority(join(root, "state.db"), store.binding, witness, initialWorkspace === undefined ? undefined : {
+    protectedRoots: [initialWorkspace, installation.stateRoot, installation.artifactRoot, root],
+    clock: systemClock,
+    verifyBackup: source => requireShutdownBackup(directory, store.binding, source),
   });
 }
 
-type ReleasePaths = Readonly<{ control: string; machine: string; locator: InstallationLocator; initialWorkspace?: string }>;
+type ReleasePaths = Readonly<{ control: string; machine: string; installation: InstallationLocator; initialWorkspace?: string }>;
 
 function assertReleaseStores(paths: ReleasePaths, document: ReleaseRegistry, keyPath: string): void {
   if (document.profiles.length === 0) fail("release-person-lookup-workspace-required");
   const key = readLoginSealKey(keyPath, fail);
-  const { control, locator: { stateRoot, installationId } } = paths;
+  const { control, installation: { stateRoot, installationId } } = paths;
   for (const { profileId } of document.profiles) {
     assertReleaseStore({ control, stateRoot, binding: { installationId, profileId } }, key, paths);
   }
 }
 
 function assertCurrentRelease(paths: ReleasePaths, document: ReleaseRegistry): void {
-  const { machine, locator } = paths;
+  const { machine, installation } = paths;
   if (lstatMaybe(join(machine, "profile-pepper")) || lstatMaybe(join(machine, "profile-verifiers.json"))) fail("profile-login-upgrade-obsolete-files");
   const seal = join(machine, "authority-seal-key");
   privateFile(seal);
   if (lstatMaybe(seal)?.size !== 32) fail("profile-authority-seal-key-invalid");
-  assertReleaseWorkspaceEligible(document, readProfileOperations(locator.stateRoot, ProfileOperationSchema));
+  assertReleaseWorkspaceEligible(document, readProfileOperations(installation.stateRoot, ProfileOperationSchema));
   assertReleaseStores(paths, document, seal);
 }
 
 function assertPredecessorRelease(paths: ReleasePaths, document: z.infer<typeof StoppedRegistryV5Schema>): void {
-  const { control, machine, locator } = paths;
+  const { control, machine, installation } = paths;
   const verifiers = join(machine, "profile-verifiers.json");
   if (lstatMaybe(join(machine, "authority-seal-key"))) fail("profile-login-upgrade-key-ambiguous");
   privateFile(verifiers);
   assertLoginMembership(document, readProfileEvidence(verifiers, ProfileVerifierDocumentSchema));
-  const operations = stoppedOperations(locator.stateRoot);
+  const operations = stoppedOperations(installation.stateRoot);
   if (paths.initialWorkspace !== undefined && operations.every(row => row.kind === "logout") && hasUnfinishedOperation(operations)) {
     fail("release-sign-out-unfinished");
   }
   assertReleaseWorkspaceEligible(document, operations);
-  observeLoginArchive({ control, ports: { fail, privateDirectory } }, locator.installationId);
+  observeLoginArchive({ control, ports: { fail, privateDirectory } }, installation.installationId);
   assertReleaseStores(paths, document, join(machine, "profile-pepper"));
 }
 
-function assertStoppedRegistry(workspace: string, control: string, locator: InstallationLocator): void {
-  const machine = join(locator.stateRoot, "machine");
+function assertStoppedRegistry(workspace: string, control: string, installation: InstallationLocator): void {
+  const machine = join(installation.stateRoot, "machine");
   assertNoRetainedVerifierStage({ machine, ports: { fail, privateDirectory } });
   if (readdirSync(machine).some(name => machineLocks.has(name) || stagedControl.test(name) || isRetainedBrowserRegistryStage(name))) {
     fail("release-profile-control-interrupted");
   }
   const { schemaVersion } = readProfileEvidence(join(machine, "profile-registry-version.json"), marker);
-  const browsers = assertBrowserFormats({ control, machine, resolvedLocator: locator }, false, undefined);
+  const browsers = assertBrowserFormats({ control, machine, resolvedLocator: installation }, false, undefined);
   if (schemaVersion === 9) {
     if (browsers.roots.some(row => row.native !== undefined || !["closed", "open"].includes(row.launch.state))) fail("release-browser-closure-uncertain");
     if (browsers.roots.some(row => row.launch.state === "open")) fail("release-browser-custody-unproved");
     const operations = join(machine, "operations");
-    const document = stoppedPublicationSource(control, locator, schemaVersion);
+    const document = stoppedPublicationSource(control, installation, schemaVersion);
     if (lstatMaybe(operations) && readdirSync(operations).some(name => !name.endsWith(".json"))) fail("release-profile-control-interrupted");
-    return assertPredecessorRelease({ control, machine, locator, initialWorkspace: workspace }, document);
+    return assertPredecessorRelease({ control, machine, installation, initialWorkspace: workspace }, document);
   }
   if (schemaVersion === 11) {
-    const source = readProfilePublicationSource(control, locator);
-    assertRegistryContinuity(locator, source);
-    return assertCurrentRelease({ control, machine, locator }, source.document);
+    const source = readProfilePublicationSource(control, installation);
+    assertRegistryContinuity(installation, source);
+    return assertCurrentRelease({ control, machine, installation }, source.document);
   }
-  const source = stoppedPublicationSource(control, locator);
-  assertRegistryContinuity(locator, source);
-  assertPredecessorRelease({ control, machine, locator }, source.document);
+  const source = stoppedPublicationSource(control, installation);
+  assertRegistryContinuity(installation, source);
+  assertPredecessorRelease({ control, machine, installation }, source.document);
 }
 
 function releaseRecovery(cause: unknown): string {

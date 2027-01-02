@@ -15,19 +15,36 @@ Before sending an idle quit, the release saves its intent in `.tracker/control/r
 
 If Relay was already stopped and there is no outstanding hold, the release waits up to ten minutes for pending backup work and verifies stopped custody before promotion. Unreadable or invalid pending records stop promotion. A retry checks for the hold before inspecting the listener and again under stopped custody. An outstanding or untrusted hold blocks promotion even when Relay is stopped and a matching backup exists.
 
-After either stopped path verifies shutdown, the release checks installation control while holding both locks. Markers 9, 10 and 11 accept only completed logout operations and require a current browser registry bound to the installation, with no retained browser publication stage. Markers 9 and 10 also require any retained control-upgrade archive to pass the conversion's read-only validation. For markers 10 and 11, every registered person must have a supported authority database and a settled authenticated pin, matching stopped-store witness and enrollment. The release inspects an isolated read-only copy for integrity, installation and person binding, and agreement with the witness. Missing or conflicting proof, an outstanding lock or interrupted control holds the release before the merge, tag and sync PR. A blank installation or pristine empty registry also holds the release because Person Lookup needs an existing workspace. Keep Relay stopped and preserve the evidence for forward recovery. Backed conversion verifies its source and backup again.
+After either stopped path verifies shutdown, the release checks installation control while holding both locks. Markers 9, 10 and 11 accept
+only completed logout operations and require a current browser registry bound to the installation, with no retained browser publication
+stage. Markers 9 and 10 also require any retained control-upgrade archive to pass the conversion's read-only validation. For markers 10 and
+11, every registered person must have a supported authority database and a settled authenticated pin, matching stopped-store witness and
+enrollment. The release inspects an isolated read-only copy for integrity, installation and person binding, and agreement with the witness.
+Missing or conflicting proof, an outstanding lock or interrupted control holds the release before the merge, tag and sync PR. A blank
+installation or pristine empty registry also holds the release because Person Lookup needs an existing workspace. Keep Relay stopped and
+preserve the evidence for forward recovery. Backed conversion verifies its source and backup again.
 
-For marker 9, the release verifies the original version 4 registry and its continuity record, the login files and closed browser records. It requires a schema 30 database without later enrollment files or separate logs. Before merging, the release requires a verified shutdown backup for that installation and workspace. It checks the private file against its manifest and compares the database generation and contents with the stopped store. Earlier backups can remain alongside the matching copy. The release runs the database migrations on a disposable copy outside the installation, state and artifact folders. This leaves the installation unchanged.
+For marker 9, the release verifies the original version 4 registry and its continuity record, the login files and closed browser records. It
+requires a schema 30 database without later enrollment files or separate logs. Before merging, the release requires a verified shutdown
+backup for that installation and workspace. It checks the private file against its manifest and compares the database generation and
+contents with the stopped store. Earlier backups can remain alongside the matching copy. The release runs the database migrations on a
+disposable copy outside the installation, state and artifact folders. This leaves the installation unchanged.
 
-If no shutdown backup matches marker 9, keep the existing copies. Open the installed version, resolve unfinished work, press Control+Q and choose **Pause all and quit**. Run the release command again to check the backup. Relay skips a workspace held at startup. If the check still refuses after a clean quit, keep production stopped for recovery and give support the refusal codes. If shutdown or data integrity is uncertain, keep production stopped for recovery.
+If no shutdown backup matches marker 9, keep the existing copies. Open the installed version, resolve unfinished work, press Control+Q and
+choose **Pause all and quit**. Run the release command again to check the backup. Relay skips a workspace held at startup. If the check
+still refuses after a clean quit, keep production stopped for recovery and give support the refusal codes. If shutdown or data integrity is
+uncertain, keep production stopped for recovery.
 
 For an already stopped marker 10 or 11 installation, confirm the shutdown backup separately. The release checks the store witness but does not verify an earlier shutdown copy for these markers.
 
 ## Quit an older dashboard
 
-If the running version cannot prove a current workspace, the command stops before promotion. Leave the process and data intact. In that version’s dashboard, finish or resolve every run and parked write. Resolve any open browser session, unfinished sign-out or missing workbook version reported by the command.
+If the running version cannot prove a current workspace, the command stops before promotion. Leave the process and data intact. In that
+version’s dashboard, finish or resolve every run and parked write. Resolve any open browser session, unfinished sign-out or missing workbook
+version reported by the command.
 
-- For marker 9, press Control+Q and choose **Pause all and quit**. After shutdown, run the release command again to verify the [stopped backup](../../docs/reference/clock-config-secrets.md#current-authority-schema-and-boot-states).
+- For marker 9, press Control+Q and choose **Pause all and quit**. After shutdown, run the release command again to verify the
+  [stopped backup](../../docs/reference/clock-config-secrets.md#current-authority-schema-and-boot-states).
 - For markers 10 and 11, press Control+Q to open **Quit Relay?** and choose **Quit**. Confirm shutdown and the backup separately before retrying.
 
 If the dashboard is unreachable, quit was interrupted or custody is uncertain, keep the release on hold for operator recovery. Never force quit, replay an uncertain command or remove a lock.
@@ -42,7 +59,14 @@ npm run release -- "$pr_number" --go || exit 1
 
 After shutdown verification, the command holds Relay’s lifetime lock through deployment. It merges the approved staging head in GitHub and confirms that the resulting merge tree equals the approved staging tree before publishing generated release notes or opening or reusing the main-to-staging sync PR. If the merge has already happened with a different tree, production remains stopped and the operator must prepare an approved forward fix. The fetched `origin/main` and the fetched tag must both resolve to the approved merge commit before the command switches the production checkout. It checks the separate production worktree’s canonical root, origin, clean status and index before switching, and verifies its detached commit and approved tree after switching before dependency installation and builds. The release launcher also checks that the local `origin/main` still points to that exact commit.
 
-Run the command from a clean tooling checkout whose Git tree matches the approved staging commit. The command checks the checkout containing the running tooling before quitting Relay, including staged changes, working changes, untracked files and hidden index entries. The tooling may be in a separate checkout from production and its commit ID may differ when the trees are identical. After publishing and building, the command verifies the tooling again against the verified merge commit’s tree and requires that tree to equal the approved staging tree. Missing or changed proof prevents conversion. While holding the lifetime lock, the command takes exclusive stopped maintenance ownership of an existing installation. It advances marker 9 to marker 10 when needed, verifies the conversion backup for the registered workspace, converts the login registry from marker 10 to marker 11, releases maintenance ownership and requires shared admission under the same lock to check `person-lookup-canary`. A blocked check stops the release before dashboard or Chromium startup.
+Run the command from a clean tooling checkout whose Git tree matches the approved staging commit. The command checks the checkout containing
+the running tooling before quitting Relay, including staged changes, working changes, untracked files and hidden index entries. The tooling
+may be in a separate checkout from production and its commit ID may differ when the trees are identical. After publishing and building, the
+command verifies the tooling again against the verified merge commit’s tree and requires that tree to equal the approved staging tree.
+Missing or changed proof prevents conversion. While holding the lifetime lock, the command takes exclusive stopped maintenance ownership of
+an existing installation. It advances marker 9 to marker 10 when needed, verifies the conversion backup for the registered workspace,
+converts the login registry from marker 10 to marker 11, releases maintenance ownership and requires shared admission under the same lock to
+check `person-lookup-canary`. A blocked check stops the release before dashboard or Chromium startup.
 
 The command prints the private startup log path, verifies that the new listener belongs to the launched process group and confirms a fresh production session. The local smoke probe verifies that the production checkout’s detached HEAD still matches the verified tag. It uses the dependencies installed in that checkout to stage both shipped Fast Duo file sets in temporary directories. Full headless Chromium opens the dashboard root and checks that the Workspace rail is visible. The probe validates the page’s own workspace responses and compares a digest of the workspace and epoch with the confirmed client’s digest through a private pipe. Missing or conflicting evidence stops the smoke before Person Lookup. The tag is the update check for this build.
 
