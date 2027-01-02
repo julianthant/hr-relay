@@ -72,6 +72,7 @@ describe("store query plans", () => {
     ["lifecycleJournal.findDelegationParentHold", /SEARCH commands USING INDEX commands_source_command_idx \(family=\? AND <expr>=\?\)/u],
     ["lifecycleJournal.hasCompetingWriteTransition", /SEARCH commands USING INDEX commands_request_run_idx \(family=\? AND <expr>=\?\)/u],
     ["writeIntents.listOwned", /SEARCH write_intents USING INDEX write_intents_owner_idx \(run_id=\?\)/u],
+    ["writeIntents.listOpenByRun", /SEARCH write_intents USING INDEX write_intents_owner_idx \(run_id=\? AND status=\?\).*SEARCH write_intents USING INDEX write_intents_payload_run_idx/su],
     ["writeIntents.listForShutdown", /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u],
   ] as const)("traces the indexed lookup for %s", (source, expected) => {
     const reads = audit.planned.filter(statement => statement.sources.includes(`traced: ${source}`));
@@ -114,6 +115,18 @@ describe("store query plans", () => {
       using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
       const detail = raw.prepare(`EXPLAIN QUERY PLAN ${reads[0]?.sql ?? ""}`).all(randomUUID()).map(row => row.detail).join("\n");
       assert.match(detail, /SEARCH write_attempts USING INDEX sqlite_autoindex_write_attempts_\d+ \(intent_id=\?\)/u);
+      assert.doesNotMatch(detail, /USE TEMP B-TREE/u);
+    } finally { await fixture.dispose(); }
+  });
+  it("reads a workflow's deleted Reruns through its unique key without a sort", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() => fixture.database.authority.deletedRuns.listStartedFrom("separations"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM deleted_runs"));
+      assert.deepEqual(reads.map(({ sql }) => normalizeSql(sql)), ["SELECT * FROM deleted_runs WHERE workflow = ? AND json_extract(receipt_json, '$.sourceRunId') IS NOT NULL"]);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const detail = raw.prepare(`EXPLAIN QUERY PLAN ${reads[0]?.sql ?? ""}`).all("separations").map(row => row.detail).join("\n");
+      assert.match(detail, /SEARCH deleted_runs USING INDEX sqlite_autoindex_deleted_runs_2 \(workflow=\?\)/u);
       assert.doesNotMatch(detail, /USE TEMP B-TREE/u);
     } finally { await fixture.dispose(); }
   });

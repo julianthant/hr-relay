@@ -37,6 +37,14 @@ export function readEarlierSave<T>(taskId: AnyCommitTaskContract["id"], read: ()
   }
 }
 
+export function checksRetryableSaves(node: TransactionRuntimeNode) {
+  return node.onAbsence === "stay-parked" && node.commit.uses.writeSafety.idempotency.oneOpenWrite === undefined;
+}
+
+export function unresolvedEarlierSave(taskId: AnyCommitTaskContract["id"], earlierWriteIntentId: string) {
+  return new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId });
+}
+
 export function requestedParkedWriteRecheck(
   repositories: Pick<AuthorityRepositories, "writeIntents"> & Parameters<typeof authenticateStoredParkedWriteRecheck>[0],
   run: RunRecord,

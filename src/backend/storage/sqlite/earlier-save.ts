@@ -1,13 +1,15 @@
 import { sourceRunIdOf, type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
-  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom">;
-  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem">;
-  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved">;
+  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom" | "listChildren">;
+  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem" | "listStartedFrom">;
+  writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved" | "listOpenByRun">;
 }>;
-type UnresolvedSave = ReturnType<EarlierSaveRepositories["writeIntents"]["listUnresolved"]>[number];
+type UnresolvedSave = Extract<WriteIntentRecord, { status: "attempting" | "parked" | "retryable" }>;
+type IncludeRetryable = (save: Extract<WriteIntentRecord, { status: "retryable" }>) => boolean;
 type BrokenChain = "source-deleted" | "chain-unavailable";
 type EarlierSaveCheck = Readonly<{ state: "clear" | BrokenChain } | { state: "unresolved"; save: UnresolvedSave; saves: readonly UnresolvedSave[] }>;
 
@@ -26,7 +28,7 @@ function addSuccessor(successors: Map<string, Item[]>, sourceId: string | undefi
   successors.set(sourceId, found);
 }
 
-function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories) {
+function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, collectOwners: boolean) {
   const read = new Map<string, RunRecord | undefined>();
   const remember = (run: RunRecord) => read.set(run.envelope.runId, read.get(run.envelope.runId) ?? run);
   const deleted = new Map<string, DeletedRunRecord | undefined>();
@@ -59,6 +61,9 @@ function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories) {
     if (loadedWorkflows.has(workflow)) return;
     loadedWorkflows.add(workflow);
     for (const run of runs.listStartedFrom(workflow)) addSuccessor(successors, run.sourceRunId, run);
+    if (collectOwners) {
+      for (const run of deletedRuns.listStartedFrom(workflow)) addSuccessor(successors, run.sourceRunId, run);
+    }
   };
   const runsOfItem = (item: Item) => {
     sourcesOfItem(item);
@@ -118,7 +123,7 @@ function saveFamily(stored: StoredRuns, save: UnresolvedSave): Family {
   return { lineage: parentLineage(stored, save.runId), items };
 }
 
-function itemsThroughLinks(stored: StoredRuns, family: Family): ReadonlySet<string> {
+function itemsThroughLinks(stored: StoredRuns, family: Family, owners?: Set<string>): ReadonlySet<string> {
   const found = new Set<string>();
   const pending = [...family.items.values()];
   for (const item of pending) {
@@ -129,6 +134,7 @@ function itemsThroughLinks(stored: StoredRuns, family: Family): ReadonlySet<stri
       if (source !== undefined) pending.push(source);
     }
     for (const run of stored.runsOfItem(item)) {
+      owners?.add(run.runId);
       for (const successor of stored.successorsOf(run)) pending.push(successor);
     }
   }
@@ -140,27 +146,42 @@ function sharesItemUnderOneRoot(own: Family, saved: Family): boolean {
   return [...saved.items].some(([runId, item]) => saved.lineage.has(runId) && !own.lineage.has(runId) && ownItems.has(itemKey(item)));
 }
 
-function matchingSaves(stored: StoredRuns, own: Family, unresolved: readonly UnresolvedSave[]): readonly UnresolvedSave[] {
-  if (unresolved.length === 0) return [];
-  const ownItems = itemsThroughLinks(stored, own);
-  return unresolved.filter(save => {
+function openSaves({ runs, writeIntents }: EarlierSaveRepositories, owners: Set<string>, include: IncludeRetryable) {
+  const saves: UnresolvedSave[] = [];
+  for (const id of owners) {
+    for (const child of runs.listChildren(id)) owners.add(child.envelope.runId);
+    for (const save of writeIntents.listOpenByRun(id)) {
+      if (save.status === "attempting" || save.status === "parked" || (save.status === "retryable" && include(save))) saves.push(save);
+    }
+  }
+  return saves;
+}
+
+function matchingSaves(stored: StoredRuns, own: Family, repositories: EarlierSaveRepositories, include?: IncludeRetryable): readonly UnresolvedSave[] {
+  const unresolved = include === undefined ? repositories.writeIntents.listUnresolved() : [];
+  if (include === undefined && unresolved.length === 0) return [];
+  const owners = new Set(own.items.keys());
+  const ownItems = itemsThroughLinks(stored, own, include && owners);
+  const candidates = include === undefined ? unresolved : openSaves(repositories, owners, include);
+  return candidates.filter(save => {
+    if (save.status === "retryable" && own.lineage.has(save.runId)) return true;
     const saved = saveFamily(stored, save);
     if ([...saved.lineage].some(runId => own.lineage.has(runId))) return sharesItemUnderOneRoot(own, saved);
     return [...itemsThroughLinks(stored, saved)].some(item => ownItems.has(item));
   });
 }
 
-export function earlierSaveChecker(repositories: EarlierSaveRepositories) {
-  const stored = storedRuns(repositories);
+export function earlierSaveChecker(repositories: EarlierSaveRepositories, include?: IncludeRetryable) {
+  const stored = storedRuns(repositories, include !== undefined);
   return (run: RunRecord): EarlierSaveCheck => {
     stored.remember(run);
     const own = ownFamily(stored, run);
-    const saves = matchingSaves(stored, own, repositories.writeIntents.listUnresolved());
+    const saves = matchingSaves(stored, own, repositories, include);
     const save = saves.find(other => other.status === "attempting") ?? saves[0];
     return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save, saves };
   };
 }
 
-export function checkEarlierSaves(repositories: EarlierSaveRepositories, run: RunRecord): EarlierSaveCheck {
-  return earlierSaveChecker(repositories)(run);
+export function checkEarlierSaves(repositories: EarlierSaveRepositories, run: RunRecord, include?: IncludeRetryable): EarlierSaveCheck {
+  return earlierSaveChecker(repositories, include)(run);
 }
