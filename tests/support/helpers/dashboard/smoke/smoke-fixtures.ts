@@ -78,12 +78,8 @@ export const test = base.extend<TestFixtures>({
     try {
       await use(server);
     } finally {
-      if (scenario !== "live-lifecycle") {
-        await saveFailureFrame(page, testInfo);
-        await closeScenario(page, server);
-      } else {
-        await server.close();
-      }
+      try { await saveFailureFrame(page, testInfo); }
+      finally { await closeScenario(page, server); }
     }
   },
   failures: [async ({ page }, use) => {
