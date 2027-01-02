@@ -952,6 +952,9 @@ It clears the text unless the operator edited it or changed the ordered attachme
 the operator then reversed the edit. Refusals, reads in progress and file status changes do not
 count as edits. Each text edit saves the same text for the controller and the message box.
 Clearing the box after confirmation leaves the controller prompt intact.
+Rename and Delete use the chat revision shown when the operator opens the dialog, including for
+other rows in History. If the chat changed or disappeared, Relay refuses the edit, refreshes History
+and shows the conflict. The operator must reopen the dialog to try again.
 Choosing a chat in History keeps History open until Relay saves the selection and reads the chat back.
 The save receipt must name the chosen chat and advance its expected revision by one. The chat must
 still be listed and selected on the server, including in the latest list reported while the transcript

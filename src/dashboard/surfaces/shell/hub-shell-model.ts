@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AssistantFailureCode } from "../../../models/dashboard/assistant.js";
 
-export interface HubChat { readonly id: string; readonly title: string; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
+export interface HubChat { readonly id: string; readonly title: string; readonly revision?: number; readonly minutes: number; readonly group: "Today" | "Yesterday" | "Earlier" }
+export type ChatEdit = { readonly expectedRevision: number | undefined };
 export interface HubChatsPort {
   readonly source: "local";
   read(this: void): readonly HubChat[];
-  rename(id: string, title: string): Promise<void>;
-  remove(id: string): Promise<void>;
+  rename(id: string, title: string, edit?: ChatEdit): Promise<void>;
+  remove(id: string, edit?: ChatEdit): Promise<void>;
   create(signal?: AbortSignal): Promise<HubChat>;
   selectedId?(): string | undefined;
   select?(id: string, signal?: AbortSignal): Promise<void>;
@@ -93,13 +94,13 @@ export function useHubChats(supplied?: HubChatsPort) {
       replaceChoice(choice);
       setError('');
     },
-    rename: (id: string, title: string) => settle(() => port.rename(id, title), 'Chat could not be renamed.'),
+    rename: (id: string, title: string, expectedRevision?: number) => settle(() => port.rename(id, title, { expectedRevision }), 'Chat could not be renamed.'),
     nameAutomatically: async (id: string, title: string) => {
       const result = await attempt(() => port.rename(id, title));
       if (!result.saved && !changedElsewhere(result)) setError(refusalText(result, 'Chat could not be renamed.'));
       setSettled(count => count + 1);
     },
-    remove: (id: string) => settle(() => port.remove(id), 'Chat could not be deleted.'),
+    remove: (id: string, expectedRevision?: number) => settle(() => port.remove(id, { expectedRevision }), 'Chat could not be deleted.'),
     create: () => choose(undefined, async signal => (await port.create(signal)).id, 'Chat could not be created.'),
   };
 }

@@ -1,18 +1,18 @@
 import { ASSISTANT_FAILURES, type AssistantHistoryView } from '../../../models/dashboard/assistant.js';
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
-import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
+import type { ChatEdit, HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import {
   changed, inTurn, observe, readBack, readServedChat, refresh, reload, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 
 const DAY_MS = 86_400_000;
 
-function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
+function chatOf({ id, title, revision, createdAt }: AssistantHistoryView['chats'][number], now: number): HubChat {
   const created = new Date(createdAt);
   const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - new Date(created).setHours(0, 0, 0, 0)) / DAY_MS);
   const minutes = Math.max(0, Math.floor((now - created.getTime()) / 60_000));
-  return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
+  return { id, title, revision, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
 type ServedChanges = () => AssistantChanges | undefined;
@@ -34,6 +34,12 @@ const listedRevision = ({ chats }: Pick<AssistantHistoryView, 'chats'>, id: stri
 function targetOf(store: HistoryStore, id: string, known = 0) {
   const listed = listedRevision(store.view, id) ?? 0;
   return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed, known) };
+}
+
+function editTarget(store: HistoryStore, id: string, edit: ChatEdit | undefined) {
+  if (edit === undefined) return targetOf(store, id);
+  if (edit.expectedRevision === undefined) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
+  return { conversationId: id, expectedRevision: edit.expectedRevision };
 }
 
 async function saveSelection(store: HistoryStore, unverified: Set<string>, id: string, signal: AbortSignal): Promise<number> {
@@ -90,14 +96,14 @@ export function historyChats(store: HistoryStore, served?: ServedChanges): HubCh
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());
     },
-    async rename(id, name) {
+    async rename(id, name, edit) {
       const title = name.trim();
       if (!title || title.length > 200) throw Error('HUB_CHAT_TITLE_INVALID');
-      await write(store, { operation: 'rename', ...targetOf(store, id), title });
+      await write(store, { operation: 'rename', ...editTarget(store, id, edit), title });
       await refresh(store, id);
     },
-    async remove(id) {
-      await write(store, { operation: 'clear', ...targetOf(store, id) });
+    async remove(id, edit) {
+      await write(store, { operation: 'clear', ...editTarget(store, id, edit) });
       await reload(store);
     },
   };

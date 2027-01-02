@@ -26,6 +26,33 @@ const oldChat = (id: string, title: string) => ({ id, title, minutes: 3, group: 
 const imports = (writes: readonly unknown[]) => writes.filter((write): write is Extract<AssistantHistoryOperation, { operation: 'import' }> =>
   typeof write === 'object' && write !== null && 'operation' in write && write.operation === 'import');
 
+it('refuses manual edits without a displayed revision even when the chat is cached', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  const before = w.server.writes.length, edit = { expectedRevision: undefined };
+  const unavailable = { message: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE };
+  await assert.rejects(history.chats.rename(chat.id, 'By hand', edit), unavailable);
+  await assert.rejects(history.chats.remove(chat.id, edit), unavailable);
+  assert.equal(w.server.writes.length, before);
+});
+
+it('uses the displayed revision on the first manual rename after a saved local answer', async () => {
+  const w = world(), history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  await history.local(chat.id, 'Synthetic reply');
+  const [shown] = history.chats.read();
+  assert.ok(shown);
+  const { revision } = await w.server.client.assistantConversation(chat.id);
+  assert.equal(shown.revision, revision);
+  await history.chats.rename(chat.id, 'Reviewed chat', { expectedRevision: shown.revision });
+  assert.deepEqual(w.server.writes.at(-1), { operation: 'rename', conversationId: chat.id, expectedRevision: revision, title: 'Reviewed chat' });
+  const stored = await w.server.client.assistantConversation(chat.id);
+  assert.equal(stored.title, 'Reviewed chat');
+  assert.deepEqual(stored.messages.map(message => message.text), ['Synthetic reply']);
+});
+
 it('creates one chat for an empty profile and keeps rename, select, drafts and clear on the served rows', async () => {
   const w = world(), store = await w.open();
   const [first] = store.chats.read(); assert.ok(first); assert.equal(first.title, 'New chat'); assert.equal(store.blocked(), false);
