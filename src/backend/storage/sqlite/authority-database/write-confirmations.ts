@@ -1,3 +1,4 @@
+import { holdsWriteAnswer } from "../write-answer-authority.js";
 import { settleCancelledSave } from "./cancelled-save-settlement.js";
 import type { z } from "zod";
 import { ConfirmationPublicationSchema, confirmedOperationTimeline, reconstructConfirmedOperation, type ConfirmationPublication } from "../../../../models/events/confirmed-operation.js";
@@ -26,6 +27,7 @@ export type WriteConfirmationConnection = Readonly<{
   }>;
   transaction<T>(work: () => T): T;
   readRun(runId: string): RunRecord | undefined;
+  holdsWriteAnswer(run: RunRecord): boolean;
   readCommand: AuthorityRepositories["commands"]["get"];
   readAudit(id: string): CommandAuditRecord | undefined;
   assertCurrentExecution(runId: string, claim: z.infer<typeof RunClaimTokenSchema>): void;
@@ -199,6 +201,7 @@ function settleResolvedParkedAbsence(connection: WriteConfirmationConnection, in
     if (Date.parse(request.settlement.evidence.observedAt) < Date.parse(run.lifecycle.claimedAt)) {
       throw new Error("parked-write-resolution-absence-proof-mismatch");
     }
+    if (connection.holdsWriteAnswer(run)) throw new Error("parked-write-absence-answer-unverified");
     const {parkedCode:_code,message:_message,authorityReason:_reason,status:_status,recheck:_recheck,...base} = current;
     const intent = WriteIntentRecordSchema.parse({...base,status:next.status,settlement:request.settlement,
       resolvedAt:request.resolution.resolvedAt,version:current.version+1,updatedAt:request.resolution.resolvedAt,resolution:request.resolution});
@@ -266,6 +269,7 @@ export function bindWriteConfirmationConnection(session: SessionReader<"clock" |
     now: () => session().clock.now().toISOString(),
     transaction: work => session().withAuthorityTransaction(work),
     readRun: runId => session().runRows.read(runId),
+    holdsWriteAnswer: run => holdsWriteAnswer(session().repositories(), run, "active-claim"),
     readCommand: id => session().repositories().commands.get(id),
     readAudit: id => session().repositories().commandAudits.get(id),
     assertCurrentExecution: (id, claim) => assertCurrentExecution(session().executionProofConnection, id, claim),

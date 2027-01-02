@@ -1,7 +1,7 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { Button, EmptyState, FailureNotice, Tooltip } from "../ds/ui.js";
-import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
+import { damagedRunOf, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
 import { accountDeletionControl } from "./account-deletion-model.js";
@@ -27,14 +27,14 @@ function BootFailure({ session }: { session: DashboardSession }) {
     ?? (profile?.state === "refused" ? startupProblem(profile.code, profile.message) : code === undefined ? UNSERVED_START_FAILURE : startupProblem(code));
   const profileCode = profile?.state === "error" || profile?.state === "refused" ? profile.code
     : profile?.state === "signed-out" && profile.logoutIncomplete ? "PROFILE_LOGOUT_INCOMPLETE" : undefined;
-  return <BootFailureNotice reason={reason} restart={startupNeedsRestart(profileCode ?? code)} />;
+  return <BootFailureNotice reason={reason} restart={startupNeedsRestart(profileCode ?? code)} damagedSave={damagedRunOf(profile) !== undefined} />;
 }
 
-export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
+export function BootFailureNotice({ reason, restart = false, damagedSave = false }: { reason: string; restart?: boolean; damagedSave?: boolean }) {
   const causeId = useId();
   const message = reason.replace(/\.$/u, "");
   const cause = message.split(/(?<=\.) /u)[0];
-  const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
+  const summary = restart && !damagedSave ? "Quit and reopen Relay" : damagedSave || cause.length > 60 ? "Ask support to check the workspace" : cause;
   const remainder = summary === cause ? reason.slice(summary.length) : ` · ${reason}`;
   const detail = summary === message ? undefined : reason;
   return (

@@ -1,28 +1,19 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { it, vi } from "vitest";
-import { rebaseCloneSettings } from "../../../scripts/verify/disposable-clone-settings.js";
+import { adoptCopiedBrowserRoot, rebaseCloneSettings } from "../../../scripts/verify/disposable-clone-settings.js";
 import { copyDisposableProfile, rebindControlWorkspace } from "../../../scripts/verify/prelogin-rehearsal.js";
 import { assertProfileBrowserRoot } from "../../../src/backend/app/composition/profile-credential-inventory.js";
 import { upgradeRegisteredPersonStores } from "../../../src/backend/app/composition/startup-person-stores.js";
 import { resolveConfigWithProvenance } from "../../../src/backend/app/config/resolve.js";
-import { executeSettingsCommand } from "../../../src/backend/runs/commands/settings-command.js";
-import { createSettingsApplicationExecutor } from "../../../src/backend/runs/commands/settings-service.js";
-import { activeSettingsConfig, readBootSettings } from "../../../src/backend/runtime/settings/settings-runtime.js";
 import type { RuntimeAdmission } from "../../../src/backend/storage/admission/admission.js";
 import { acquireEntrypointAdmission } from "../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
-import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
-import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
 import { hostConfigFacts } from "../../../src/models/config/host-display.js";
-import { deriveSettingsPatchFingerprint, SettingsPatchSchema } from "../../../src/models/config/settings.js";
-import { systemIdFactory } from "../../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
-import { systemClock } from "../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
+import { activeState, holdAdmission, saveSettings } from "../../support/helpers/backend/copied-profile-settings.js";
 
 const host = hostConfigFacts({});
 const refusal = vi.hoisted(() => ({ next: false }));
@@ -37,60 +28,6 @@ vi.mock("../../../src/backend/runs/commands/settings-service.js", async importOr
   } };
 });
 
-function openSettings(person: RuntimeAdmission) {
-  const credentials = createCredentialStore({ admission: person, stateRoot: person.stateRoot });
-  const authority = AuthorityDatabase.open(person, { path: join(person.stateRoot, "state.db"), busyTimeoutMs: 5000, migrationOwner: "clone-settings-test" },
-    { clock: systemClock, credentials });
-  const resolve = (settings: unknown) => resolveConfigWithProvenance(settings, host, systemClock,
-    { stateRoot: person.stateRoot, artifactRoot: person.artifactRoot });
-  return { authority, credentials, resolve };
-}
-
-function saveSettings(person: RuntimeAdmission, paths: Readonly<Record<string, string>>): void {
-  const { authority, credentials, resolve } = openSettings(person);
-  try {
-    const saved = authority.withAuthorityTransaction(repositories => {
-      const current = readBootSettings(repositories);
-      if (repositories.runtimeConfig.get() === undefined) {
-        const { config, fingerprint, provenance, preferences, preferencesFingerprint } = resolve(current.settings);
-        repositories.runtimeConfig.initialize({ configSnapshotId: randomUUID(), revision: current.revision, config, fingerprint, provenance,
-          preferences, preferencesFingerprint, capturedAt: systemClock.now().toISOString(), capturedBy: LOCAL_OPERATOR_ACTOR_ID });
-      }
-      return current;
-    });
-    if (Object.keys(paths).length === 0) return;
-    const patch = SettingsPatchSchema.parse(Object.fromEntries(Object.entries(paths).map(([key, set]) => [`paths.${key}`, { set }])));
-    const applied = executeSettingsCommand({ authority, settings: createSettingsApplicationExecutor(resolve, credentials), clock: systemClock, ids: systemIdFactory }, {
-      commandId: randomUUID(), requestedAt: systemClock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-      source: "settings-surface", family: "settings", type: "apply-settings", target: { expectedRevision: saved.revision },
-      payload: { settingsSchemaHash: saved.settingsSchemaHash, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch },
-    });
-    assert.equal(applied.state, "applied");
-  } finally { authority.close(); }
-}
-
-function holdForShutdown(person: RuntimeAdmission): void {
-  const { authority } = openSettings(person);
-  try {
-    authority.withAuthorityTransaction(repositories => {
-      const active = repositories.runtimeConfig.get();
-      assert.ok(active);
-      repositories.runs.holdAdmission({ commandId: randomUUID(), runtimeGeneration: active.generation, reason: "shutdown" });
-    });
-  } finally { authority.close(); }
-}
-
-function activeState(person: RuntimeAdmission) {
-  const { authority } = openSettings(person);
-  try {
-    return authority.withAuthorityReadSnapshot(() => {
-      const saved = readBootSettings(authority.authority);
-      return { paths: activeSettingsConfig(authority.authority).paths, saved: saved.settings, revision: saved.revision,
-        active: authority.authority.runtimeConfig.get(), admission: authority.authority.runs.admission() };
-    });
-  } finally { authority.close(); }
-}
-
 function extensionDirectory(path: string): string {
   mkdirSync(path, { mode: 0o700 });
   writeFileSync(join(path, "workflow-manifest.json"), JSON.stringify({ manifest_version: 3, name: "clone-settings-test" }), { mode: 0o600 });
@@ -98,13 +35,14 @@ function extensionDirectory(path: string): string {
 }
 
 async function withClone(paths: (root: string) => Readonly<Record<string, string>>,
-  work: (clone: Readonly<{ workspace: string; person: RuntimeAdmission; sourceBrowserRoot: string }>) => void) {
+  work: (clone: Readonly<{ workspace: string; person: RuntimeAdmission; source: string; sourceBrowserRoot: string }>) => void,
+  hold: "shutdown" | "update" = "shutdown") {
   const source = await createBoundProfileFixture();
   const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-clone-settings-")));
   try {
     const profileId = source.admission.profileBinding.profileId;
     saveSettings(source.admission, paths(root));
-    holdForShutdown(source.admission);
+    holdAdmission(source.admission, hold);
     const sourceBrowserRoot = activeState(source.admission).paths.browserProfileRoot;
     await source.closeController();
     const workspace = join(root, "clone");
@@ -117,7 +55,7 @@ async function withClone(paths: (root: string) => Readonly<Record<string, string
       await upgradeRegisteredPersonStores(workspace, lifetime, host);
       machine = acquireEntrypointAdmission(workspace, "exclusive", lifetime);
       person = machine.profiles.admitProfile(profileId);
-      work({ workspace, person, sourceBrowserRoot });
+      work({ workspace, person, source: source.workspace, sourceBrowserRoot });
     } finally { person?.release(); machine?.release(); await lifetime.close(); }
   } finally { await source.close(); rmSync(root, { recursive: true, force: true }); }
 }
@@ -167,5 +105,72 @@ it("leaves the clone's active snapshot, saved revision and admission unchanged w
       assert.throws(() => rebase(workspace, person), { message: "clone-settings-test-clone-path-reset-refused" });
     } finally { refusal.next = false; }
     assert.deepEqual(activeState(person), before);
+  });
+});
+
+function adopt(workspace: string, person: RuntimeAdmission, sourceWorkspace: string) {
+  return adoptCopiedBrowserRoot({ person, workspace, sourceWorkspace, host, owner: "clone-settings-test" });
+}
+
+it("moves the browser folder copied from the named source once and keeps the saved settings", async () => {
+  await withClone(() => ({}), ({ workspace, person, source, sourceBrowserRoot }) => {
+    const copied = activeState(person);
+    assert.equal(copied.paths.browserProfileRoot, sourceBrowserRoot);
+
+    assert.equal(adopt(workspace, person, source), true);
+
+    const adopted = activeState(person);
+    assert.equal(adopted.paths.browserProfileRoot, join(person.stateRoot, "browsers"));
+    assertProfileBrowserRoot(person, adopted.paths.browserProfileRoot);
+    assert.deepEqual(adopted.saved, copied.saved);
+    assert.equal(adopted.revision, copied.revision);
+
+    assert.equal(adopt(workspace, person, source), false);
+    assert.deepEqual(activeState(person), adopted);
+  });
+});
+
+it("leaves a browser folder from another workspace for the root check to refuse", async () => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    const copied = activeState(person);
+    assert.equal(adopt(workspace, person, `${source}-other`), false);
+    assert.deepEqual(activeState(person), copied);
+    assert.throws(() => assertProfileBrowserRoot(person, copied.paths.browserProfileRoot), { code: "PROFILE_BROWSER_ROOT_REFUSED" });
+  });
+});
+
+it("refuses a saved outside path without clearing it or changing the copy", async () => {
+  await withClone(outsidePaths, ({ workspace, person, source }) => {
+    const copied = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-external-settings-path-refused" });
+    assert.deepEqual(activeState(person), copied);
+  });
+});
+
+it("refuses to move the browser folder past an admission hold that shutdown did not place", async () => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    const held = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-admission-held" });
+    assert.deepEqual(activeState(person), held);
+  }, "update");
+});
+
+it.each(["update", "logout"] as const)("keeps an adjusted copy unchanged when a later %s hold is in place", async hold => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    assert.equal(adopt(workspace, person, source), true);
+    holdAdmission(person, hold);
+    const held = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-admission-held" });
+    assert.deepEqual(activeState(person), held);
+  });
+});
+
+it("keeps an adjusted copy unchanged when a later saved path leaves the copy", async () => {
+  await withClone(() => ({}), ({ workspace, person, source }) => {
+    assert.equal(adopt(workspace, person, source), true);
+    saveSettings(person, outsidePaths(dirname(workspace)));
+    const saved = activeState(person);
+    assert.throws(() => adopt(workspace, person, source), { message: "clone-settings-test-external-settings-path-refused" });
+    assert.deepEqual(activeState(person), saved);
   });
 });

@@ -6,7 +6,7 @@ import { type DelegationAuthenticationMemo, memoizedDelegationGroup, newDelegati
 import type { AuthorityConnection, AuthorityDelegationOperations } from "./connection.js";
 
 type DelegationInvocations = ReturnType<AuthorityConnection["readDelegationInvocations"]>;
-type OperationReads = { memo: DelegationAuthenticationMemo; invocations: Map<string, DelegationInvocations> };
+type OperationReads = { saveScope: object; memo: DelegationAuthenticationMemo; invocations: Map<string, DelegationInvocations> };
 type WaitRead = ReturnType<AuthorityRepositories["dependencies"]["waitState"]>;
 type SnapshotReads = OperationReads & { waits: Map<string, WaitRead> };
 type MemoState = {
@@ -19,16 +19,26 @@ type MemoConnection = Pick<AuthorityConnection, "prepare" | "transactionMode"> &
 }>;
 
 function newSnapshotReads(): SnapshotReads {
-  return { waits: new Map(), memo: newDelegationAuthenticationMemo(), invocations: new Map() };
+  return { waits: new Map(), saveScope: Object.freeze({}), memo: newDelegationAuthenticationMemo(), invocations: new Map() };
 }
 
 function operationReads(connection: MemoConnection, state: MemoState): OperationReads | undefined {
   if (state.snapshot !== undefined) return state.snapshot;
+  return transactionReads(connection, state);
+}
+
+function transactionReads(connection: MemoConnection, state: MemoState) {
   const mode = connection.transactionMode();
   if (mode === undefined || mode === "read") return undefined;
   const changes = z.strictObject({ count: z.number().int().nonnegative() }).parse(connection.prepare("SELECT total_changes() AS count").get()).count;
   const reads = state.transaction, rollbacks = connection.savepointRollbacks();
-  if (reads?.changes !== changes || reads.rollbacks !== rollbacks) state.transaction = { changes, rollbacks, memo: newDelegationAuthenticationMemo(), invocations: new Map() };
+  if (reads?.changes !== changes || reads.rollbacks !== rollbacks) state.transaction = {
+    changes,
+    rollbacks,
+    saveScope: Object.freeze({}),
+    memo: newDelegationAuthenticationMemo(),
+    invocations: new Map()
+  };
   return state.transaction;
 }
 
@@ -84,6 +94,8 @@ export function createDelegationReadMemo(connection: MemoConnection) {
     closeSnapshot(): void { state.snapshot = undefined; },
     closeTransaction(): void { state.transaction = undefined; },
     holdSnapshot: () => holdSnapshot(state),
+    saveDecisionScope: () => connection.transactionMode() === "read" ? state.snapshot?.saveScope
+      : transactionReads(connection, state)?.saveScope,
     snapshotMemo: () => state.snapshot?.memo,
     group: (manifest: DelegationManifest) => readGroup(connection, state, manifest),
     waitState: (run: RunRecord | string, view?: "timeline") => readWaitState(connection, state, run, view),

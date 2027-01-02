@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { vi } from "vitest";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
 
@@ -21,7 +23,9 @@ export function shiftAuditedVersion(raw: DatabaseSync, commandId: string, by: 1 
     [String(by), commandId]);
 }
 
-export function editOpenStore(Database: typeof DatabaseSync, { database, profile }: { database: AuthorityDatabase; profile: { path: string } }, edit: (raw: DatabaseSync) => void) {
+type OpenStore = { database: AuthorityDatabase; profile: { path: string } };
+
+export function editOpenStore(Database: typeof DatabaseSync, { database, profile }: OpenStore, edit: (raw: DatabaseSync) => void) {
   const exec = vi.spyOn(Database.prototype, "exec");
   try {
     assert.equal(database.authority.runs.listPage({ offset: 0, limit: 1 }).length, 1);
@@ -31,4 +35,31 @@ export function editOpenStore(Database: typeof DatabaseSync, { database, profile
   } finally {
     exec.mockRestore();
   }
+}
+
+export function damageQueuedAnswer(Database: typeof DatabaseSync, store: OpenStore, writeIntentId: string, damage: "newer attempt" | "unsettled transition") {
+  const { writeIntents, writeAttempts, commandAudits, lifecycleJournal, evidenceReceipts } = store.database.authority;
+  const intent = writeIntents.get(writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck);
+  const { commandId } = intent.recheck;
+  const transition = lifecycleCommandId("write-recheck", commandId);
+  editOpenStore(Database, store, raw => {
+    if (damage === "unsettled transition") {
+      editStoredProof(raw, undefined, "UPDATE commands SET state='admitted', outcome_json=NULL WHERE id=? AND state='succeeded'", [transition]);
+      return;
+    }
+    const id = randomUUID();
+    editStoredProof(raw, undefined, `INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
+      SELECT ?, intent_id, generation+1, run_id, json_set(payload_json,'$.writeAttemptId',?,'$.generation',generation+1), created_at
+      FROM write_attempts WHERE id=?`, [id, id, intent.currentAttemptId]);
+  });
+  const evidence = () => ({
+    intent: writeIntents.get(writeIntentId), attempts: writeAttempts.listByIntent(writeIntentId),
+    answer: commandAudits.findByCommand(commandId), transition: lifecycleJournal.findAuditByCommand(transition),
+    receipt: evidenceReceipts.findByRun(intent.runId),
+  });
+  const before = evidence();
+  assert.ok(before.answer && before.transition);
+  assert.equal(before.attempts.length, damage === "newer attempt" ? 2 : 1);
+  return () => assert.deepEqual(evidence(), before);
 }

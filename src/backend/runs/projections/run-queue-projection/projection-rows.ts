@@ -1,6 +1,5 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import { DAMAGED_ENDING,
-  QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { DAMAGED_ENDING, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
@@ -15,7 +14,7 @@ import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
-  projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
+  damageCardLine, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import { notStarting } from "./projection-row-startup.js";
@@ -25,7 +24,7 @@ import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "queuedCheckControl" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
+  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "queuedCheckControl" | "damageMessage" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -154,11 +153,12 @@ function rowStatus(input: QueueRowInput) {
   const delegationWait = deps.authority.delegationWait?.(run.envelope.runId, input.waitView);
   const operatorWait = read.operatorWait(run);
   const sourceStatus = read.status(run, delegationWait, operatorWait);
-  const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
+  const damageMessage = run.lifecycle.state === "queued" ? deps.authority.damageMessage?.(run) : undefined;
+  const damaged = damageMessage !== undefined;
   const status = damaged ? "blocked" : sourceStatus;
   const consumedHandoff = status === "running" && delegationWait?.consumedHandoff === true;
   const displayStatus = consumedHandoff ? "queued" : status;
-  return { delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, status, displayStatus };
+  return { delegationWait, consumedHandoff, operatorWait, sourceStatus, damaged, damageMessage, status, displayStatus };
 }
 
 function prepareRow(input: QueueRowInput) {
@@ -181,7 +181,7 @@ function prepareRow(input: QueueRowInput) {
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
   const check = checkControl(input);
-  const queuedCheck = !damaged && (check === "held" || check === "resume");
+  const queuedCheck = facts.damageMessage !== DAMAGED_ENDING && (damaged || check === "held" || check === "resume");
   const pauseControl = damaged || check === "held" || review.recordsUnavailable
     ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
@@ -250,7 +250,7 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 }
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
-  if (row.damaged) return { state: "present", value: DAMAGED_ENDING };
+  if (row.damageMessage !== undefined) return { state: "present", value: row.damageMessage };
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
   if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
   if (row.pauseControl.state === "pause-pending") return { state: "present", value: "Restarts this step on Resume" };
@@ -299,7 +299,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : row.recordsUnavailable ? "Could not load records" : cardLine(run, row);
+  const line = damageCardLine(row.damageMessage) ?? (row.recordsUnavailable ? "Could not load records" : cardLine(run, row));
   return {
     title: read.title(run, receipt),
     displayName,

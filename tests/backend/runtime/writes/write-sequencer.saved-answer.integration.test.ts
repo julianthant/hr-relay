@@ -23,6 +23,7 @@ import { prerequisiteWriteFixture } from "../../../support/fixtures/write-prereq
 import { writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createTypedRecheckWorld, termination, TYPED_RECEIPT } from "../../../support/helpers/backend/typed-recheck-world.js";
 import { reachedHooks } from "../../../support/helpers/backend/reached-hooks.js";
+import { editOpenStore, editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
@@ -549,4 +550,47 @@ it.each(["proved", "unproved", "audit mismatch", "already cancelled"] as const)(
   h.world.probeResults.push({ state: "present", proof: receipt });
   assert.equal((await h.resume()).outcomes[0]?.state, "done");
   assert.equal(h.world.events.some(event => event.startsWith("commit-click:")), false);
+});
+
+it.each(["manual Resume", "restart before pause"] as const)("holds a restored Not saved after Saved on %s", async path => {
+  const { h, original, request } = await parkedWorld();
+  const { database, clock, world } = h;
+  const { runId, writeIntentId, generation } = original;
+  const parked = database.authority.runs.get(runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  assert.equal(h.kernel.execute(resolutionCommand("resolve-write-absent", { runId, expectedVersion: parked.version,
+    writeIntentId, intentGeneration: generation }, {})).state, "applied");
+  const older = parkedIntent(database);
+  assert.ok(older.status === "parked" && older.recheck !== undefined);
+  world.probeResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  request();
+  const lifecycle = testRunService(database, clock);
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  if (path === "manual Resume") assert.equal(lifecycle.pause({ commandId: randomUUID(), runId,
+    expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  const before = database.authority.runs.get(runId);
+  assert.ok(before);
+  const attempts = database.authority.writeAttempts.listByIntent(writeIntentId);
+  editOpenStore(DatabaseSync, h, raw => editStoredProof(raw, undefined,
+    "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?", [JSON.stringify(older), older.updatedAt, writeIntentId]));
+  delete world.commitThrows;
+  world.commitOutput = receipt;
+  world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  const restarted = path === "manual Resume" ? h : h.restart();
+  const { machine, admission, lifetime: lock } = h.profile;
+  reconcileStartupCrash({ database: restarted.database, machine, admission, lock, clock, lifecycle: testRunService(restarted.database, clock) });
+  if (path === "manual Resume") {
+    const result = h.kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
+      source: "dashboard", family: "run", type: "resume", target: { runId, expectedVersion: before.version } });
+    assert.ok(result.state === "rejected");
+    assert.match(result.message, /do not save again/iu);
+  }
+  assert.deepEqual((await restarted.resume()).outcomes, []);
+  assert.deepEqual(world.events, []);
+  assert.deepEqual(restarted.database.authority.runs.get(runId), before);
+  assert.deepEqual(parkedIntent(restarted.database), older);
+  assert.deepEqual(restarted.database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+  assert.equal(restarted.database.authority.commands.listRunWriteAnswers(runId).length, 2);
 });

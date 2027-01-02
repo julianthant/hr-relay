@@ -34,7 +34,7 @@ export type ProfileCustodyConnection = Readonly<{
   readActivity(): ApplicationActivity;
   failedReadBackAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
   provedAbsentAttempts(activity: ApplicationActivity): string[];
-  recordedEndingAttempts(activity: ApplicationActivity, unreadable: Set<string>): string[];
+  recordedEndingAttempts(activity: ApplicationActivity, unreadable: Set<string>): ReturnType<typeof recordedEndingWriteAttempts>;
   authorityGeneration(): number;
   readUpgrades(): ReturnType<typeof readAuthorityUpgradeRecords>;
   listSlots: AuthorityRepositories["workerSlots"]["list"];
