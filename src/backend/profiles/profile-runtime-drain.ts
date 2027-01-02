@@ -1,3 +1,4 @@
+import { logoutBlockingWrites } from "../storage/maintenance/profile-custody.js";
 import { randomUUID } from "node:crypto";
 import type { AssistantDisconnect } from "../../models/profiles/account-deletion-notice.js";
 import type { ProfileBusyCounts } from "../../models/profiles/public-profile.js";
@@ -188,9 +189,11 @@ export async function drainForLogout(state: DrainDependencies, token: string, bo
 function holdLogoutAdmission(entry: Owned, profileId: string, commandId: string): void {
   const { database } = entry.context!;
   database.withAuthorityTransaction(repositories => {
-    const { runs, writeIntents, unreadableWriteRunIds } = database.custody.readProfileResourceCustody();
+    const facts = database.custody.readProfileResourceCustody();
+    const { runs, unreadableWriteRunIds } = facts;
     const claimed = new Set<string>(runs.filter(run => runClaim(run) !== undefined).map(run => run.envelope.runId));
-    if (unreadableWriteRunIds !== undefined || strandedSaves(writeIntents, claimed) > 0) {
+    const blocking = logoutBlockingWrites(facts);
+    if (unreadableWriteRunIds !== undefined || blocking.some(intent => intent.status === "retryable") || strandedSaves(blocking, claimed) > 0) {
       throw new DrainBusyRefusal(entry.activity!.busyCounts(profileId), unreadableWriteRunIds?.[0]);
     }
     const runtime = repositories.runtimeConfig.get();
