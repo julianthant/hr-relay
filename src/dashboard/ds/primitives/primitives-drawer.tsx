@@ -5,7 +5,7 @@ import { cn } from "../../lib/class-names.js";
 import { dsElev, dsIcon, dsLayer, dsText } from "../theme/tokens.js";
 import { IconButton } from "./primitives-core.js";
 import { Scrim } from "./primitives-overlay.js";
-import { protectNestedPopupEscape, useEntered, useRegisterModal } from "./overlay-model.js";
+import { protectNestedPopupEscape, useRegisterModal } from "./overlay-model.js";
 
 export const Drawer = DialogPrimitive.Root;
 
@@ -29,12 +29,11 @@ export function DrawerContent(props: DrawerContentProps) {
 }
 
 function DrawerSurface({ title, description, side = "right", size = "480px", className, children }: DrawerContentProps) {
-  const entered = useEntered();
   useRegisterModal();
   const isRight = side === "right";
   return (
     <>
-      <Scrim layer={dsLayer.drawer} entered={entered} slow />
+      <Scrim layer={dsLayer.drawer} slow />
       <DialogPrimitive.Content
         style={isRight ? { width: size } : { height: size }}
         onEscapeKeyDown={protectNestedPopupEscape}
@@ -45,7 +44,7 @@ function DrawerSurface({ title, description, side = "right", size = "480px", cla
           "border-[color:var(--ds-border-strong)] bg-[var(--ds-surface-overlay)]",
           dsElev.high,
           "transition-transform duration-[var(--ds-dur-4)] ease-[var(--ds-ease-out)]",
-          entered ? "translate-x-0 translate-y-0" : isRight ? "translate-x-full" : "translate-y-full",
+          isRight ? "starting:translate-x-full" : "starting:translate-y-full",
           className,
         )}
       >

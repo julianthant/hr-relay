@@ -7,7 +7,7 @@ import { cn } from "../../lib/class-names.js";
 import { focusOpened } from "../../lib/opened-focus.js";
 import { dsElev, dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
 import { Button, IconButton } from "./primitives-core.js";
-import { protectNestedPopupEscape, useEntered, useRegisterModal } from "./overlay-model.js";
+import { protectNestedPopupEscape, overlayEntry, useRegisterModal } from "./overlay-model.js";
 
 export function OverlayLayerPresence() {
   useRegisterModal("layer");
@@ -29,7 +29,7 @@ const DIALOG_SIZE: Record<DsDialogSize, string> = {
   lg: "max-w-[880px]",
 };
 
-export function Scrim({ layer, entered, slow }: { layer: string; entered: boolean; slow?: boolean }) {
+export function Scrim({ layer, slow }: { layer: string; slow?: boolean }) {
   return (
     <DialogPrimitive.Overlay
       className={cn(
@@ -37,7 +37,7 @@ export function Scrim({ layer, entered, slow }: { layer: string; entered: boolea
         layer,
         dsMotion.enter,
         slow && "duration-[var(--ds-dur-4)]",
-        entered ? "opacity-100" : "opacity-0",
+        "starting:opacity-0",
       )}
     />
   );
@@ -71,11 +71,10 @@ function DialogSurface({
   onEscapeKeyDown,
   children,
 }: DialogContentProps) {
-  const entered = useEntered();
   useRegisterModal();
   return (
     <>
-      <Scrim layer={dsLayer.modal} entered={entered} />
+      <Scrim layer={dsLayer.modal} />
       <DialogPrimitive.Content
         data-band={band || size === "lg" || undefined}
         data-size={size}
@@ -90,8 +89,8 @@ function DialogSurface({
           "group/dialog flex max-h-[86vh] flex-col overflow-hidden outline-none",
           "bg-[var(--ds-dialog-bg)] rounded-[var(--ds-radius-dialog)]",
           dsElev.high,
-          dsMotion.enter,
-          entered ? "opacity-100 scale-100" : "opacity-0 scale-[0.98]",
+          overlayEntry,
+          "starting:scale-[0.98]",
           className,
         )}
       >
