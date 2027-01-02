@@ -21,6 +21,13 @@ authenticates the retained work and refuses uncertain writes. Readback verifies 
 The command journal can still read recorded Recover outcomes. Host updater installation has no
 production dispatch; its absence remains explicit in the lifecycle query.
 
+The dashboard cancels an old application status request when a newer one replaces it, such as when
+the operator returns to the window, and when the dashboard closes. Hiding the window stops the next
+scheduled request but lets a request already sent finish. While the window is visible and a run is
+paused, the dashboard keeps requesting status every second after each answer, so the operator sees
+when the run resumes or changes. Quit sends its own request, which also checks for a damaged save
+record. Replacing a status request does not cancel that check.
+
 ## Client facade and boundaries
 
 `src/dashboard/client/index.ts` assembles `DashboardClient` from `queries.ts`, `commands.ts`,
