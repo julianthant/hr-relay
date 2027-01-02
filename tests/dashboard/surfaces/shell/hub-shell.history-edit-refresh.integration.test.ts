@@ -2,6 +2,7 @@
 import { act } from "react";
 import { expect, it } from "vitest";
 import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { CHAT, OTHER, click, confirmEdit, editEvidence, historyFeed, seedWaiting, setupHistoryShell, shell } from "../../../support/helpers/dashboard/assistant-history-shell.js";
 
 setupHistoryShell();
@@ -122,5 +123,86 @@ it.each(["draft", "queue"] as const)("requires fresh confirmation when a display
     await confirmEdit("Delete", "Peer title", "");
     expect(writes.slice(start)).toEqual([{ operation: "clear", conversationId: OTHER, ...after }]);
     expect(repository.conversation(OTHER, now())).toBeUndefined();
+  } finally { await view.close(); }
+});
+
+it.each(["draft", "queue", "title only"] as const)("checks a peer %s change after a local draft saves and History reloads", async changed => {
+  let detailReads = 0;
+  const view = await shell(true, undefined, undefined, {
+    detail: async (id, response) => {
+      if (id === OTHER) detailReads++;
+      return response;
+    },
+  });
+  const { client, repository, now, writes } = view.server, peer = view.connect();
+  try {
+    await click(history);
+    await click(".hub-chat-open:not([aria-current])");
+    const field = document.querySelector<HTMLTextAreaElement>('#hub-panel-assistant textarea[name="message"]');
+    expect(field?.disabled).toBe(false);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(field, "Local saved draft");
+      field?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(await client.assistantConversation(OTHER)).toMatchObject({ draft: "Local saved draft", composer: "Local saved draft" });
+    await click(history);
+    await click(".hub-chat-open:not([aria-current])");
+    expect(view.created()).toBe(CHAT);
+    const before = await editEvidence(client);
+    expect(await peer.assistantHistoryWrite?.({ operation: "rename", conversationId: OTHER, title: "Peer title", ...before }))
+      .toMatchObject({ state: "saved" });
+    if (changed === "draft") {
+      expect(await peer.assistantHistoryWrite?.({ operation: "draft", conversationId: OTHER, draft: "Peer draft", composer: "Peer draft" }))
+        .toMatchObject({ state: "saved" });
+    } else if (changed === "queue") {
+      seedWaiting(view.server, OTHER);
+    }
+    const reads = detailReads;
+    await click(history);
+    await click('#hub-shell-assistant > header [aria-label="New chat"]');
+    await view.settle();
+    expect(detailReads).toBeGreaterThan(reads);
+    expect(document.querySelector(".hub-chat-title")?.textContent).toBe("New chat");
+    await click(history);
+    const detail = await client.assistantConversation(OTHER), queue = repository.queueView(OTHER, now());
+    const fresh = await editEvidence(client), start = writes.length;
+    await click('[aria-label="Delete chat Peer title"]');
+    expect(writes.slice(start)).toEqual([]);
+    if (changed === "title only") {
+      expect(document.querySelector(".hub-history [role=alert]")).toBeNull();
+    } else {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE);
+      expect(await client.assistantConversation(OTHER)).toEqual(detail);
+      expect(repository.queueView(OTHER, now())).toEqual(queue);
+      await click('[aria-label="Delete chat Peer title"]');
+    }
+    await confirmEdit("Delete", "Peer title", "");
+    expect(writes.slice(start)).toEqual([{ operation: "clear", conversationId: OTHER, ...fresh }]);
+    expect(repository.conversation(OTHER, now())).toBeUndefined();
+  } finally { await view.close(); }
+});
+
+it.each([
+  ["Delete", "operation"], ["Delete", "conversation"], ["Rename", "revision"],
+] as const)("reports an unknown outcome when the %s receipt mismatches the %s", async (action, mismatch) => {
+  const view = await shell(true, undefined, undefined, {
+    editReceipt: (request) => {
+      if (mismatch === "conversation") return Response.json({ state: "cleared", conversationId: CHAT, transmissionMayHaveStarted: false });
+      return Response.json({ state: "saved", conversationId: request.conversationId, revision: request.expectedRevision });
+    },
+  });
+  const { client, repository, now, writes } = view.server;
+  try {
+    const fresh = await editEvidence(client), start = writes.length;
+    await click(history);
+    await click(`[aria-label="${action} chat Other chat"]`);
+    await confirmEdit(action, "Other chat", "Reviewed chat");
+    expect(document.querySelector(".hub-history [role=alert]")?.textContent).toContain(ERROR_CATALOG.ASSISTANT_OUTCOME_UNKNOWN.text);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('#hub-shell-assistant + [role="status"]')?.textContent).toBe("");
+    const request = action === "Rename" ? { operation: "rename", title: "Reviewed chat" } : { operation: "clear" };
+    expect(writes.slice(start)).toEqual([{ ...request, conversationId: OTHER, ...fresh }]);
+    expect(repository.conversation(OTHER, now())?.title).toBe(action === "Rename" ? "Reviewed chat" : undefined);
   } finally { await view.close(); }
 });

@@ -317,8 +317,13 @@ it('stores a setup reply before publishing it, so the first automatic rename of 
       conversationId: chat.id, read: () => store.read(chat.id), retain: state => { store.retain(chat.id, state); }, revision: () => store.revision(chat.id),
       receipt: receipt => { store.receipt(receipt); }, local: text => store.local(chat.id, text), outcome: id => store.outcome(chat.id, id),
       refresh: () => store.refresh(chat.id), unsaved: () => { store.unsaved(); } });
+    const prepareEdit = store.chats.prepareEdit; assert.ok(prepareEdit);
     let rename: Promise<void> | undefined;
-    c.subscribe(() => { if (rename === undefined && c.snapshot().messages.some(message => message.role === 'assistant')) rename = store.chats.rename(chat.id, ASSISTANT_MODEL_COMMAND); });
+    c.subscribe(() => {
+      if (rename !== undefined || !c.snapshot().messages.some(message => message.role === 'assistant')) return;
+      const shown = store.chats.read().find(row => row.id === chat.id); assert.ok(shown);
+      rename = prepareEdit(shown, true).then(edit => store.chats.rename(shown.id, ASSISTANT_MODEL_COMMAND, edit));
+    });
     c.action({ type: 'edit', value: ASSISTANT_MODEL_COMMAND }); c.action({ type: 'send' });
     await vi.waitFor(() => assert.ok(rename));
     await rename;

@@ -7,6 +7,7 @@ export type DraftEntry = {
   next: DraftText | undefined;
   drain: Promise<boolean>;
   state: 'saving' | 'saved' | 'failed';
+  acknowledged?: DraftText & { revision: number };
 };
 
 const hasFailedDraft = (store: HistoryStore) => [...store.drafts.values()].some(draft => draft.state === 'failed');
@@ -21,6 +22,7 @@ async function flushDraft(store: HistoryStore, id: string, entry: DraftEntry): P
       const result = await write(store, { operation: 'draft', conversationId: id, ...next });
       if (result.state !== 'saved' || result.conversationId !== id) throw Error('ASSISTANT_HISTORY_UNSAVED');
       if (store.drafts.get(id) !== entry) return false;
+      entry.acknowledged = { ...next, revision: result.revision };
       store.detailVersions.set(id, ++store.detailVersion);
     }
     if (store.drafts.get(id) !== entry) return false;
@@ -45,6 +47,8 @@ export function saveDraft(store: HistoryStore, id: string, draft: string, compos
     saving.latest = saving.next = latest;
     return;
   }
-  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain: Promise.resolve().then(() => flushDraft(store, id, entry)) };
+  const { promise: drain, resolve, reject } = Promise.withResolvers<boolean>();
+  const entry: DraftEntry = { latest, next: latest, state: 'saving', drain };
   drafts.set(id, entry);
+  void flushDraft(store, id, entry).then(resolve, reject);
 }

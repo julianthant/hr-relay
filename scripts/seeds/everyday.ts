@@ -104,7 +104,7 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   const complete = proposals.read(id("proposal")) !== undefined;
   for (const chat of history.list(at).chats) {
     if (chat.id === conversationId && complete) continue;
-    history.apply({ operation: "clear", conversationId: chat.id, expectedRevision: chat.revision }, at);
+    history.apply({ operation: "clear", conversationId: chat.id, expectedRevision: chat.revision, expectedEditToken: chat.editToken }, at);
   }
   if (complete) return;
   const created = history.apply({ operation: "create", conversationId, title: "Review today’s sample queue" }, at);

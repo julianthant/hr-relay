@@ -1,8 +1,16 @@
 import type { AssistantHistoryView, AssistantM1ConversationWire } from '../../../models/dashboard/assistant.js';
+import type { DraftEntry } from './assistant-history-drafts.js';
 import type { HistoryStore } from './assistant-history-store.js';
 
 type Summary = AssistantHistoryView['chats'][number];
 export type ShownEdit = Readonly<{ row: Summary; detail?: AssistantM1ConversationWire }>;
+
+export function withAcknowledgedDraft(shown: ShownEdit, draft: DraftEntry | undefined, revision: number): ShownEdit {
+  const saved = draft?.state === 'saved' ? draft.acknowledged : undefined;
+  if (shown.detail === undefined || saved === undefined || saved.revision < shown.row.revision || saved.revision > revision) return shown;
+  if (shown.detail.draft === saved.draft && shown.detail.composer === saved.composer) return shown;
+  return { row: shown.row, detail: { ...shown.detail, draft: saved.draft, composer: saved.composer } };
+}
 
 export function matchesSummary(row: Summary | undefined, detail: AssistantM1ConversationWire): row is Summary {
   return row?.id === detail.id && row.revision === detail.revision && row.title === detail.title;
@@ -41,7 +49,7 @@ export function rememberDetail(
     return;
   }
   const firstSelection = selected === true && prior?.detail === undefined && draft === undefined;
-  if (prior !== undefined && !canAdvance(prior, row, detail, firstSelection)) return;
+  if (prior !== undefined && !canAdvance(withAcknowledgedDraft(prior, draft, row.revision), row, detail, firstSelection)) return;
   store.shownEdits.set(row.id, { row, detail });
 }
 

@@ -52,6 +52,7 @@ type ShellOptions = Readonly<{
   title?: string;
   detail?: (id: string, response: Response) => Promise<Response>;
   draft?: (input: Extract<AssistantHistoryOperation, { operation: "draft" }>, write: () => Promise<Response>) => Promise<Response>;
+  editReceipt?: (input: Extract<AssistantHistoryOperation, { operation: "rename" | "clear" }>, response: Response) => Response;
 }>;
 
 function answerQueued(server: ReturnType<typeof assistantHistoryServer>, { request }: Extract<AssistantTurnOperation, { operation: "enqueue" }>) {
@@ -76,6 +77,9 @@ function historyClient(
       assert.ok(typeof init.body === "string");
       const operation = AssistantHistoryOperationSchema.parse(JSON.parse(init.body));
       const write = async () => Response.json(await server.client.assistantHistoryWrite(operation));
+      if ((operation.operation === "rename" || operation.operation === "clear") && options?.editReceipt) {
+        return options.editReceipt(operation, await write());
+      }
       return operation.operation === "draft" && options?.draft ? options.draft(operation, write) : write();
     }
     if (path === "turns" && init?.method === "POST") {
