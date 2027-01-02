@@ -17,7 +17,7 @@ import { decidableLeaves } from "./redaction-surface-audit/schema-leaves.js";
 import { SurfaceLeafOriginSchema, type RedactionSurface, type SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";
 
 export { ASSISTANT_PART_LEAF_ORIGINS } from "./redaction-surface-audit/assistant-surfaces.js";
-export { auditSurfaceOrigins } from "./redaction-surface-audit/origin-audit.js";
+export { auditSurfaceOrigins, prepareSurfaceOriginAudit } from "./redaction-surface-audit/origin-audit.js";
 export { auditRedactedProducers, redactedProducerSites, REDACTED_NAME_WAIVERS } from "./redaction-surface-audit/redacted-name-audit.js";
 export { decidableLeaves, surfaceLeaves } from "./redaction-surface-audit/schema-leaves.js";
 export type { RedactionSurface, SurfaceLeafOrigin } from "./redaction-surface-audit/surface-contract.js";

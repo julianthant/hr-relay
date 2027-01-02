@@ -8,9 +8,8 @@ import { RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../sr
 import { RunPanelBatchSchema } from "../../../src/models/dashboard/run-panel-batch.js";
 import { EditableSettingsWireSchema } from "../../../src/models/dashboard/settings-editor.js";
 import { DashboardStreamEnvelopeSchema } from "../../../src/models/dashboard/subscription.js";
-import { auditSurfaceOrigins, prepareSurfaceOriginAudit } from "./helpers/redaction-surface-audit/origin-audit.js";
 import {
-  auditRedactedProducers, decidableLeaves, REDACTION_SURFACES, redactedProducerSites,
+  auditRedactedProducers, auditSurfaceOrigins, prepareSurfaceOriginAudit, decidableLeaves, REDACTION_SURFACES, redactedProducerSites,
   surfaceLeaves, SURFACE_LEAF_ORIGINS, type SurfaceLeafOrigin,
 } from "./helpers/redaction-surface-audit.js";
 
