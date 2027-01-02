@@ -1,6 +1,13 @@
 {
   "modules": [
     {
+      "folder": "src/backend/app/bootstrap",
+      "interfaces": ["src/backend/app/bootstrap/secure-env-bootstrap.ts"],
+      "private": ["src/backend/app/bootstrap/dashboard-stop.ts"],
+      "privateImporters": ["src/backend/app/bootstrap/secure-env-bootstrap.ts"],
+      "frozenImports": []
+    },
+    {
       "folder": "src/backend/storage/admission",
       "interfaces": ["src/backend/storage/admission/installation.ts", "src/backend/storage/admission/lifetime-lock.ts"],
       "private": ["src/backend/storage/admission/layout-transfer.ts"],

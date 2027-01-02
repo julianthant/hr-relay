@@ -285,3 +285,12 @@ export function watchPayloadReads(paths: readonly string[]) {
     },
   };
 }
+
+export function refusedBackup(error: unknown, reason: string, injected?: boolean) {
+  const { stage, cause } = backupFailure(error);
+  const wrapped = error instanceof Error && error.name === "AutomaticShutdownBackupError" && error.cause !== undefined;
+  if (injected !== undefined && (!wrapped || cause?.message !== reason)) assert.fail(`stage=${stage ?? "unknown"} injected=${injected}`);
+  assert.ok(wrapped && cause);
+  assert.equal(cause.message, reason);
+  return true;
+}
