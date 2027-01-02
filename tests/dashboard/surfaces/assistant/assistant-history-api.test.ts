@@ -156,8 +156,8 @@ it.each([['writable', undefined], ['read-only', 'Read only']])('refuses a transc
   const chats = historyChats(store);
   assistantConversation.mockImplementationOnce(id => {
     const read = server.client.assistantConversation(id);
-    const { revision } = server.repository.conversation(id, server.now()) ?? assert.fail();
-    server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, title: 'Renamed elsewhere' }, server.now());
+    const { revision, editToken } = server.repository.list(server.now()).chats.find(row => row.id === id) ?? assert.fail();
+    server.repository.apply({ operation: 'rename', conversationId: id, expectedRevision: revision, expectedEditToken: editToken, title: 'Renamed elsewhere' }, server.now());
     return read;
   });
   await expect(chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -176,8 +176,8 @@ it('refuses a selected chat that was deleted before its readback list', async ()
   const created = await history.chats.create();
   assistantConversation.mockImplementationOnce(id => {
     const read = server.client.assistantConversation(id);
-    const { revision } = server.repository.conversation(id, server.now()) ?? assert.fail();
-    server.repository.apply({ operation: 'clear', conversationId: id, expectedRevision: revision }, server.now());
+    const { revision, editToken } = server.repository.list(server.now()).chats.find(row => row.id === id) ?? assert.fail();
+    server.repository.apply({ operation: 'clear', conversationId: id, expectedRevision: revision, expectedEditToken: editToken }, server.now());
     return read;
   });
   await expect(history.chats.select?.(own)).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);

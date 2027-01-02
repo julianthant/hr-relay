@@ -3,6 +3,7 @@ import {
   changed, flagNotice, inTurn, observe, pruneChats, readServedChat, readServedList, refresh, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
 import { flagUnsaved, saveDraft } from './assistant-history-drafts.js';
+import { rememberDetail, rememberSummaries } from './assistant-history-edit-evidence.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import { restoredState } from './assistant-transcript-model.js';
 
@@ -15,18 +16,19 @@ async function followList(store: HistoryStore): Promise<void> {
   const listed = (id: string | null) => list.chats.some(chat => chat.id === id);
   const kept = store.view.selectedId;
   const selectedId = listed(kept) ? kept : list.selectedId ?? list.chats[0]?.id ?? null;
+  const started = store.detailVersion;
   const missing = selectedId === null || conversations.has(selectedId) ? undefined
     : await readServedChat(store, selectedId);
   if (missing !== undefined && missing.id !== selectedId) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   signal.throwIfAborted();
   reportServed(store, list);
-  if (missing !== undefined) {
-    conversations.set(missing.id, missing);
-    const row = list.chats.find(chat => chat.id === missing.id);
-    if (row?.revision === missing.revision) store.editTokens.set(row.id, row.editToken);
-  }
   pruneChats(store, list.chats);
   store.view = { ...list, selectedId: listed(store.view.selectedId) ? store.view.selectedId : selectedId };
+  rememberSummaries(store);
+  if (missing !== undefined && !conversations.has(missing.id)) {
+    conversations.set(missing.id, missing);
+    rememberDetail(store, list.chats.find(row => row.id === missing.id), missing, started);
+  }
   changed(store);
 }
 

@@ -76,6 +76,7 @@ Rename and Delete wait for this window to save the chat’s draft before opening
 If that save fails, Relay keeps my latest text and leaves the dialog closed. A later edit can
 start a new save. A successful History read clears the failed draft of a chat deleted in another
 window. The save notice stays visible while any chat still has a failed draft.
+I can open Rename or Delete on the first click after switching between unchanged chats.
 If Rename or Delete finds a change from another window, Relay tells me the chat changed and
 refreshes the chat and its History entry together. This includes a saved draft or a changed
 waiting message. I review the updated chat and open Rename or Delete again.

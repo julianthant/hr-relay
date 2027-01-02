@@ -7,6 +7,7 @@ import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import type { DraftEntry } from './assistant-history-drafts.js';
+import { rememberDetail, rememberSummaries, type ShownEdit } from './assistant-history-edit-evidence.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
@@ -19,7 +20,7 @@ export interface HistoryStore {
   readonly conversations: Map<string, AssistantM1ConversationWire>;
   readonly drafts: Map<string, DraftEntry>;
   readonly detailVersions: Map<string, number>;
-  readonly editTokens: Map<string, string>;
+  readonly shownEdits: Map<string, ShownEdit>;
   readonly reconciled: Map<string, AssistantM1ConversationWire>;
   detailVersion: number;
   readonly listeners: Set<() => void>;
@@ -36,7 +37,7 @@ export interface HistoryStore {
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
     client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
-    detailVersions: new Map(), editTokens: new Map(), reconciled: new Map(), detailVersion: 0,
+    detailVersions: new Map(), shownEdits: new Map(), reconciled: new Map(), detailVersion: 0,
     view: { chats: [], selectedId: null }, lists: Promise.resolve(), reported: { chats: [], selectedId: null },
     selections: Promise.resolve(), notice: '', blocked: false,
   };
@@ -96,7 +97,7 @@ const readBounded = <Value>({ signal }: Pick<HistoryStore, 'signal'>, read: (sig
 export const readServedList = (store: HistoryStore, signal = store.signal): Promise<AssistantHistoryWire> =>
   readBounded({ signal }, current => store.client.assistantHistory(current));
 
-export const readServedChat = (store: HistoryStore, id: string, signal: AbortSignal): Promise<AssistantM1ConversationWire> =>
+export const readServedChat = (store: HistoryStore, id: string, signal = store.signal): Promise<AssistantM1ConversationWire> =>
   readBounded({ signal }, current => store.client.assistantConversation(id, current));
 
 export function inTurn<Value>(store: HistoryStore, work: () => Promise<Value>, queue: 'lists' | 'selections' = 'lists'): Promise<Value> {
@@ -119,13 +120,13 @@ function newestOf({ chats }: AssistantHistoryView, listed: AssistantHistoryView[
 
 export function pruneChats(store: HistoryStore, chats: AssistantHistoryView['chats']): void {
   let removedFailure = false;
-  for (const id of store.conversations.keys()) {
+  for (const id of new Set([...store.conversations.keys(), ...store.shownEdits.keys()])) {
     if (chats.some(chat => chat.id === id)) continue;
     store.conversations.delete(id);
     removedFailure ||= store.drafts.get(id)?.state === 'failed';
     store.drafts.delete(id);
     store.detailVersions.delete(id);
-    store.editTokens.delete(id);
+    store.shownEdits.delete(id);
     store.reconciled.delete(id);
   }
   if (store.blocked) return;
@@ -151,10 +152,12 @@ async function readChats(store: HistoryStore, all: boolean, signal: AbortSignal)
   }
   store.view = { ...list, chats: chats.map(chat => newestOf(store.view, chat)), selectedId: selectionAfter(store, list, before) };
   pruneChats(store, chats);
+  rememberSummaries(store);
   for (const conversation of loaded) {
     const row = chats.find(chat => chat.id === conversation.id);
-    if (observe(store, conversation, started) && row?.revision === conversation.revision && !store.editTokens.has(row.id)) {
-      store.editTokens.set(row.id, row.editToken);
+    if (observe(store, conversation, started) && conversations.get(conversation.id) === conversation
+      && row !== undefined && store.view.chats.includes(row)) {
+      rememberDetail(store, row, conversation, started);
     }
   }
   reportServed(store, list);

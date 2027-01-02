@@ -1,6 +1,7 @@
 import { ASSISTANT_FAILURES, type AssistantHistoryOperation, type AssistantHistoryView, type AssistantM1ConversationWire } from '../../../models/dashboard/assistant.js';
 import type { AssistantEditPrecondition, HubChat } from '../shell/hub-shell-model.js';
 import type { DraftEntry } from './assistant-history-drafts.js';
+import { canAdvance, matchesSummary, sameConversation, type ShownEdit } from './assistant-history-edit-evidence.js';
 import { changed, inTurn, observe, readServedChat, readServedList, reload, write, type HistoryStore } from './assistant-history-store.js';
 
 type Summary = AssistantHistoryView['chats'][number];
@@ -11,13 +12,6 @@ const staleEdit = () => Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE, {
 const summaryOf = (store: HistoryStore, id: string) => store.view.chats.find(row => row.id === id);
 const editOf = ({ revision, editToken }: AssistantHistoryView['chats'][number]): AssistantEditPrecondition =>
   ({ expectedRevision: revision, expectedEditToken: editToken });
-
-function sameConversation(seen: AssistantM1ConversationWire | undefined, served: AssistantM1ConversationWire | undefined): boolean {
-  return seen !== undefined && served !== undefined && seen.id === served.id && seen.revision === served.revision && seen.title === served.title
-    && seen.draft === served.draft && seen.composer === served.composer
-    && seen.importTotal === served.importTotal && seen.importNotice === served.importNotice
-    && JSON.stringify(seen.turnQueue) === JSON.stringify(served.turnQueue) && JSON.stringify(seen.messages) === JSON.stringify(served.messages);
-}
 
 async function readEditSummary(store: HistoryStore, original: AssistantHistoryView['chats'][number], revision: number) {
   await store.lists;
@@ -34,21 +28,50 @@ async function verifyEditReadback(store: HistoryStore, fresh: Summary, seen: Ass
   await verifySummary(store, fresh);
 }
 
-async function captureEdit(store: HistoryStore, chat: HubChat, automatic: boolean): Promise<AssistantEditPrecondition> {
-  store.signal.throwIfAborted();
+function editTarget(store: HistoryStore, chat: HubChat) {
   const { id, title, edit } = chat;
-  const selected = store.view.selectedId, original = summaryOf(store, id);
+  const original = summaryOf(store, id), shown = store.shownEdits.get(id);
   if (original === undefined || edit === undefined || original.title !== title || original.editToken !== edit.expectedEditToken
     || original.revision !== edit.expectedRevision) throw staleEdit();
+  if (shown !== undefined && shown.row.createdAt !== original.createdAt) throw staleEdit();
+  return { original, shown };
+}
+
+async function readDisplayedRename(store: HistoryStore, row: Summary, shown: ShownEdit, cached: AssistantM1ConversationWire | undefined) {
+  if (row.revision <= shown.row.revision || row.title === shown.row.title) throw staleEdit();
+  const detail = await readServedChat(store, row.id);
+  if (!matchesSummary(row, detail) || !canAdvance(shown, row, detail)
+    || cached !== undefined && cached.revision >= row.revision && !sameConversation(cached, detail)) throw staleEdit();
+  await verifySummary(store, row);
+  return detail;
+}
+
+async function verifyEditDetail(store: HistoryStore, { fresh, original, draft, shown, cached }: EditScope, automatic: boolean) {
+  const shownToken = shown?.row.editToken ?? original.editToken;
+  if (fresh.editToken !== shownToken && draft === undefined && fresh.revision === original.revision) {
+    if (automatic || shown === undefined || fresh.editToken !== original.editToken) throw staleEdit();
+    return readDisplayedRename(store, fresh, shown, cached);
+  }
+  const displayed = shown?.detail;
+  const seen = !automatic && draft === undefined && displayed?.revision === fresh.revision && (cached?.revision ?? 0) <= fresh.revision
+    ? displayed : cached;
+  if (!automatic && seen !== undefined || fresh.editToken !== original.editToken) await verifyEditReadback(store, fresh, seen);
+  return undefined;
+}
+
+async function captureEdit(store: HistoryStore, chat: HubChat, automatic: boolean): Promise<AssistantEditPrecondition> {
+  store.signal.throwIfAborted();
+  const { id, title } = chat, selected = store.view.selectedId;
+  const { original, shown } = editTarget(store, chat);
   const draft = store.drafts.get(id), latest = draft?.latest;
-  const seen = store.conversations.get(id);
-  const revision = automatic && seen?.title === title ? seen.revision : original.revision;
+  const cached = store.conversations.get(id);
+  const revision = automatic && cached?.title === title ? cached.revision : original.revision;
   if (draft && !await draft.drain) throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED);
   const fresh = await readEditSummary(store, original, revision);
-  const shownToken = store.editTokens.get(id) ?? original.editToken;
-  if (fresh.editToken !== shownToken && draft === undefined && revision === original.revision) throw staleEdit();
-  if (!automatic && seen !== undefined || fresh.editToken !== original.editToken) await verifyEditReadback(store, fresh, seen);
-  verifyEditScope(store, { selected, original, fresh, draft, latest, seen });
+  const scope = { selected, original, fresh, draft, latest, cached, shown };
+  const displayed = await verifyEditDetail(store, scope, automatic);
+  verifyEditScope(store, scope);
+  if (displayed !== undefined) store.shownEdits.set(id, { row: fresh, detail: displayed });
   return editOf(fresh);
 }
 
@@ -58,19 +81,21 @@ type EditScope = Readonly<{
   fresh: AssistantHistoryView['chats'][number];
   draft: DraftEntry | undefined;
   latest: DraftEntry['latest'] | undefined;
-  seen: AssistantM1ConversationWire | undefined;
+  cached: AssistantM1ConversationWire | undefined;
+  shown: ShownEdit | undefined;
 }>;
 
-function verifyEditScope(store: HistoryStore, { selected, original, fresh, draft, latest, seen }: EditScope) {
+function verifyEditScope(store: HistoryStore, { selected, original, fresh, draft, latest, cached, shown }: EditScope) {
   store.signal.throwIfAborted();
   const id = original.id;
   const current = summaryOf(store, id);
   if (store.view.selectedId !== selected || current?.editToken !== original.editToken && current?.editToken !== fresh.editToken
-    || store.drafts.get(id) !== draft || draft?.latest !== latest || draft?.state === 'saving') throw staleEdit();
-  if (latest !== undefined && (seen?.draft !== latest.draft || seen.composer !== latest.composer)) {
+    || store.shownEdits.get(id) !== shown || store.drafts.get(id) !== draft || draft?.latest !== latest || draft?.state === 'saving') throw staleEdit();
+  if (latest !== undefined && (cached?.draft !== latest.draft || cached.composer !== latest.composer)) {
     throw staleEdit();
   }
-  if (seen !== undefined && !sameConversation(seen, store.conversations.get(id))) throw staleEdit();
+  const currentDetail = store.conversations.get(id);
+  if (cached !== currentDetail && !sameConversation(cached, currentDetail)) throw staleEdit();
 }
 
 async function verifySummary(store: HistoryStore, summary: Summary): Promise<void> {
@@ -91,7 +116,7 @@ async function readRecovery(store: HistoryStore, id: string): Promise<boolean> {
     || store.drafts.get(id) !== draft || draft?.latest !== latest || !observe(store, detail)) throw staleEdit();
   store.drafts.delete(id);
   store.detailVersions.set(id, ++store.detailVersion);
-  store.editTokens.set(id, fresh.editToken);
+  store.shownEdits.set(id, { row: fresh, detail });
   store.reconciled.set(id, detail);
   store.view = { ...store.view, chats: store.view.chats.map(row => row.id === id ? fresh : row) };
   changed(store);

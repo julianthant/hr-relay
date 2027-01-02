@@ -3,6 +3,7 @@ import type { AssistantChanges } from '../../../models/dashboard/subscription.js
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { editCapture } from './assistant-history-edit.js';
+import { matchesSummary, rememberDetail } from './assistant-history-edit-evidence.js';
 import {
   changed, inTurn, observe, readBack, readServedChat, reload, reportServed, requireRevision, write, type HistoryStore,
 } from './assistant-history-store.js';
@@ -63,12 +64,11 @@ async function selectChat(store: HistoryStore, unverified: Set<string>, id: stri
   if (conversation.id !== id || conversation.revision < needed || writable && !stillSelected || !observe(store, conversation, started)) {
     throw Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
   }
-  store.view = { ...store.view, selectedId: id };
+  const row = latest.chats.find(chat => chat.id === id);
+  const chats = matchesSummary(row, conversation) ? store.view.chats.map(chat => chat.id === id ? row : chat) : store.view.chats;
+  store.view = { ...store.view, chats, selectedId: id };
   unverified.delete(id);
-  if (!store.editTokens.has(id)) {
-    const row = latest.chats.find(chat => chat.id === id);
-    if (row?.revision === conversation.revision) store.editTokens.set(id, row.editToken);
-  }
+  if (store.conversations.get(id) === conversation) rememberDetail(store, row, conversation, started);
   if (!newerReport) reportServed(store, list);
   changed(store);
 }
