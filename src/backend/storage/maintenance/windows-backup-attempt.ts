@@ -4,7 +4,7 @@ import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { assertWindowsBackupSelfContained, parseCurrentBackupManifest, shutdownManifestToken } from "../sqlite/backup-manifests.js";
+import { assertWindowsBackupSelfContained, parseCurrentBackupManifest, backupManifestToken } from "../sqlite/backup-manifests.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 
@@ -15,7 +15,7 @@ const entry = z.strictObject({
 });
 type Kind = z.infer<typeof entry>["kind"];
 const attemptName = /^\.authority-([a-f0-9-]{36})\.(?:attempt|.*\.tmp.*)$/u;
-const publishedMember = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(timeline\.db|dashboard\.db))?$/u;
+const publishedMember = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})(?:\.shutdown)?\.sqlite)(?:\.(timeline\.db|dashboard\.db))?$/u;
 const changed = () => new Error("windows-backup-stage-changed");
 
 function backupEntry(path: string) {
@@ -96,7 +96,7 @@ function readPublication(path: string, expected: string, token: string) {
 function setAsideManifest(prefix: string, ids: Map<Kind, string>, outside: boolean) {
   const directory = dirname(prefix);
   const token = basename(prefix).slice(".authority-".length);
-  const matches = readdirSync(directory).filter(name => shutdownManifestToken(name) === token);
+  const matches = readdirSync(directory).filter(name => backupManifestToken(name) === token);
   const stage = prefix + ".manifest.json.tmp";
   const expected = ids.get("manifest.json.tmp");
   if (matches.length === 0 && !outside && !expected) return;

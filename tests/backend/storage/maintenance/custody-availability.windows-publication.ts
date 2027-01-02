@@ -8,7 +8,7 @@ import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/l
 import * as privateFiles from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { writePrivateStage } from "../../../../src/backend/storage/private-path.js";
-import { shutdownManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
+import { backupManifestToken } from "../../../../src/backend/storage/sqlite/backup-manifests.js";
 import { parseBackupManifestFile } from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { backupFailure } from "./custody-availability.windows-diagnostics.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
@@ -190,7 +190,7 @@ type Replay = { member: string; journal: boolean; replace: boolean; restore: boo
 async function replayPublication(f: WindowsProfileCopy, clock: Clock, manifest: string, change: Replay) {
   const directory = dirname(manifest);
   const state = manifest.slice(0, -".manifest.json".length);
-  const token = shutdownManifestToken(manifest);
+  const token = backupManifestToken(manifest);
   assert.ok(token);
   const prefix = join(directory, ".authority-" + token);
   const note = prefix + ".attempt";
