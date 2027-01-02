@@ -66,7 +66,12 @@ function sourceClosures(error: unknown, all = false): Set<AuthoritySourceClosure
     const recovery = recoveringClosures.getStore();
     if (value instanceof AuthoritySourceClosureUnprovedError && (all || !provedClosures.has(value) && !(recovery?.active && recovery.failures.has(value)))) closures.add(value);
     if (value instanceof AggregateError) { const errors: readonly unknown[] = value.errors; pending.push(...errors); }
-    if (value instanceof Error && value.cause !== undefined) pending.push(value.cause);
+    if (value instanceof Error) {
+      if (value.cause !== undefined) pending.push(value.cause);
+      const primary = Object.getOwnPropertyDescriptor(value, "suppressed");
+      const secondary = Object.getOwnPropertyDescriptor(value, "error");
+      if (primary && secondary) pending.push(primary.value, secondary.value);
+    }
   }
   return closures;
 }

@@ -234,6 +234,21 @@ function directoryCreator({ kernel, convert, free, createDirectory }: Bindings, 
   };
 }
 
+function custodyProbe({ kernel, create }: Bindings, handles: Handles, facts: ReturnType<typeof nativeFacts>) {
+  const lastError = kernel.func("uint32 __stdcall GetLastError()");
+  return (path: string, exclusive: boolean) => {
+    handles.assertNativePath(path);
+    const value: unknown = create(path, 0x20080 | (exclusive ? 1 : 0), exclusive ? 0 : 7, null, 3, 0x02200000, null);
+    if (exclusive && (value === -1n || value === 0xffffffffffffffffn) && lastError() === 32) return undefined;
+    return handles.usingHandle(handles.resource(value), handle => {
+      const observed = facts(handle);
+      const directory = observed.security.directory;
+      requireFact(directory || observed.links === 1, "native-link-count-refused");
+      return { directory, device: observed.device, inode: observed.inode };
+    });
+  };
+}
+
 export function loadNative() {
   const bindings = loadBindings();
   const { koffi, kernel, flush, move } = bindings;
@@ -245,7 +260,7 @@ export function loadNative() {
   const { inspect, ancestry } = pathInspection(handles, facts, security.currentUser);
   const securityWitness = nativeWitness(bindings, handles, parseSecurity);
   return {
-    inspect, securityWitness,
+    inspect, securityWitness, custodyProbe: custodyProbe(bindings, handles, facts),
     koffi, kernel,
     rejectReparse(path: string): void { ancestry(path); usingHandle(open(path), handle => { facts(handle); }); },
     flush(path: string): void {
