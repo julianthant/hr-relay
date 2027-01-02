@@ -124,6 +124,83 @@ describe("Sessions confirmation focus", () => {
 });
 
 
+it("reveals each Starting card once and preserves the operator's scroll and focus during updates", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const data = sessionsSample("idle5");
+  const render = async (state?: SessionPreviewOperation["state"]) => {
+    const add: SessionPreviewOperation | undefined = state && {
+      request: { id: "add-1", target: "add", action: "add", workflow: "person-lookup", count: 1, ordinal: 6 },
+      state, message: "Adding workers",
+    };
+    await act(async () => root?.render(createElement(TooltipProvider, null, createElement(SessionsView, {
+      open: true, data, operations: add ? { add } : {}, onOpenChange: () => undefined, onControl: () => undefined,
+    }))));
+  };
+  await render();
+  const strip = host.querySelector<HTMLElement>('[role="group"][aria-label="Workers"]');
+  assert.ok(strip);
+  strip.focus();
+  strip.scrollLeft = 400;
+  await render("pending");
+  assert.equal(strip.scrollLeft, 0);
+  assert.equal(strip.firstElementChild?.getAttribute("aria-label"), "Workers being added");
+  assert.ok(strip.firstElementChild?.querySelector('[aria-busy="true"]'));
+  assert.equal(host.querySelector('[role="status"]')?.textContent, "Starting a worker for person-lookup.");
+  assert.ok(document.activeElement === strip);
+  strip.scrollLeft = 240;
+  await render("pending");
+  assert.equal(strip.scrollLeft, 240);
+  await render("refused");
+  assert.equal(strip.querySelector("[aria-busy]"), null);
+  assert.equal(host.querySelector('[role="status"]'), null);
+  assert.equal(strip.scrollLeft, 240);
+  await render("pending");
+  assert.equal(strip.scrollLeft, 0);
+  assert.ok(document.activeElement === strip);
+});
+
+it("measures the Sessions separator on each open and keeps its keyboard range across renders", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  let available = 500;
+  Object.defineProperty(host, "clientHeight", { get: () => available });
+  const render = async (open: boolean) => act(async () => root?.render(createElement(SessionsView, {
+    open, data: { state: "ready", workers: [] }, onOpenChange: () => undefined, onControl: () => undefined,
+  })));
+  const panel = () => host.querySelector<HTMLElement>('section[aria-label="Session Panel"]');
+  const grip = () => host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize Sessions"]');
+  await render(true);
+  const separator = grip();
+  assert.ok(separator);
+  assert.equal(separator.getAttribute("aria-valuemin"), "120");
+  assert.equal(separator.getAttribute("aria-valuemax"), "340");
+  separator.focus();
+  await act(async () => { separator.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true })); });
+  assert.equal(panel()?.style.maxHeight, "340px");
+  assert.equal(separator.getAttribute("aria-valuenow"), "340");
+  assert.ok(document.activeElement === separator);
+  available = 700;
+  await render(true);
+  assert.equal(separator.getAttribute("aria-valuemax"), "340");
+  await render(false);
+  assert.equal(grip(), null);
+  await render(true);
+  assert.equal(grip()?.getAttribute("aria-valuemax"), "540");
+  assert.equal(grip()?.getAttribute("aria-valuenow"), "340");
+  assert.equal(panel()?.style.maxHeight, "340px");
+  await render(false);
+  available = 260;
+  await render(true);
+  const smallGrip = grip();
+  assert.ok(smallGrip);
+  assert.equal(smallGrip.getAttribute("aria-valuemax"), "340");
+  await act(async () => { smallGrip.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })); });
+  assert.equal(panel()?.style.maxHeight, "120px");
+  assert.equal(smallGrip.getAttribute("aria-valuenow"), "120");
+  assert.equal(smallGrip.getAttribute("aria-valuemax"), "120");
+});
+
 it("shows only one line when there are no workers", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
