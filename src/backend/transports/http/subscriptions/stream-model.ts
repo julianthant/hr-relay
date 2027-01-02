@@ -1,3 +1,5 @@
+import { markPanelSelection } from "../../../runs/queries/run-detail/model-bodies.js";
+import { ModelRefusalError } from "../../../storage/sqlite/read-model/refusal-cause.js";
 import { setRunViewFacts } from "../../../storage/sqlite/read-model/read-model.js";
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { ModelFrame, ViewBody } from "../../../storage/sqlite/read-model/model-protocol.js";
@@ -82,6 +84,7 @@ function deliver(sources: Sources, stream: ModelStream, frame: Live, owners: Map
   });
   for (const [owner, day] of updates) {
     const rows = { rows: [], sync: [], reads: reads(owner) };
+    for (const read of rows.reads) markPanelSelection(read.controller.signal);
     if (day !== undefined) owner.push({ kind: "snapshot", frame: day, ...rows });
     else owner.push({ kind: "change", change: unstampedChange({ cursor: sources.projection.takeCursor(), position: frame.seq }), ...rows });
   }
@@ -137,7 +140,8 @@ function modelUpdates(model: NonNullable<ModelStream["model"]>, stream: ModelStr
     }
     if (frame.state === "degraded") {
       state = "degraded";
-      for (const owner of sources.subscribers) fail(owner, frame.cause);
+      const cause = frame.cause === undefined ? undefined : new ModelRefusalError(frame.cause);
+      for (const owner of sources.subscribers) fail(owner, cause);
       return;
     }
     const nextGeneration = model.position().generation;

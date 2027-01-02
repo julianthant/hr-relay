@@ -46,13 +46,27 @@ export function modelDeadlineError(signal: AbortSignal, error?: unknown) {
   return pendingModels.get(signal)?.position().state === "rebuilding" ? new DashboardReadModelError() : undefined;
 }
 
-async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: AbortSignal) {
+const panelSelections = new WeakMap<AbortSignal, number>();
+let panelSelectionOrder = 0;
+
+export function markPanelSelection(signal: AbortSignal): void {
+  if (!panelSelections.has(signal)) panelSelections.set(signal, ++panelSelectionOrder);
+}
+
+export function panelSelection(signal: AbortSignal): number | undefined {
+  return panelSelections.get(signal);
+}
+
+async function openTogether(model: ReadModel, keys: readonly ViewKey[], signal: AbortSignal, panelSignal?: AbortSignal) {
   const openView = model.open.bind(model);
   await Promise.all(keys.map(key => openView(key, signal)));
   for (;;) {
     if (signal.aborted) throw new DashboardReadModelError(signal.reason);
     const bodies = keys.flatMap(key => model.body(key)?.body ?? []);
-    if (bodies.length === keys.length) return bodies;
+    if (bodies.length === keys.length) {
+      if (panelSignal !== undefined) markPanelSelection(panelSignal);
+      return bodies;
+    }
     await nextTurn();
     const retry = new AbortController();
     const held = AbortSignal.any([signal, retry.signal]);
@@ -76,7 +90,7 @@ export async function openRunBodies(model: ReadModel | undefined, request: Reque
   setRunViewFacts(model, facts);
   if (options.signal !== undefined) pendingModels.set(options.signal, model);
   try {
-    const opened = await openTogether(model, keys, signal);
+    const opened = await openTogether(model, keys, signal, request.kind === "panel" ? options.signal : undefined);
     const bodies = targets.map((target, index) => {
       const current = opened[index];
       if (current === undefined) throw new Error("dashboard-model-open-body-missing");

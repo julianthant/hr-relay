@@ -714,6 +714,9 @@ The closing error carries the same lane failure cause that the model host record
 A frame applies a body or refusal only to pins whose current open request it acknowledges.
 The acknowledgement covers the latest processed request across views, including releases.
 A temporary opening read can release after the stream acquires its own panel pin.
+On open and resume, the stream records when the read selects the panel from the model cache.
+After delivering that panel, it omits queued panels selected earlier. It still sends their
+Queue snapshots and cursors. Panels selected while capture completion is pending arrive in order.
 A refusal closes those subscribers and leaves other topics and later opens live.
 A reconnect across a day snapshot starts with a fresh snapshot. A resumed Queue takes its first
 current pinned body. A fresh Queue compares its opening snapshot's worker revision with the first
