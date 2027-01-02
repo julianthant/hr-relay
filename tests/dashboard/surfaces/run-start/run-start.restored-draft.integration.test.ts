@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
-import { afterEach, it } from "vitest";
+import { afterEach, it, onTestFinished, vi } from "vitest";
 import { DashboardApp } from "../../../../src/dashboard/app/dashboard-app.js";
 import { parseRoute, routeToSearch } from "../../../../src/dashboard/app/navigation/url-state.js";
 import { systemClock } from "../../../../src/rules/time/clock.js";
@@ -97,8 +97,12 @@ it("does not report a kept draft when Rerun opens for the same workflow", async 
   assert.equal(parseRoute(window.location.search).view?.launchServed, "person-lookup");
   await enterEmployee();
   await close();
+  const timers = vi.spyOn(window, "setTimeout");
+  onTestFinished(() => timers.mockRestore());
+  const noticeTimers = () => timers.mock.calls.filter(([, ms]) => ms === 6000).length;
   assert.equal((await openStart()).value, "10812345");
   assert.match(dialog()?.textContent ?? "", /Draft kept/u);
+  assert.equal(noticeTimers(), 1);
   await close();
 
   await relay.press(() => document.querySelector(`[data-demo-row-id="${source}"]`), /^Rerun$/u);
@@ -109,6 +113,7 @@ it("does not report a kept draft when Rerun opens for the same workflow", async 
   }, "the failed run's steps");
   assert.equal(parseRoute(window.location.search).view?.launchRerun?.runId, source);
   assert.doesNotMatch(rerun.textContent ?? "", /Draft kept/u);
+  assert.equal(noticeTimers(), 1);
   assert.deepEqual(stored(), before);
 }, 180_000);
 
