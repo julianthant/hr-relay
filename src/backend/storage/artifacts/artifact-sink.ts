@@ -1,4 +1,5 @@
 import type { ArtifactRef } from "../../../models/artifacts/artifacts.js";
+import type { RunRecord } from "../../../models/run/record.js";
 import type { Fingerprint } from "../../../rules/identity/ids.js";
 import type { ArtifactOutboxStorageRecord, ArtifactSinkHeadRecord } from "../sqlite/storage-records.js";
 
@@ -24,11 +25,18 @@ export class ArtifactSinkConflictError extends Error {
   }
 }
 
+export type NamedOutputClaimCheck = (sourceRunId: string, current: RunRecord | undefined) => undefined;
+
+export function isCrmArchive(row: ArtifactOutboxStorageRecord): boolean {
+  return row.sinkId === `documents-file-${row.sourceRunId}` && row.projectionId === "worksheet-archives";
+}
+
 export interface ArtifactSinkProjectionRequest {
   readonly row: ArtifactOutboxStorageRecord;
   readonly head: ArtifactSinkHeadRecord | undefined;
   readonly previousArtifact: ArtifactRef | undefined;
   readonly prepare: (artifact: ArtifactRef) => void;
+  readonly publishPreparedFile?: (artifact: ArtifactRef, linkFile: () => undefined) => undefined;
   readonly assertPrepared: (artifact: ArtifactRef) => void;
   readonly assertCurrent: () => Promise<void>;
   readonly lockPath: string;
@@ -37,6 +45,5 @@ export interface ArtifactSinkProjectionRequest {
 export interface ArtifactSink {
   readonly sinkId: string;
   writerLockPath(row: ArtifactOutboxStorageRecord): Promise<string>;
-  /** Publishes the row and returns its verified content hash. */
   project(request: ArtifactSinkProjectionRequest): Promise<Readonly<{ contentSha256: Fingerprint; artifact: ArtifactRef }>>;
 }

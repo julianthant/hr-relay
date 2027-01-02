@@ -263,9 +263,19 @@ contains a validated `relativePath` and retained artifact. Use one blocking `doc
 keyed by the collection's `artifact.sha256`. The helper retains an exact manifest; publication verifies
 it and every member's bytes, stages the files, and prepares that manifest before publishing members.
 Relative path segments follow the safe filename rules; duplicate destinations, conflicting parents,
-symlink parents and existing destination files refuse. Completion acknowledges the collection only
+symlink parents within the collection and existing destination files refuse. The configured
+documents directory must itself be a real directory. An alias in its existing parent path can resolve
+to that directory, as with macOS temporary paths. Completion acknowledges the collection only
 after every destination is verified and its directories are synced. Partial publication keeps the
 prepared manifest and pending outbox; it never becomes a completed collection or an automatic replay.
+
+For CRM worksheet archives, the executor supplies the original run attempt and worker claim for fresh
+projection and checkpoint replay. An unacknowledged checkpoint from a different claim cannot publish
+under a replacement worker. The projector checks live run authority in each transaction that
+prepares the manifest, links an archive, or records the head, acknowledgment and task completion.
+Cancel or loss of the original claim stops further links and settlement, including task completion
+after a previous projection. A ZIP already linked stays delivered. An interruption may retain private
+stages and an unacknowledged outbox for custody review.
 `src/backend/storage/artifacts/content-addressed-artifact-writer.ts` validates the admitted root,
 rejects symlinks, publishes atomically, deduplicates content, and verifies references on open.
 Direct mutable task filesystem writes are excluded by `artifact-effect-boundary`.

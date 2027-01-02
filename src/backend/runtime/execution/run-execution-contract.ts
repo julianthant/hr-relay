@@ -1,3 +1,4 @@
+import type { NamedOutputClaimCheck } from "../../storage/artifacts/artifact-sink.js";
 import type { delegationAccountingExecution } from "../../storage/sqlite/delegation-retry-authority.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import type { RunClaimToken } from "../../../models/run/worker.js";
@@ -60,7 +61,7 @@ export interface ChildRunExecutor {
   executeChildRuns(context: ChildRunBatchContext): Promise<unknown>;
 }
 export interface RunArtifactProjector {
-  projectOutbox(outboxIds: readonly string[], settleBatch?: () => void): Promise<Readonly<{ projected: number }>>;
+  projectOutbox(outboxIds: readonly string[], settleBatch?: () => void, assertNamedClaim?: NamedOutputClaimCheck): Promise<Readonly<{ projected: number }>>;
 }
 
 export interface RunExecutorDependencies {
