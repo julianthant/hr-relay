@@ -96,13 +96,20 @@ function saveLabel(repositories: Repositories, member: RunRecord): MemberFiling[
   return TransactionOutcomeSchema.parse(checkpoint.output.value).disposition === "committed" ? "Saved" : "Already present";
 }
 
-export function readMemberFiling(repositories: Repositories, member: RunRecord) {
-  const slot = filingSlot(repositories, member);
-  if (slot === undefined) return undefined;
+function presentFiling(repositories: Repositories, slot: Group["children"][number], save: () => MemberFiling["saveLabel"]) {
   const state = filingState(repositories, slot);
   if (state === undefined) return undefined;
   const current = attemptLink(slot.child, state === "damaged" ? "blocked" : undefined);
-  return { history: slot.history, legacy: slot.dependency.policy.onChildFailed === "block-parent", filing: { state, saveLabel: saveLabel(repositories, member), current } };
+  return { history: slot.history, legacy: slot.dependency.policy.onChildFailed === "block-parent", filing: { state, saveLabel: save(), current } };
+}
+
+export function readMemberFiling(repositories: Repositories, member: RunRecord) {
+  const slot = filingSlot(repositories, member);
+  return slot === undefined ? undefined : presentFiling(repositories, slot, () => saveLabel(repositories, member));
+}
+
+export function readStandaloneFiling(repositories: Repositories, member: Group["children"][number]) {
+  return presentFiling(repositories, member, () => undefined);
 }
 
 function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDetailWire["filingAttempts"] {

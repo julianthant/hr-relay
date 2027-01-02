@@ -11,7 +11,7 @@ import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { readMemberFiling } from "./emergency-contact-filing-presentation.js";
+import { readMemberFiling, readStandaloneFiling } from "./emergency-contact-filing-presentation.js";
 import { assertPublishedCheckpoint, retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-record-rows.js";
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
@@ -120,7 +120,8 @@ function approvalBindings({ repositories, resolve }: ApprovalContext, parent: Ru
   }
   const selected = new Set(group === undefined ? snapshot.selectedRecordIds : bound.keys());
   const presentations = new Map([...bound].map(([recordId, member]) => [recordId, {
-    held: heldMemberChild(repositories, member.child), filing: readMemberFiling(repositories, member.child),
+    held: heldMemberChild(repositories, member.child),
+    filing: document === undefined ? readMemberFiling(repositories, member.child) : readStandaloneFiling(repositories, member),
   }]));
   return { group, bound, selected, presentations };
 }
