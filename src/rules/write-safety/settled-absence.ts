@@ -4,6 +4,13 @@ import type { AbsentEvidence, WriteAttemptRecord, WriteIntentRecord } from "./wr
 
 type SettledIntent = Extract<WriteIntentRecord, { status: "retryable" }>;
 
+export function provedAbsentWriteAttempts(
+  connection: { readWriteAttempt(id: string): WriteAttemptRecord | undefined }, writeIntents: readonly WriteIntentRecord[],
+) {
+  return writeIntents.flatMap(intent => intent.status === "retryable"
+    && provesSettledAbsence(intent, connection.readWriteAttempt(intent.currentAttemptId)) ? [intent.currentAttemptId] : []);
+}
+
 export function provesSettledAbsence(intent: WriteIntentRecord, attempt: WriteAttemptRecord | undefined): boolean {
   if (intent.status !== "retryable" || attempt === undefined || !isCurrentWriteAttempt(intent, attempt)) return false;
   const { settlement } = intent;

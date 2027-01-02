@@ -11,8 +11,10 @@ import { requireRuntimeAdmission } from "../../admission/admission-identity.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../../admission/process-root.js";
+import { provedAbsentWriteAttempts } from "../../../../rules/write-safety/settled-absence.js";
 import { withOperationProof } from "../../configuration/credential-safe-file.js";
 import { inspectionTableNames, readIntPragma, readMetaRow } from "../authority-connection.js";
+import { timelineEvidenceRepositories } from "../authority-run-evidence.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
 import { browserProfileInventory, maintenanceInventory, readManagedArtifactReferencesFromDatabase, requireStoppedUpgradeSource, sessionLeaseInventory } from "../authority-stopped-reads.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS } from "../migrations.js";
@@ -105,7 +107,13 @@ function readBoundProfileInventory<Result>(admission: RuntimeAdmission,
 }
 
 export function readProfileMaintenanceInventory(admission: RuntimeAdmission) {
-  return readBoundProfileInventory(admission, maintenanceInventory);
+  return readBoundProfileInventory(admission, (database, inspection, artifactRoot) => {
+    const facts = maintenanceInventory(database, inspection, artifactRoot);
+    if (inspection.schemaVersion !== CURRENT_AUTHORITY_SCHEMA_VERSION) return facts;
+    const { writeAttempts } = timelineEvidenceRepositories(database);
+    const attempts = provedAbsentWriteAttempts({ readWriteAttempt: id => writeAttempts.get(id) }, facts.writeIntents);
+    return attempts.length === 0 ? facts : Object.freeze({ ...facts, provedAbsentWriteAttempts: attempts });
+  });
 }
 
 export function readProfileSessionLeases(admission: RuntimeAdmission) {

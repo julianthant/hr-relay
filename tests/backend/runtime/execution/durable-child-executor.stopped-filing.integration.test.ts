@@ -182,13 +182,13 @@ it("lets Relay close after a stopped batch ended on a proved absence, but not be
   assert.equal((await f.step()).outcome.state, "abandoned");
   f.assertNothingFiledAgain();
   f.settleRoot();
-
   const facts = custody.readProfileResourceCustody();
   assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
   assert.deepEqual(facts.provedAbsentWriteAttempts, [f.intent.currentAttemptId]);
   assert.throws(() => assertShutdownResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.envelope.runId !== f.runId) }),
     /profile-shutdown-custody-unproved/u);
-  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.doesNotThrow(() => assertLogoutResourcesClosed(facts));
+  assert.throws(() => assertLogoutResourcesClosed({ ...facts, provedAbsentWriteAttempts: [] }), /credential-maintenance-custody-unproved/u);
 });
 
 it.each([["batch that was not stopped", childSaveAndFileBatch, false], ["stopped grandparent that does not cascade", childSaveAndFileOwner("independent"), true]] as const)(
