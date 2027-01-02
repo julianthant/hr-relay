@@ -56,10 +56,11 @@ async function eraseFromSettings(origin: string, root: string) {
       }, { timeout: 20_000 });
       await act(async () => trigger.click());
       const dialog = document.querySelector('[role="dialog"]');
-      assert.match(dialog?.textContent ?? "", /Erase Relay data/u);
+      assert.ok(dialog);
+      assert.match(dialog.textContent ?? "", /Erase Relay data/u);
       assert.deepEqual(replies, []);
       assert.ok(existsSync(join(root, "state.db")));
-      const confirm = [...dialog!.querySelectorAll("button")].find(button => button.textContent === "Erase");
+      const confirm = [...dialog.querySelectorAll("button")].find(button => button.textContent === "Erase");
       assert.ok(confirm);
       await act(async () => confirm.click());
       await vi.waitFor(() => {
