@@ -607,6 +607,8 @@ command snapshot or two process opens that both report an invalid process ID bre
 streak. Access denial alone never qualifies for that retry.
 
 The first process query in a backup scope starts PowerShell and compiles the reader in memory.
+The host uses `-InputFormat None` to reserve standard input for the reader’s `Console.ReadLine`
+loop. Relay keeps the pipe open and sends the first request only after the compilation acknowledgement.
 Reconciliation with no interrupted attempt starts no reader. A failed start defers cleanup and
 leaves the attempt in place. Backup still requires a successful census. Reader startup and
 each request have separate ten-second deadlines. Every request takes a fresh command and owner

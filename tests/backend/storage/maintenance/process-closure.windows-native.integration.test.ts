@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -156,6 +157,20 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
       assert.equal(result, "unproved");
       assert.deepEqual(failures, [fault === "compile" ? "55" : fault === "denied" ? "62" : "51"]);
     }
+  });
+
+  it("acknowledges one compilation before the first command check on an open input pipe", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { profileRoot, file } = await setup(resources);
+    resources.defer((await visitor(file, true)).stop);
+    const activity = channel("relay.windows.process-query");
+    const phases: unknown[] = [];
+    const record = (event: unknown) => { phases.push(event); };
+    activity.subscribe(record);
+    resources.defer(() => { activity.unsubscribe(record); });
+    const result = await withWindowsQueryHost(async () => windowsCommandState(profileRoot, "synthetic"));
+    assert.deepEqual(phases, ["compiled", "query"]);
+    assert.equal(result, "command");
   });
 
   it("finds a new command between two requests to the same Windows query host", async () => {

@@ -15,7 +15,7 @@ if (parentPort !== null) {
   }
 
   const child = spawn("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", `$relayPid = ${process.pid}\n${queryLoop}`], { windowsHide: true });
+    ["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-Command", `$relayPid = ${process.pid}\n${queryLoop}`], { windowsHide: true });
   let pending: z.infer<typeof Request> | undefined;
   let serial = 0;
   let compiled = false;
