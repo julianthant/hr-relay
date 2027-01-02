@@ -1,11 +1,133 @@
 import { DatabaseSync, StatementSync } from "node:sqlite";
+import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { loggedRunEvidence, pruneDebug, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
-import type { Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { openLogDatabases, openTimelineLogReader, type Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+import { readTimelineRecords } from "../../../../src/backend/storage/events/timeline-reader.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { captureLogs } from "../../../support/helpers/storage/captured-logs.js";
+import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
+import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createRunReadLaneReader } from "../../../../src/backend/runs/queries/item-attempt-history.js";
+import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { APP_VERSION, DESCRIPTOR_SET_HASH } from "../../../support/helpers/backend/dashboard-run-seeds.js";
+
+it.each(["runtime reconcile", "writer thread replacement"])("keeps the live projection cursor valid across %s and orders a fresh projection at startup", async recovery => {
+  const { database, path, stateRoot, clock, profile, dispose } = await openAuthorityHarness();
+  const faults: Error[] = [];
+  const threads: Worker[] = [];
+  const start = () => startLogWriter({ statePath: path, root: stateRoot, onFault: error => faults.push(error),
+    createWorker(entry, options) {
+      const thread = new Worker(entry, options);
+      threads.push(thread);
+      return thread;
+    },
+  });
+  const run = RunRecordSchema.parse(QUEUED_RUN);
+  const { runId, workflow, traceId, attempt } = run.envelope;
+  const project = () => {
+    const reader = openTimelineLogReader(stateRoot, profile.admission.profileBinding, 250);
+    const projection = createOperatorProjection({ database, stateRoot, clock, appVersion: APP_VERSION, descriptorSetHash: DESCRIPTOR_SET_HASH,
+      ledger: createTransactionHistory(database.authority), reader: createRunReadLaneReader(database), descriptors: { resolve: () => undefined },
+      timeline: { ...database.authority.timelineEvents, ...reader }, workerBaseline: "on-use" });
+    return { projection, gates: () => projection.runFold(runId)?.openGates.map(entry => entry.gate), [Symbol.dispose]: () => reader.close() };
+  };
+  try {
+    const writer = start();
+    try {
+      await writer.ready;
+      const captured = captureLogs(database);
+      try {
+        database.authority.runs.enqueue(run);
+        const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
+        emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
+        ["earlier", "later"].forEach(gate => emitter.emit({ t: "gate.opened", ts: clock.now().toISOString(),
+          runId, workflow, traceId, attempt, spanPath: traceId, gate }));
+      } finally { captured.unbind(); }
+      expect(captured.mutations).toHaveLength(3);
+      writer.publish(captured.mutations[0]);
+      writer.publish(captured.mutations[2]);
+      await writer.flush();
+      using live = project();
+      live.projection.ingestFromTimeline();
+      expect(live.projection.logPosition()).toBe(2);
+      expect(live.gates()).toEqual(["later"]);
+      if (recovery === "runtime reconcile") await writer.reconcile();
+      else {
+        await threads[0].terminate();
+        await writer.flush();
+        expect(threads).toHaveLength(2);
+      }
+      live.projection.ingestFromTimeline();
+      live.projection.ingestFromTimeline();
+      expect(live.projection.logPosition()).toBe(3);
+      expect(live.projection.logHealth().state).toBe("live");
+      expect(live.gates()).toEqual(["later", "earlier"]);
+    } finally { await writer.close(); }
+    const restarted = start();
+    try {
+      await restarted.ready;
+      using fresh = project();
+      fresh.projection.rebuildFromTimeline();
+      expect(fresh.projection.logPosition()).toBe(3);
+      expect(fresh.projection.logHealth().state).toBe("live");
+      expect(fresh.gates()).toEqual(["earlier", "later"]);
+    } finally { await restarted.close(); }
+    expect(faults).toEqual([]);
+  } finally { await dispose(); }
+});
+
+it.each(["missing", "delayed"] as const)("restores Logs to run record order when attempt one is %s", async delivery => {
+  const { database, path, stateRoot, clock, profile, dispose } = await openAuthorityHarness();
+  const retry = RunRecordSchema.parse({
+    ...QUEUED_RUN,
+    envelope: { ...QUEUED_RUN.envelope, runId: "99999999-0009-4000-8000-999900000099", traceId: "pl-170002-9999", attempt: 2 },
+  });
+  try {
+    const logs = openLogDatabases(path, stateRoot);
+    try {
+      logs.reconcile("startup");
+      const captured = captureLogs(database);
+      try {
+        [RunRecordSchema.parse(QUEUED_RUN), retry].forEach(run => {
+          database.withAuthorityTransaction(({ runs, timelineEvents }) => {
+            expect(runs.enqueue(run).state).toBe("inserted");
+            createTimelineEmitter({ repository: timelineEvents, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
+          });
+        });
+        const { workflow, runId, attempt, traceId } = retry.envelope;
+        createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({
+          workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Retry started",
+        });
+      } finally { captured.unbind(); }
+      const [first, second, note] = captured.timeline();
+      const authority = readTimelineRecords(database.authority.timelineEvents);
+      expect(authority).toEqual({ cursor: 2, records: [{ ...first, cursor: 1 }, { ...second, cursor: 2 }] });
+      expect(logs.apply(captured.mutations.slice(1)).results).toEqual(["inserted", "inserted"]);
+      if (delivery === "delayed") expect(logs.apply(captured.mutations.slice(0, 1)).results).toEqual(["inserted"]);
+      const reader = openTimelineLogReader(stateRoot, profile.admission.profileBinding, 100);
+      try {
+        const delivered = [{ ...second, cursor: 1 }, { ...note, cursor: 2 }, ...(delivery === "delayed" ? [{ ...first, cursor: 3 }] : [])];
+        expect(readTimelineRecords(reader).records).toEqual(delivered);
+        logs.reconcile("startup");
+        const expected = { cursor: 3, records: [...authority.records, { ...note, cursor: 3 }] };
+        expect(readTimelineRecords(reader)).toEqual(expected);
+        const revision = reader.revision();
+        logs.reconcile("startup");
+        expect(reader.revision()).toEqual(revision);
+        expect(readTimelineRecords(reader)).toEqual(expected);
+        expect(readTimelineRecords(database.authority.timelineEvents)).toEqual(authority);
+      } finally { reader.close(); }
+    } finally { logs.close(); }
+  } finally { await dispose(); }
+});
 
 function log(db: DatabaseSync, table: Sidecar["table"]): Sidecar {
   db.exec(`CREATE TABLE ${table}(run_id, id, cursor, worker_id, workflow, payload_json, kind, retention_class, retention_date)`);

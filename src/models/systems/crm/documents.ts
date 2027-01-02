@@ -6,12 +6,12 @@ export const CrmDocumentSubjectSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("eid"), value: EidSchema }),
   z.strictObject({ kind: z.literal("email"), value: z.email() }),
 ]);
-export const CrmIdocsReadInputSchema = z.strictObject({
-  recordId: z.string().min(1), subject: CrmDocumentSubjectSchema,
-  docIndices: z.array(z.number().int().nonnegative()).min(1).optional(),
-});
 export const CrmDocumentIdentitySchema = z.strictObject({
   recordId: z.string().min(1), eid: EidSchema.nullable(), workEmail: z.email().nullable(), personalEmail: z.email().nullable(),
+});
+export const CrmIdocsReadInputSchema = CrmDocumentIdentitySchema.extend({
+  subject: CrmDocumentSubjectSchema,
+  docIndices: z.array(z.number().int().nonnegative()).min(1).optional(),
 });
 export const CrmIdocsBytesSchema = z.strictObject({
   identity: CrmDocumentIdentitySchema,
@@ -29,3 +29,17 @@ export const CrmRetainedDocumentSchema = z.strictObject({ index: z.number().int(
 export const CrmDownloadedPeopleSchema = z.strictObject({ people: z.array(CrmLocatedPersonSchema.extend({
   totalDocuments: z.number().int().positive(), documents: CrmRetainedDocumentSchema.array().min(1),
 })).min(1) });
+
+export class CrmSessionLost extends Error {}
+
+export class CrmDownloadIssue extends Error {
+  constructor(readonly problem: "identity" | "selection" | "pdf", message: string) {
+    super(message);
+  }
+}
+
+export class CrmSearchMiss extends Error {
+  constructor(readonly problem: "not-found" | "ambiguous") {
+    super(problem === "not-found" ? "CRM has no active exact-identity document record" : "CRM latest offer is ambiguous");
+  }
+}

@@ -1,7 +1,8 @@
+import { changedEmails } from "../../../../support/fixtures/crm-idocs.js";
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
-import { CrmDocumentSubjectSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
+import { CrmDownloadIssue, CrmDocumentSubjectSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
 import { CrmReadOnboardingRecord } from "../../../../../src/models/systems/crm/read-onboarding-record.js";
 import { CrmReadOnboardingDates } from "../../../../../src/models/systems/crm/read-onboarding-dates.js";
 
@@ -18,7 +19,7 @@ it("keeps distinct people and document bytes in a deterministic batch", async ()
     assert.ok(subject.value);
     const identity = await fake.findDocumentRecord({ kind: "eid", value: subject.value });
     assert.deepEqual(identity, value.identity);
-    assert.deepEqual(await fake.readIdocs({ recordId: identity.recordId, subject: { kind: "eid", value: subject.value } }), value);
+    assert.deepEqual(await fake.readIdocs({ ...identity, subject: { kind: "eid", value: subject.value } }), value);
   }
   assert.equal((await fake.findDocumentRecord({ kind: "email", value: "FIXTURE2@example.test" })).recordId, "fixture-2");
 });
@@ -27,10 +28,26 @@ it("refuses missing, ambiguous or mismatched fixture identities and absent docum
   const fake = driver(), first = documents[0]; assert.ok(first);
   await assert.rejects(fake.findDocumentRecord({ kind: "email", value: "missing@example.test" }));
   const one = CrmDocumentSubjectSchema.parse({ kind: "eid", value: "10000001" }), two = CrmDocumentSubjectSchema.parse({ kind: "eid", value: "10000002" });
-  await assert.rejects(fake.readIdocs({ recordId: "fixture-1", subject: two }));
-  await assert.rejects(fake.readIdocs({ recordId: "fixture-1", subject: one, docIndices: [1] }));
+  await assert.rejects(fake.readIdocs({ ...first.identity, subject: two }));
+  await assert.rejects(fake.readIdocs({ ...first.identity, subject: one, docIndices: [1] }));
   const duplicate = createDeterministicCrmOnboardingDriver({ record: CrmReadOnboardingRecord.example, dates: CrmReadOnboardingDates.example, documents: [first, first] });
   await assert.rejects(duplicate.findDocumentRecord(one));
   const empty = createDeterministicCrmOnboardingDriver({ record: CrmReadOnboardingRecord.example, dates: CrmReadOnboardingDates.example });
   await assert.rejects(empty.findDocumentRecord(one));
+});
+
+it("requires the retained EID even when the fixture email matches", async () => {
+  const fake = driver();
+  const subject = { kind: "email", value: "FIXTURE1@example.test" } as const;
+  const identity = await fake.findDocumentRecord(subject);
+  const request = { ...identity, subject };
+  assert.deepEqual(await fake.readIdocs(request), documents[0]);
+  await assert.rejects(fake.readIdocs({ ...request, eid: null }), error => error instanceof CrmDownloadIssue && error.problem === "identity");
+});
+
+it.each(changedEmails)("refuses changed %s email in the retained fixture identity", async (_field, change) => {
+  const fake = driver();
+  const subject = CrmDocumentSubjectSchema.parse({ kind: "eid", value: "10000001" });
+  const identity = await fake.findDocumentRecord(subject);
+  await assert.rejects(fake.readIdocs({ ...identity, ...change, subject }), error => error instanceof CrmDownloadIssue && error.problem === "identity");
 });

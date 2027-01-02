@@ -284,7 +284,7 @@ descendant transaction still refuse dry-run admission.
 
 `DurableArtifactProjectionSpec` in `src/models/workflow/artifact-projection.ts` declares a producing node/path, record schema, stable key fields, sink, and blocking behavior. The workflow factory validates declarations. The executor commits a checkpoint and derived update rows together, then blocks on its injected projector. Missing wiring or projection failure is a node failure, not a successful run or a dedicated parked-projection state. CRM Doc Download and I-9 Check declare `artifactProjections`.
 
-`createArtifactSinkProjector` in `src/backend/storage/artifacts/artifact-sink-projector.ts` resolves pending updates through `artifactOutbox`, `artifactSinkHeads`, and `generatedArtifacts` repositories over the native artifact store. It acquires an exclusive destination lock, checks update order and publication generation, and skips already-projected updates. Head advancement and acknowledgment commit together after file publication. Failed publication remains `failed` or `conflict` and propagates. Lock and descriptor closure failures
+`createArtifactSinkProjector` in `src/backend/storage/artifacts/artifact-sink-projector.ts` resolves pending updates through `artifactOutbox`, `artifactSinkHeads`, and `generatedArtifacts` repositories over the native artifact store. It acquires an exclusive destination lock, checks update order and publication generation, and skips file publication for already-projected updates. Head advancement and acknowledgment commit together after file publication. CRM worksheet collections also check the original run claim before preparation, each file link, and task settlement, including settlement after an earlier projection. Failed publication remains `failed` or `conflict` and propagates. Lock and descriptor closure failures
 retain actual custody and block worker admission release.
 
 `named-file-output-sink.ts` publishes one named artifact for a run through the closed `documents-file`
@@ -293,7 +293,13 @@ projector and resolves the configured documents directory from the source run's 
 configuration snapshot. The named artifact sink validates the artifact and destination filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
 links to an absent destination before head/ack settlement. Existing files, directories and symlinks
 refuse; even byte-identical unowned destinations are collisions. A run cannot register a second named
-output. The zip's folder membership belongs to the producing workflow; publication preserves its bytes.
+output. The workflow chooses the folders inside each ZIP. Publication preserves its bytes.
+
+CRM Document Download saves each worksheet ZIP under the run ID in `paths.onboardingDocsDir`.
+The checkpoint retains the worksheet paths. The verified publication manifest records the paths
+under the documents directory. Logs compares its digest and byte count with the manifest for
+that run. When the verified artifact is the original task manifest, Logs shows its exact paths
+without adding a run folder.
 
 `createXlsxRetentionSink` in `xlsx-retention-sink.ts` owns the four-column layout `stableKey`, `keyValues`, `record`, `projectedAt`. It upserts by stable key and verifies the current head and retained bytes before writing. Existing unowned files, missing recorded files, symbolic-link destinations, and changed bytes refuse. A head-hash conflict preserves the operator file and writes the intended update beside it as `.pending-<outboxId>.xlsx`.
 

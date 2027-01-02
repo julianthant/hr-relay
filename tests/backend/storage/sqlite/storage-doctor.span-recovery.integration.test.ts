@@ -353,7 +353,7 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const logs = openLogDatabases(authorityPath, root);
     let captured: ReturnType<typeof captureLogs>;
     try {
-      logs.reconcile(true);
+      logs.reconcile("startup");
       assert.deepEqual(readLog(), { records: [], cursor: 0 });
       captured = captureLogs(database);
       try {
@@ -381,17 +381,15 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     const delivered = { ...two.record, cursor: 1 };
     assert.deepEqual(readLog(), gap ? { cursor: 1, records: [delivered] } : authority);
 
-    const issue = "run.queued item attempt 1 did not strictly increase after 2";
-    const expectedLog = gap ? { cursor: 2, records: [delivered, { ...one.record, cursor: 2 }] } : authority;
     for (let boot = 0; boot < 2; boot++) {
       const restarted = openLogDatabases(authorityPath, root);
       try {
-        restarted.reconcile(true);
+        restarted.reconcile("startup");
       } finally {
         restarted.close();
       }
       assert.deepEqual(readTimelineRecords(database.authority.timelineEvents), authority);
-      assert.deepEqual(readLog(), expectedLog);
+      assert.deepEqual(readLog(), authority);
     }
     const queuedRoot = ({ payload }: TimelineEventRecord) => {
       assert.ok(payload.kind === "span" && payload.event.t === "run.queued");
@@ -399,17 +397,14 @@ describe("fail-closed degraded boot and read-only doctor", () => {
     };
     const roots = [[first.envelope.runId, 1], [second.envelope.runId, 2]];
     assert.deepEqual(authority.records.map(queuedRoot), roots);
-    assert.deepEqual(readLog().records.map(queuedRoot), gap ? [roots[1], roots[0]] : roots);
+    assert.deepEqual(readLog().records.map(queuedRoot), roots);
     const options = {
       stateRootTrustAnchor: root, stateRoot: root, authorityPath, backupDirectory: backupDirectory(root), busyTimeoutMs: 100,
     };
     const readiness = await doctorAuthorityStorage(admission, options, CLOCK, undefined, undefined, true);
     assert.deepEqual(readiness.spanAuthority, { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
     const report = await doctorAuthorityStorage(admission, options, CLOCK);
-    assert.deepEqual(report.spanAuthority, gap ? {
-      state: "degraded", streamRunCount: 2, liveRunCount: 1, deleted: [],
-      problems: [{ state: "malformed", runId: first.envelope.runId, table: "span_stream", summary: issue }],
-    } : { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
+    assert.deepEqual(report.spanAuthority, { state: "reconciled", streamRunCount: 2, liveRunCount: 2, deleted: [] });
   });
 
   it.each(["delayed", "omitted"] as const)("tracks independent publishers with attempt one %s before replay", async delivery => {
@@ -422,10 +417,11 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       envelope: { ...QUEUED_RUN.envelope, runId: "99999999-0009-4000-8000-999900000099", traceId: "pl-170002-9999", attempt: 2 },
     });
     const faults: Error[] = [];
+    const admission = admissionFor(root);
     const writer = startLogWriter({ statePath, root, onFault: error => faults.push(error) });
     try {
       await writer.ready;
-      const reader = openTimelineLogReader(root, admissionFor(root).profileBinding, 100);
+      const reader = openTimelineLogReader(root, admission.profileBinding, 100);
       try {
         const one = captureQueuedRoot(first, RunRecordSchema.parse(QUEUED_RUN));
         const two = captureQueuedRoot(second, retry);
@@ -459,6 +455,18 @@ describe("fail-closed degraded boot and read-only doctor", () => {
       }
     } finally {
       await writer.close();
+    }
+    const restarted = startLogWriter({ statePath, root, onFault: error => faults.push(error) });
+    try {
+      await restarted.ready;
+      const reader = openTimelineLogReader(root, admission.profileBinding, 100);
+      try {
+        assert.deepEqual(readTimelineRecords(reader), readTimelineRecords(second.authority.timelineEvents));
+      } finally {
+        reader.close();
+      }
+    } finally {
+      await restarted.close();
     }
     assert.deepEqual(faults, []);
   });

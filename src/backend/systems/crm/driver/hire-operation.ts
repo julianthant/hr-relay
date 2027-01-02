@@ -1,5 +1,6 @@
 import type { Locator, Page } from "playwright";
 import { z } from "zod";
+import { CrmSearchMiss } from "../../../../models/systems/crm/documents.js";
 import { DateOnlySchema } from "../../../../rules/identity/ids.js";
 import { CrmHireDataSchema, type CrmHireData, type CrmHireFields } from "../../../../models/systems/crm/read-hire-data.js";
 import { CRM_UI_REGISTRY } from "./ui-registry.js";
@@ -101,7 +102,7 @@ export function chooseLatestHireRecord(rows: readonly HireSearchRow[]): HireSear
   const dated = eligible.map(row => ({ row, date: offerDate(row.offerSentOn) }));
   dated.sort((a, b) => b.date.localeCompare(a.date));
   const latest = dated[0];
-  if (latest === undefined || dated[1]?.date === latest.date) throw new Error("CRM latest offer is ambiguous");
+  if (latest === undefined || dated[1]?.date === latest.date) throw new CrmSearchMiss("ambiguous");
   return latest.row;
 }
 

@@ -10,7 +10,6 @@ export const SchemaBoundCanonicalValueSchema = z.strictObject({
   protectedBindings: ProtectedInputBindingsSchema.optional(),
 });
 
-/** Proof payloads keep their durable contract independent of run-input profile provenance. */
 export const SchemaBoundEvidenceValueSchema = SchemaBoundCanonicalValueSchema.extend({ protectedBindings: EvidenceProtectedInputBindingsSchema.optional() });
 
 export function schemaBoundValueSchema<ValueSchema extends z.ZodType>(
@@ -23,12 +22,17 @@ export function schemaBoundValueSchema<ValueSchema extends z.ZodType>(
   });
 }
 
-/** Hash accepted structure so shape-preserving refactors do not invalidate stored values. */
+const SCHEMA_HASHES = { input: new WeakMap<z.ZodType, Fingerprint>(), output: new WeakMap<z.ZodType, Fingerprint>() };
+
 export function deriveSchemaHash(schema: z.ZodType, io: "input" | "output"): Fingerprint {
+  const known = SCHEMA_HASHES[io].get(schema);
+  if (known !== undefined) return known;
   const projection = z.toJSONSchema(schema, { io, unrepresentable: "any", cycles: "ref" });
-  return FingerprintSchema.parse(sha256Hex(
+  const hash = FingerprintSchema.parse(sha256Hex(
     `hrauto:schema-identity:v1\0${io}\0${canonicalJsonStringify(projection)}`,
   ));
+  SCHEMA_HASHES[io].set(schema, hash);
+  return hash;
 }
 
 export type SchemaBoundCanonicalValue = z.infer<typeof SchemaBoundCanonicalValueSchema>;

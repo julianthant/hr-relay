@@ -126,7 +126,7 @@ warm passes. The limits come from `speed-profile-report.ts`.
 
 | Metric | Measurement | Target |
 | --- | --- | --- |
-| `app-ready` | Packaged launch until the Log in button is visible, with `--packaged` only | Under 3 s |
+| `app-ready` | Packaged launch until the Queue is visible, with `--packaged` only | Under 3 s |
 | `backend-ready` | Launcher start to backend ready | p95 ≤ 1,000 ms |
 | `warm-start` | Launcher start to dashboard BFF listening after upgrade preparation | Under 3 s |
 | `restart` | Previous SIGTERM through backup completion and the next launch to backend ready | Under 3 s |
