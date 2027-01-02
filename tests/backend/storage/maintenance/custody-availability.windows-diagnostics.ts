@@ -42,7 +42,8 @@ function maskedStage(value: unknown) {
 }
 
 function failReaderClose(root: string) {
-  const post = Worker.prototype.postMessage;
+  const post: unknown = Reflect.get(Worker.prototype, "postMessage");
+  if (typeof post !== "function") throw new Error("fixture worker postMessage missing");
   const readers = new WeakSet<Worker>();
   let failures = 0;
   const hook = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (this: Worker, ...args) {
@@ -50,7 +51,8 @@ function failReaderClose(root: string) {
     if (message && typeof message === "object" && "root" in message && message.root === root && "volume" in message) readers.add(this);
     if (message === "close" && readers.has(this)) {
       failures++;
-      return post.call(this, "abort");
+      Reflect.apply(post, this, ["abort"]);
+      return;
     }
     Reflect.apply(post, this, args);
   });

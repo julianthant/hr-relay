@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import type { MessagePort } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
+import { profileProcessQuery, windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
 
 const worker = Object.assign(new EventEmitter(), {
@@ -42,12 +42,19 @@ afterEach(() => {
 
 it("starts one reader on demand with separate waits for compilation and each query", async () => {
   using wait = vi.spyOn(Atomics, "wait");
+  using standalone = vi.spyOn(profileProcessQuery, "spawnSync").mockReturnValue({
+    pid: 1, output: [], status: 45, signal: null, stdout: "", stderr: "",
+  });
   await withWindowsQueryHost(async () => {
     expect(worker.start).not.toHaveBeenCalled();
     for (let index = 0; index < 2; index++) {
+      await Promise.resolve();
       assert.deepEqual(windowsCommandState("root", "volume"), { protected: "clear" });
     }
   });
+  expect(standalone).not.toHaveBeenCalled();
+  assert.equal(windowsCommandState("root", "volume"), "mapped");
+  expect(standalone).toHaveBeenCalledOnce();
   expect(worker.start).toHaveBeenCalledOnce();
   assert.deepEqual(wait.mock.calls.map(call => call[3]), [10_000, 10_000, 10_000]);
   expect(worker.postMessage).toHaveBeenCalledTimes(3);

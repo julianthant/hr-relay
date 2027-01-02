@@ -1,12 +1,11 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { channel } from "node:diagnostics_channel";
 import { MessageChannel, receiveMessageOnPort, Worker } from "node:worker_threads";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
+import { withWindowsProcessQuery } from "./process-closure.js";
 
 const Reply = z.strictObject({ status: z.int(), stdout: z.string() });
-const hosts = new AsyncLocalStorage<QueryHost>();
 const activity = channel("relay.windows.process-query");
 
 function queryFailure(code: "ETIMEDOUT" | "ESPAWN") {
@@ -95,11 +94,7 @@ class QueryHost {
   }
 }
 
-export function currentWindowsQueryHost() {
-  return hosts.getStore();
-}
-
 export async function withWindowsQueryHost<T>(work: () => Promise<T>) {
   await using host = new QueryHost();
-  return await hosts.run(host, work);
+  return await withWindowsProcessQuery((root, volume) => host.query(root, volume), work);
 }

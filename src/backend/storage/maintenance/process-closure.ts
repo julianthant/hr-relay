@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { currentWindowsQueryHost } from "./windows-query-host.js";
 import { singleQuery } from "./windows-process-query.js";
 
 const censusSupported = () => process.platform === "darwin";
@@ -18,12 +18,32 @@ export const queryOutcomes = Object.freeze([
 ] as const);
 export type QueryOutcome = typeof queryOutcomes[number];
 
-export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "retry" | "command" | { protected: string } | "unproved" {
+type ProcessResult = Pick<SpawnSyncReturns<string>, "signal" | "status" | "stdout" | "stderr" | "error">;
+type ProcessQuery = (root: string, volume: string) => ProcessResult;
+const backupQueries = new AsyncLocalStorage<ProcessQuery>();
+
+export function withWindowsProcessQuery<T>(query: ProcessQuery, work: () => Promise<T>) {
+  return backupQueries.run(query, work);
+}
+
+function queryWindowsProcesses(root: string, volume: string): ProcessResult {
+  const query = backupQueries.getStore();
+  if (query) return query(root, volume);
   const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${singleQuery}`;
-  const result = currentWindowsQueryHost()?.query(root, volume) ?? profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+  return profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script], {
       input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
+}
+
+function processEvidence(stdout: string) {
+  if (stdout === "mapped") return "mapped" as const;
+  if (stdout === "retry:56" || stdout === "retry:60" || stdout === "retry:62") return "retry" as const;
+  if (/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(stdout)) return { protected: stdout };
+}
+
+export function windowsCommandState(root: string, volume: string, report?: (outcome: QueryOutcome) => void): "mapped" | "retry" | "command" | { protected: string } | "unproved" {
+  const result = queryWindowsProcesses(root, volume);
   const unproved = (outcome: QueryOutcome) => {
     report?.(outcome);
     return "unproved" as const;
@@ -34,10 +54,7 @@ export function windowsCommandState(root: string, volume: string, report?: (outc
   if (result.status === 27 && result.stdout === "") return "command";
   if (result.status === 45 && result.stdout === "") return "mapped";
   if (result.status !== 0) return unproved(queryOutcomes.find(stage => Number(stage) === result.status) ?? "malformed");
-  if (result.stdout === "mapped") return "mapped";
-  if (result.stdout === "retry:56" || result.stdout === "retry:60" || result.stdout === "retry:62") return "retry";
-  if (!/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(result.stdout)) return unproved("malformed");
-  return { protected: result.stdout };
+  return processEvidence(result.stdout) ?? unproved("malformed");
 }
 
 function requireRoot(path: string, descendants = false): void {
