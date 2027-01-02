@@ -41,7 +41,7 @@ describe("parkedWriteDecision", () => {
   });
 
   it("asks staff to check the filed inquiry by its PDF name, with a ticket number and no absence answer", () => {
-    const inquiry = { ...KUALI, taskId: "servicenow/submit-inquiry", fileName: "Oaths.pdf" };
+    const inquiry = { ...KUALI, taskId: "servicenow/submit-inquiry", input: { fileName: "Oaths.pdf" } };
     const decision = parkedWriteDecision(inquiry, [RECHECK, FAIL]);
     assert.equal(decision.title, "Check the ticket in ServiceNow");
     assert.equal(decision.context, "Find HDH New Hire Oaths and open Oaths.pdf. Check that it matches the approved document. Relay will not submit again.");
@@ -51,6 +51,7 @@ describe("parkedWriteDecision", () => {
     assert.ok(input?.kind === "text" && input.pattern);
     assert.equal(new RegExp(input.pattern, "u").test("HRC12345"), false);
     assert.equal(new RegExp(input.pattern, "u").test("HRC0012345"), true);
+    assert.equal(new RegExp(input.pattern, "u").test(`HRC${"1".repeat(21)}`), false);
     assert.equal(decision.options.some(({ hint }) => /verified/iu.test(hint ?? "")), false);
     assert.deepEqual(parkedWriteDecision(inquiry, [FAIL]).options.map(({ id }) => id), ["mark-as-failed"]);
   });

@@ -1,4 +1,3 @@
-import { InquiryTargetSchema } from "../../../../models/systems/servicenow/inquiry.js";
 import { cancelledLogsIntent } from "./availability.js";
 import { publicWriteTarget } from "../../commands/write-command-target.js";
 import { currentBuildId } from "../../../runtime/build-id.js";
@@ -205,7 +204,7 @@ function refusedCancelledSaves(context: ParkedWrite) {
 export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof parkedCheck>,
   latest: CommandAuditRecord | undefined, actions: ActionDescriptorWire[]) {
   if (severalCancelledSaves(context)) return refusedCancelledSaves(context);
-  const { deps, authority, intent, native, nativeEvent, runId, lifecycle, readBack, acceptsTransactionId, workflowAvailable } = context;
+  const { deps, authority, intent, native, nativeEvent, runId, lifecycle, acceptsTransactionId, workflowAvailable } = context;
   const lastCheck = latest?.parkedWriteCheck?.result;
   return ParkedWriteDetailWireSchema.parse({ acceptsTransactionId, check, ...(workflowAvailable ? {} : { workflowUnavailable: true }),
     ...(lastCheck === undefined ? {} : { lastCheck: { ...lastCheck, target: publicWriteTarget(lastCheck.target) } }),
@@ -231,13 +230,18 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: cancelledSaveQuestion(deps, authority, intent, parkedWriteDecision({
-      taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, message: intent.message,
-      cancelled: authority.lifecycle.state === "terminal", batchStopped: context.batchStopped, earlierSave: context.earlierSave,
-      ...(intent.taskId === "servicenow/submit-inquiry" && workflowAvailable && !hasProtectedTransactionInput(authority)
-        ? { fileName: InquiryTargetSchema.pick({ fileName: true }).strip().parse(authority.input.parsed.value).fileName } : {}),
-      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions)),
+    decision: parkedQuestion(context, actions),
   });
+}
+
+function parkedQuestion(context: ParkedWrite, actions: ActionDescriptorWire[]) {
+  const { deps, authority, intent, readBack, acceptsTransactionId, workflowAvailable } = context;
+  const visible = workflowAvailable && !hasProtectedTransactionInput(authority);
+  return cancelledSaveQuestion(deps, authority, intent, parkedWriteDecision({
+    taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, message: intent.message,
+    cancelled: authority.lifecycle.state === "terminal", batchStopped: context.batchStopped, earlierSave: context.earlierSave,
+    ...(visible && intent.taskId === "servicenow/submit-inquiry" ? { input: authority.input.parsed.value } : {}),
+    ...(visible && intent.occurrence === undefined ? { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) } : {}) }, actions));
 }
 
 function parkedWriteSubject(proof: WriteBindingProof): unknown {

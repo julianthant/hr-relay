@@ -161,21 +161,31 @@ function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayloa
   const key = option.send.actionKey;
   const action = panel.actions.find(candidate => candidate.key === key);
   return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
-    && (panel.taskId === "servicenow/submit-inquiry") === (payload.ticketNumber !== undefined)
     && action.expectedVersion === expectedVersion
     && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
-    && (payload.transactionId === undefined || panel.acceptsTransactionId
-      && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success));
+    && answerIdsFit(panel, payload);
+}
+
+function answerIdsFit(panel: ReturnType<typeof buildParkedWritePayload>, payload: SavedWriteAnswerRequest["payload"]): boolean {
+  if ((panel.taskId === "servicenow/submit-inquiry") !== (payload.ticketNumber !== undefined)) return false;
+  return payload.transactionId === undefined || panel.acceptsTransactionId
+    && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success);
+}
+
+function staffCheckReason(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest, journaled: CommandRequest | undefined) {
+  const { ticketNumber, transactionId } = answer.payload;
+  if (answer.reason?.startsWith("Checked by staff · ")) return undefined;
+  if (ticketNumber === undefined) return {};
+  if (journaled !== undefined || transactionId !== undefined) return undefined;
+  return { reason: `Checked by staff · ${ticketNumber} · ${deps.operatorName?.()?.trim() || answer.requestedBy}` };
 }
 
 export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
   journaled: CommandRequest | undefined): IdentityGateAnswerResolution {
   const stale = { state: "refused", code: "invalid-state", message: "The Saved choice changed. Reload before answering." } as const;
-  const { choice: _choice, ticketNumber, ...payload } = answer.payload;
-  if (answer.reason?.startsWith("Checked by staff · ")) return stale;
-  if (ticketNumber !== undefined && (journaled !== undefined || payload.transactionId !== undefined)) return stale;
-  const name = deps.operatorName?.()?.trim() || answer.requestedBy;
-  const reason = ticketNumber === undefined ? {} : { reason: `Checked by staff · ${ticketNumber} · ${name}` };
+  const { choice: _choice, ticketNumber: _ticketNumber, ...payload } = answer.payload;
+  const reason = staffCheckReason(deps, answer, journaled);
+  if (reason === undefined) return stale;
   const request = parseCommand({ ...answer, ...reason, type: "recheck-write", payload: { ...payload, operatorConfirmedSaved: true } });
   if (journaled !== undefined) {
     const served = publicWriteCommand(journaled);

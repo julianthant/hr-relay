@@ -45,6 +45,11 @@ function parseSavedAnswer(request: unknown, reason: string): ComposedCommand {
   return answer.success ? ready(answer.data) : refused(reason);
 }
 
+function typedAnswer(taskId: string, typed: string | undefined) {
+  if (typed === undefined) return {};
+  return taskId === "servicenow/submit-inquiry" ? { ticketNumber: typed } : { transactionId: typed.trim() };
+}
+
 export function composeWriteDecision(input: ComposeInput): ComposedCommand {
   const { action, target, context, envelope } = input;
   const parked = context.parkedWrite, write = action.writeTarget;
@@ -60,9 +65,7 @@ export function composeWriteDecision(input: ComposeInput): ComposedCommand {
   const request = {
     ...envelope, family: "run", type: saved ? "answer-parked-write" : action.command,
     target: { runId: target.runId, expectedVersion: action.expectedVersion, ...writeTarget },
-    payload: { occurrenceKeyDigest, ...(saved ? { choice: "saved" } : {}),
-      ...(context.transactionId === undefined ? {} : parked.taskId === "servicenow/submit-inquiry"
-        ? { ticketNumber: context.transactionId } : { transactionId: context.transactionId.trim() }) },
+    payload: { occurrenceKeyDigest, ...(saved ? { choice: "saved" } : {}), ...typedAnswer(parked.taskId, context.transactionId) },
   };
   const reason = "The parked-write answer is invalid. Check the transaction number.";
   return saved ? parseSavedAnswer(request, reason) : parsedCommand(request, reason);

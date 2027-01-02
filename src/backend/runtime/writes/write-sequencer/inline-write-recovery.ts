@@ -251,6 +251,20 @@ function matchesOriginalAttempt(intent: OwnIntent, attempt: WriteAttemptRecord |
     && deriveWriteBindingProofDigest(bindingProof) === bindingProofDigest;
 }
 
+function staffAttestation(repositories: RecoveryDeps["authority"]["authority"], input: InlineRecoveryInput, run: ReturnType<typeof requireReadOwner>,
+  { boundInput, policy }: Readonly<{ boundInput: unknown; policy: NonNullable<ReturnType<typeof manualUpload>> }>) {
+  const { context, commitContract, intent } = input;
+  const answer = requestedParkedWriteRecheck(repositories, run, context.node);
+  if (answer?.savedAnswer !== true || answer.command.source !== "dashboard" || answer.command.reason === undefined
+    || answer.intent.writeIntentId !== intent.writeIntentId || answer.intent.version !== intent.version
+    || commitContract.id !== "servicenow/submit-inquiry") throw new SavedAnswerRefusedError("The staff check changed.");
+  const proof = parseMatchingProof(input,
+    Reflect.apply(policy.attest, undefined, [boundInput, answer.command.reason, answer.audit.completedAt]), intent);
+  const output = commitContract.output.parse(Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]));
+  return { attestation: { proofValue: JsonValueSchema.parse(proof), outputValue: JsonValueSchema.parse(output) },
+    observedRunVersion: run.version };
+}
+
 async function readOriginalAttempt(
   repositories: RecoveryDeps["authority"]["authority"], probe: RecoveryServices["probe"], input: InlineRecoveryInput,
 ) {
@@ -267,17 +281,7 @@ async function readOriginalAttempt(
     : absenceOperator !== undefined || savedAnswer === true
       ? bindOriginalInput(repositories, input, run) : commitInput;
   const policy = manualUpload(commitContract.writeSafety.completion);
-  if (policy !== undefined && savedAnswer === true && intent.status === "parked") {
-    const answer = requestedParkedWriteRecheck(repositories, run, context.node);
-    if (answer?.savedAnswer !== true || answer.command.source !== "dashboard" || answer.command.reason === undefined
-      || answer.intent.writeIntentId !== intent.writeIntentId || answer.intent.version !== intent.version
-      || commitContract.id !== "servicenow/submit-inquiry") throw new SavedAnswerRefusedError("The staff check changed.");
-    const proof = parseMatchingProof(input,
-      Reflect.apply(policy.attest, undefined, [boundInput, answer.command.reason, answer.audit.completedAt]), intent);
-    const output = commitContract.output.parse(Reflect.apply(commitContract.writeSafety.completion.outputFromProof, undefined, [proof]));
-    return { attestation: { proofValue: JsonValueSchema.parse(proof), outputValue: JsonValueSchema.parse(output) },
-      observedRunVersion: run.version };
-  }
+  if (policy !== undefined && savedAnswer === true && intent.status === "parked") return staffAttestation(repositories, input, run, { boundInput, policy });
   const verdict = await probe.runLiveProbe({ context, commitContract, commitInput: boundInput,
     ...(absenceOperator === undefined && recheck !== undefined ? { recheck } : {}) });
   const observed = requireReadOwner(repositories, input);
@@ -315,7 +319,7 @@ export async function recoverOwnIntent(deps: RecoveryDeps, services: RecoverySer
     });
     return settlement.parkAfterFence({ context, failure });
   }
-  if (read.attestation !== undefined) {
+  if ("attestation" in read) {
     return settleAnswer(settlement, input, { ...read.attestation, proofSource: "operator-attestation" }, read.observedRunVersion);
   }
   const { verdict, observedRunVersion } = read;
