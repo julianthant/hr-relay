@@ -67,10 +67,25 @@ function compareRunId(left: RunRecord, right: RunRecord): number {
   return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
 }
 
-function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
+function waitingWriteRuns(input: RecoveryInput, repositories: AuthorityRepositories) {
   const unresolved = repositories.writeIntents.listUnresolved();
-  const runIds = new Set(unresolved.flatMap(intent => intent.status === "parked" ? [intent.runId] : []));
-  for (const runId of runIds) {
+  const runIds = new Set<string>();
+  const inspected = new Set<string>();
+  for (const intent of unresolved) {
+    if (intent.status === "parked") runIds.add(intent.runId);
+    else if (!inspected.has(intent.runId) && repositories.runs.get(intent.runId)?.lifecycle.state === "parked-write") {
+      const { runId } = intent;
+      inspected.add(runId);
+      const refusal = input.database.runLifecycle.repairInterruptedWrite(runId, input.lock);
+      if (refusal !== undefined) appendRecoveryNotification(repositories, "RUN_STOPPED_WRITE_RECOVERY_UNPROVED",
+        { runId, park: "interrupted" }, { now: input.clock.now().toISOString(), runId });
+    }
+  }
+  return runIds;
+}
+
+function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
+  for (const runId of waitingWriteRuns(input, repositories)) {
     const run = repositories.runs.get(runId);
     if (run?.cancelRequested !== true || (run.lifecycle.state !== "queued"
       && !(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"))) continue;

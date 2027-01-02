@@ -24,21 +24,21 @@ async function seen<T>(read: () => T | undefined | null, what: string, diagnosti
   }
 }
 
-async function servedRow(client: DashboardClient, runId: string) {
-  const day = await client.dashboardDay(systemClock.todayLocal());
+async function servedRow(client: DashboardClient, runId: string, partitionDay: string) {
+  const day = await client.dashboardDay(partitionDay);
   return day.queueSurfaces.find(candidate => candidate.runId === runId);
 }
 
-async function openQueueRow(client: DashboardClient | undefined, runId: string) {
+async function openQueueRow(client: DashboardClient | undefined, runId: string, partitionDay: string) {
   assert.ok(client);
-  const row = await servedRow(client, runId);
+  const row = await servedRow(client, runId, partitionDay);
   assert.ok(row);
   return row;
 }
 
-async function rereadLogs(client: DashboardClient, runId: string): Promise<string> {
+async function rereadLogs(client: DashboardClient, runId: string, partitionDay: string): Promise<string> {
   try {
-    const row = await servedRow(client, runId);
+    const row = await servedRow(client, runId, partitionDay);
     if (row === undefined) return "the run has no Queue row";
     const snapshot = await readRunLogs(client, { row, workflowLabel: "" }, AbortSignal.timeout(scaledMs(10_000)));
     projectRunLogs(snapshot, client);
@@ -105,11 +105,11 @@ type Dashboard = Awaited<ReturnType<typeof startDashboardJourneyProcess>>;
 function connect(dashboard: Omit<Dashboard, "restart">, screen: ReturnType<typeof createDashboardAppMount>,
   cleanups: (() => Promise<void> | void)[]) {
   const { origin } = dashboard;
-  let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
+  let shown: Readonly<{ client: DashboardClient; runId: string; day: string }> | undefined;
   const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
     output: dashboard.output().slice(-6_000) });
   const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
-    `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
+    `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId, shown.day)}\n${diagnostics()}`);
   return { ...dashboard, client: clientForWindow(origin), waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
     async secondWindow() {
       const other = createDashboardAppMount();
@@ -124,12 +124,12 @@ function connect(dashboard: Omit<Dashboard, "restart">, screen: ReturnType<typeo
       const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
       assert.equal(run.outcome, outcome, diagnostics());
     },
-    queueRow: (runId: string) => openQueueRow(shown?.client, runId),
-    async show(runId?: string, section?: "review", day = systemClock.todayLocal()) {
+    queueRow: (runId: string) => openQueueRow(shown?.client, runId, dashboard.stored.runDay(runId)),
+    async show(runId?: string, section?: "review", day = runId === undefined ? systemClock.todayLocal() : dashboard.stored.runDay(runId)) {
       await screen.dispose();
       window.history.replaceState(null, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
       const client = clientForWindow(origin);
-      shown = runId === undefined ? undefined : { client, runId };
+      shown = runId === undefined ? undefined : { client, runId, day };
       await screen.mountSurface(client, createElement(DashboardApp));
       await loadLazyPages();
     } };
@@ -148,9 +148,9 @@ export function createRunJourneyWorld(workflowFixture?: "synthetic-onboarding") 
       disconnect() {}
     });
     const { restart, ...dashboard } = await startDashboardJourneyProcess(cleanups, fault, capturedAt, { workflow: workflowFixture, prepare });
-    return { ...connect(dashboard, screen, cleanups), async restart() {
+    return { ...connect(dashboard, screen, cleanups), async restart(mode?: "crash") {
       await screen.dispose();
-      return connect({ ...dashboard, ...await restart() }, screen, cleanups);
+      return connect({ ...dashboard, ...await restart(mode) }, screen, cleanups);
     } };
   }
 

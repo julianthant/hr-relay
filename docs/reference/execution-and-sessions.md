@@ -169,10 +169,29 @@ hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-re
 The separate path for one exited worker uses the same recovery.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
-controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run interrupted while
+controller custody. When a worker exits during a submission, Relay parks the run, intent and
+attempt together with `RUN_CRASH_WRITE_UNRESOLVED`. Logs asks what happened to the save.
+Even when startup accepts the inspection receipt for an identical database, a parked run with an
+`attempting` intent requires recovery. Relay checks the audited claim, validation and running
+transitions, including any initial step without a node. The same worker can repeat the claimed
+state before validation. The worker and claim generation must match the latest acquisition.
+For a root run, the claim must name its workflow. For a child, Relay verifies the root and each
+delegation link and checks that the claim names the root workflow.
+The last running node must match the save attempt’s prepare path. During that visit to the node,
+the worker must have had a chance to save with neither Pause nor Stop pending. A later interrupt
+does not erase that evidence. Each version through the latest result needs one audited change.
+A repeated Pause while a request is pending keeps the same version. Withdrawing the request
+advances it. Relay checks the crash command and park time and permits only
+renames after the park.
+
+If the database passes admission but this proof fails, Relay leaves the records unchanged, warns
+once with a link to the run and continues recovering other runs and leases. Damage such as an attempt
+creation time that disagrees with the stored record can stop admission before recovery runs.
+A matching parked intent needs no repair. Neither recovery path submits again.
+
+A run interrupted while
 Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with
-`RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds more than one save neither committed nor
+`RUN_CRASH_BEFORE_SAVE`. Startup refuses a claimed run that holds more than one save neither committed nor
 observed present. Other interrupted runs record a structured crash failure, or settle an admitted
 cancellation when write state permits it.
 

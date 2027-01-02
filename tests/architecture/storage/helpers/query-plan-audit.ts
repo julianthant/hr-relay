@@ -4,12 +4,14 @@ import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import ts from "typescript";
 import { z } from "zod";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { crashRecoveryReads } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { openLogDatabases } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { traceSqliteStatements } from "../../../perf/sqlite-statement-counter.js";
@@ -220,6 +222,36 @@ export function auditPlans(database: DatabaseSync, collected: ReadonlyMap<string
   return { explained, planned, scans, unexplained };
 }
 
+export function boundedRecoveryPlan(name: string, plan: readonly string[]): boolean {
+  const command = "SEARCH c USING INDEX sqlite_autoindex_commands_1 (id=?)";
+  if (name === "auditPayloadsWithOutcome") {
+    const audit = "SEARCH a USING INDEX command_audits_command_idx (command_id=?)";
+    return isDeepStrictEqual(plan, [command, audit]) || isDeepStrictEqual(plan, [audit, command]);
+  }
+  if (name === "hasAttemptingPark") {
+    return plan.length === 2 && /^SEARCH intent USING INDEX write_intents_\w+ \(status=\?\)$/u.test(plan[0] ?? "")
+      && plan[1] === "SEARCH runs USING INDEX sqlite_autoindex_runs_1 (id=?)";
+  }
+  if (name !== "claimThroughLatest") return false;
+  const references = "SEARCH r USING COVERING INDEX sqlite_autoindex_run_references_1 (run_id=? AND table_name=?)";
+  const acquisition = "CO-ROUTINE acquisition";
+  const order = "USE TEMP B-TREE FOR ORDER BY";
+  return isDeepStrictEqual(plan, [acquisition, references, command, "SCAN acquisition", references, command, command, order])
+    || isDeepStrictEqual(plan, [acquisition, "MATERIALIZE history", references, command, "SCAN history", "SCAN acquisition", "SCAN h", command, order]);
+}
+
+function collectRecoveryReads(database: DatabaseSync, collected: Map<string, Set<string>>): void {
+  const reader = (name: keyof typeof crashRecoveryReads) => ({
+    prepare(sql: string) {
+      addStatement(collected, sql, `crashRecoveryReads.${name}`);
+      return database.prepare(sql);
+    },
+  });
+  crashRecoveryReads.auditPayloadsWithOutcome(reader("auditPayloadsWithOutcome"), "synthetic-command");
+  crashRecoveryReads.claimThroughLatest(reader("claimThroughLatest"), "synthetic-run", 1);
+  crashRecoveryReads.hasAttemptingPark(reader("hasAttemptingPark"));
+}
+
 export async function auditStoreQueryPlans(): Promise<PlanAudit> {
   const { statements: collected, tempDdl } = literalStatements();
   for (const [sql, sources] of await tracedStatements()) for (const source of sources) addStatement(collected, sql, source);
@@ -238,6 +270,7 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
       database.prepare("ATTACH ? AS history").run(history);
       database.function("terminal_owner", { directOnly: true }, owner => Number(owner === null));
       for (const statement of tempDdl) database.exec(statement);
+      collectRecoveryReads(database, collected);
       return auditPlans(database, collected);
     } finally {
       database.close();
