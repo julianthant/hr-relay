@@ -19,6 +19,7 @@
     "app": "tsx scripts/dev/dashboard.ts --window",
     "app:package:mac": "tsx scripts/build/mac-package.ts",
     "app:package:mac:update-pair": "tsx scripts/build/mac-update-pair.ts",
+    "app:package:win": "tsx scripts/build/windows-package.ts",
     "web:preview": "vite preview --config vite.dashboard.config.ts",
     "build": "npm run build:backend",
     "build:backend": "tsx scripts/build/backend.ts",
