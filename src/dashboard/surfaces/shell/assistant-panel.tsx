@@ -52,6 +52,15 @@ function activityOf(state: Served['state']): 'waiting' | 'failed' | 'settled' {
   return state.turn.state === 'failed' || state.turn.state === 'unknown' ? 'failed' : 'settled';
 }
 
+function useReportedActivity(phase: ReturnType<typeof activityOf>): void {
+  const previous = useRef<typeof phase>(undefined);
+  useEffect(() => {
+    const was = previous.current;
+    previous.current = phase;
+    return assistantActivity.report(phase, was);
+  }, [phase]);
+}
+
 function stopReply({ queue, state: { turnQueue } }: Served, model: Model): (() => void) | undefined {
   const activeId = turnQueue?.activeId;
   if (queue === undefined || activeId == null) return undefined;
@@ -132,9 +141,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const panel = useRef<HTMLElement>(null);
   const newTitle = automaticTitle(title, messages);
   useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
-  const waiting = replyWaits(state), phase = activityOf(state);
+  const waiting = replyWaits(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
-  useEffect(() => { assistantActivity.report(phase); }, [phase]);
+  useReportedActivity(activityOf(state));
   const onSend: ComposerSend = async (value, onReceived) => {
     if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
     onSendMessage?.();

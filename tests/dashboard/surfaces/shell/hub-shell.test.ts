@@ -4,13 +4,16 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
+import { AssistantPanel } from "../../../../src/dashboard/surfaces/shell/assistant-panel.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import { assistantActivity, assistantNeeds, assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
-import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { createDashboardClient, type AssistantQueries } from "../../../../src/dashboard/client/index.js";
+import { useAssistantController } from "../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
+import type { AssistantTurn } from "../../../../src/dashboard/surfaces/assistant/assistant-model.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { ChatGptAccountContext, createPreviewChatGptAccountPort } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import { ASSISTANT_DEFAULT_MODEL } from "../../../../src/models/dashboard/assistant.js";
@@ -279,16 +282,84 @@ it("announces rename and delete only after the chat port acknowledges them and k
 it("shows launcher activity during a turn and briefly after settlement", () => {
   vi.useFakeTimers();
   try {
-    assistantActivity.report("waiting");
+    assistantActivity.report("waiting", undefined);
     assert.equal(assistantActivity.get(), "thinking");
-    assistantActivity.report("confirming");
+    assistantActivity.report("confirming", "waiting");
     assert.equal(assistantActivity.get(), "working");
-    assistantActivity.report("settled");
+    assistantActivity.report("settled", "confirming");
     assert.equal(assistantActivity.get(), "done");
     vi.advanceTimersByTime(2400);
     assert.equal(assistantActivity.get(), undefined);
+
+    const leaveWaiting = assistantActivity.report("waiting", undefined);
+    assistantActivity.report("settled", undefined);
+    assert.equal(assistantActivity.get(), undefined, "another chat's idle report is not a completion");
+    const leaveDone = assistantActivity.report("settled", "waiting");
+    leaveWaiting();
+    assert.equal(assistantActivity.get(), "done", "a stale release keeps the newer mark");
+    vi.advanceTimersByTime(1200);
+    const leaveFailed = assistantActivity.report("failed", "waiting");
+    leaveDone();
+    vi.advanceTimersByTime(1200);
+    assert.equal(assistantActivity.get(), "error", "the replaced timer and release leave the newer mark");
+    leaveFailed();
+    assert.equal(assistantActivity.get(), undefined);
+    assert.equal(vi.getTimerCount(), 0);
   } finally {
-    assistantActivity.report("settled");
+    assistantActivity.report("settled", undefined);
     vi.useRealTimers();
+  }
+});
+
+it("keeps the launcher mark with the chat panel that reported the turn", async () => {
+  vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
+  vi.useFakeTimers();
+  const client: AssistantQueries = { async assistantRespond() { throw new Error("unexpected send"); } };
+  const toast = () => "toast";
+  function Harness({ chat, turn, shown }: { chat: string; turn: AssistantTurn; shown: boolean }) {
+    const served = useAssistantController(client, "profile", { shellMounted: false, toast });
+    return createElement(AssistantPanel, {
+      key: chat, controls: { shown }, conversationPort: { initial: () => ({ id: chat, title: chat, files: [] }) },
+      served: { ...served, state: { ...served.state, turn } },
+    });
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const mark = () => {
+    const icon = host.querySelector("[data-assistant-launcher] svg");
+    assert.ok(icon, "the launcher shows an icon");
+    return icon.getAttribute("data-state") ?? "idle";
+  };
+  const show = (chat: string, state: AssistantTurn["state"], shown = true) => act(async () => {
+    const turn: AssistantTurn = state === "idle" ? { state } : { state, requestId: 1, prompt: "Check again" };
+    root.render(withAsk(createElement(Harness, { chat, turn, shown })));
+  });
+  try {
+    await show("first", "waiting");
+    await show("first", "waiting", false);
+    assert.equal(mark(), "thinking");
+    await show("first", "idle", false);
+    assert.equal(mark(), "done", "the same chat completes while hidden");
+    await act(async () => { vi.advanceTimersByTime(2400); });
+    assert.equal(mark(), "idle");
+    await show("first", "waiting");
+    await show("second", "idle");
+    assert.equal(mark(), "idle", "an idle chat does not complete the waiting one");
+    await show("second", "waiting");
+    await show("second", "unknown");
+    assert.equal(mark(), "error");
+    await show("first", "idle");
+    assert.equal(mark(), "idle", "leaving a chat clears its finished mark");
+    await show("first", "waiting");
+    await act(async () => assistantNeeds.report(1));
+    assert.equal(mark(), "thinking");
+    await act(async () => root.render(withAsk(createElement("div"))));
+    assert.equal(mark(), "needs-you", "removing a waiting panel returns to Needs you");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    assistantNeeds.report(0);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });

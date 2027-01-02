@@ -84,15 +84,27 @@ export function focusAssistantLauncher(): void {
 }
 
 export type AssistantTurnPhase = "waiting" | "confirming" | "failed" | "settled";
-let activity: MarkState | undefined, lastPhase: AssistantTurnPhase = "settled", settle: ReturnType<typeof setTimeout> | undefined;
+let activity: MarkState | undefined, releaseLatest: (() => void) | undefined, settle: ReturnType<typeof setTimeout> | undefined;
 const setActivity = (next: MarkState | undefined) => { activity = next; emit(); };
+function showPhase(phase: AssistantTurnPhase, was: AssistantTurnPhase | undefined): void {
+  clearTimeout(settle);
+  if (phase === "waiting") return setActivity("thinking");
+  if (phase === "confirming") return setActivity("working");
+  if (was !== "waiting" && was !== "confirming") return setActivity(undefined);
+  setActivity(phase === "failed" ? "error" : "done");
+  settle = setTimeout(() => { setActivity(undefined); }, 2400);
+}
 export const assistantActivity = {
-  report(phase: AssistantTurnPhase) {
-    const was = lastPhase; lastPhase = phase; clearTimeout(settle);
-    if (phase === "waiting") return setActivity("thinking");
-    if (phase === "confirming") return setActivity("working");
-    if (was !== "waiting" && was !== "confirming") return setActivity(undefined);
-    setActivity(phase === "failed" ? "error" : "done"); settle = setTimeout(() => { setActivity(undefined); }, 2400);
+  report(phase: AssistantTurnPhase, was: AssistantTurnPhase | undefined): () => void {
+    const release = (): void => {
+      if (releaseLatest !== release) return;
+      releaseLatest = undefined;
+      clearTimeout(settle);
+      setActivity(undefined);
+    };
+    releaseLatest = release;
+    showPhase(phase, was);
+    return release;
   },
   get: () => activity,
 };
