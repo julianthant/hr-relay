@@ -118,12 +118,12 @@ function leafViolation(
 }
 
 function auditSurfaceLeaves(
-  surface: RedactionSurface,
+  { surface, leaves }: { surface: RedactionSurface; leaves: readonly SurfaceLeaf[] },
   declared: ReadonlyMap<string, SurfaceLeafOrigin>,
   reached: Set<string>,
   violations: string[],
 ): void {
-  for (const leaf of surfaceLeaves(surface.schema)) {
+  for (const leaf of leaves) {
     const key = `${surface.id}|${leaf.path}`;
     const decision = EGRESS_DECISION_LEAVES.get(key);
     if (leaf.kind !== "free-text" && leaf.kind !== "open-json" && decision === undefined) continue;
@@ -137,23 +137,33 @@ export function auditSurfaceOrigins(
   surfaces: readonly RedactionSurface[],
   dispositions: readonly SurfaceLeafOrigin[],
 ): readonly string[] {
-  const violations: string[] = [];
-  const declared = indexDeclaredOrigins(dispositions, violations);
-  const surfaceIds = new Set(surfaces.map(({ id }) => id));
-  for (const entry of dispositions) {
-    if (!surfaceIds.has(entry.surface)) {
-      violations.push(`${entry.surface}|${entry.path}: names no registered surface`);
-    }
-  }
+  return prepareSurfaceOriginAudit(surfaces)(dispositions);
+}
 
-  const reached = new Set<string>();
-  for (const surface of surfaces) {
-    auditSurfaceLeaves(surface, declared, reached, violations);
-  }
-  for (const key of declared.keys()) {
-    if (!reached.has(key) && surfaceIds.has(key.split("|")[0] ?? "")) {
-      violations.push(`${key}: declared origin for a leaf the surface no longer carries`);
+export function prepareSurfaceOriginAudit(
+  surfaces: readonly RedactionSurface[],
+  readLeaves = surfaceLeaves,
+): (dispositions: readonly SurfaceLeafOrigin[]) => readonly string[] {
+  const prepared = surfaces.map(surface => ({ surface, leaves: readLeaves(surface.schema) }));
+  const surfaceIds = new Set(surfaces.map(({ id }) => id));
+  return (dispositions) => {
+    const violations: string[] = [];
+    const declared = indexDeclaredOrigins(dispositions, violations);
+    for (const entry of dispositions) {
+      if (!surfaceIds.has(entry.surface)) {
+        violations.push(`${entry.surface}|${entry.path}: names no registered surface`);
+      }
     }
-  }
-  return violations;
+
+    const reached = new Set<string>();
+    for (const entry of prepared) {
+      auditSurfaceLeaves(entry, declared, reached, violations);
+    }
+    for (const key of declared.keys()) {
+      if (!reached.has(key) && surfaceIds.has(key.split("|")[0] ?? "")) {
+        violations.push(`${key}: declared origin for a leaf the surface no longer carries`);
+      }
+    }
+    return violations;
+  };
 }

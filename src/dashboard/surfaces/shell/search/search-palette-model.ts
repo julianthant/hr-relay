@@ -30,12 +30,12 @@ const runTag = (run: NavbarSearchResult) =>
 const runRow = (result: NavbarSearchResult): PaletteRow => ({ kind: "run", id: result.id, label: result.subject, tag: runTag(result), result });
 
 export function paletteSections(input: {
-  query: string; filter: PaletteFilter; runs: readonly NavbarSearchResult[]; totalMatches?: number | undefined;
+  query: string; filter: PaletteFilter; runs: readonly NavbarSearchResult[]; totalMatches?: number | undefined; pageFailed?: boolean;
   workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[];
 }): readonly PaletteSection[] {
   const query = input.query.toLocaleLowerCase("en-US").trim();
   const trim = <T,>(id: keyof typeof ALL_LIMIT, rows: readonly T[]) => input.filter === "all" ? rows.slice(0, ALL_LIMIT[id]) : rows;
-  const more: readonly PaletteRow[] = input.filter === "all" && input.totalMatches !== undefined && input.totalMatches > Math.min(input.runs.length, ALL_LIMIT.runs)
+  const more: readonly PaletteRow[] = input.filter === "all" && !input.pageFailed && input.totalMatches !== undefined && input.totalMatches > Math.min(input.runs.length, ALL_LIMIT.runs)
     ? [{ kind: "more", id: "runs", label: `Show all ${input.totalMatches} runs` }] : [];
   const runs = input.runs.filter(run => input.totalMatches !== undefined || matches(query, runText(run))).map(runRow);
   const sections: PaletteSection[] = [

@@ -12,7 +12,9 @@ function inFlightHere({ state, scope }: RetainedCommandAttempt, current: Command
 }
 
 function unrecoveredEntry({ request }: RetainedCommandAttempt, { labels, rows }: RecoveryContext): CommandRecoveryEntry | undefined {
-  const inFlightKey = request.commandId, label = labels.get(request.commandId) ?? request.type;
+  const inFlightKey = request.commandId;
+  const save = request.type === "answer-parked-write" || request.type === "resolve-write-absent";
+  const label = labels.get(inFlightKey) ?? (save ? "Save answer" : request.type);
   const titled = (target: Readonly<{ runId: string; expectedVersion: number }>, unnamed: string) =>
     ({ runId: target.runId, expectedVersion: target.expectedVersion, title: rows?.find(row => row.runId === target.runId)?.title ?? unnamed });
   if ("targets" in request) {

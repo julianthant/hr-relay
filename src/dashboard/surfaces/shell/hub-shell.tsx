@@ -50,9 +50,8 @@ function currentChatOf(model: { chats: readonly { id: string; title: string }[];
   return model.chats.find(chat => chat.id === model.currentId) ?? (model.chats.length === 0 ? EMPTY_CHAT : undefined);
 }
 
-function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void, resetPosition: () => void): void {
+function closeHubPanel(runAside: HubRunAside | undefined, leave: () => void): void {
   leave();
-  resetPosition();
   if (runAside?.active) {
     runAside.resume();
     return;
@@ -65,26 +64,37 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
   shell: HubShellProps; history: ShellHistory; everOpened: boolean; listed: Parameters<typeof useHistoryList>[0]; restoreFocus: () => void;
 }) {
   const { onOpenSettings, onOpenTarget, runAside, settingsOpen } = shell;
-  const [opened, panel, resetPosition] = useShellPanel(settingsOpen, runAside);
+  const [opened, panel] = useShellPanel(settingsOpen, runAside);
   const [list, setList, listHeading, back, filter] = useHistoryList(listed);
   const [model, assistant] = useShellChats(shell.chatsPort, history.store);
   const [editor, edit, announcement, setAnnouncement] = useChatEditing(model);
   const hidden = assistantHidden(settingsOpen, opened, runAside);
   const conversationOpen = !hidden && !list;
+  const afterCommit = () => {
+    if (hidden) model.dropSelection();
+    restoreFocus();
+  };
   const controller = useShellAssistant(shell, history, { readModels: everOpened, panelOpen: !hidden, conversationOpen },
-    [panel, model.currentId, list, restoreFocus]);
+    [panel, model.currentId, list, afterCommit]);
   const writable = history.readOnlyReason === undefined;
   const historyPending = !writable || history.pending || history.blocked || history.store === undefined;
   const served = historyPending ? { ...controller, canCompose: false } : controller;
   const current = currentChatOf(model);
   const currentSession = current ? assistant.session(current.id, current.title) : undefined;
-  const leave = () => setList(false);
+  const leave = () => {
+    model.dropSelection();
+    setList(false);
+  };
+  const backToChat = () => {
+    model.dropSelection();
+    back();
+  };
   const retryChats = () => {
     listed[1](true);
     listHeading.current?.focus();
     history.retry();
   };
-  const closePanel = () => closeHubPanel(runAside, leave, resetPosition);
+  const closePanel = () => closeHubPanel(runAside, leave);
   const newChat = () => {
     if (!writable) return;
     void model.create();
@@ -99,10 +109,10 @@ function HubShellBody({ shell, history, everOpened, listed, restoreFocus }: {
       <section ref={panel} id="hub-shell-assistant" className="hub-slot" tabIndex={-1} aria-label={list ? "Relay assistant" : "Assistant panel"} data-source={model.source} hidden={hidden} inert={hidden} aria-hidden={hidden} onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !editor[0]) {
           event.preventDefault();
-          if (list) back(); else closePanel();
+          if (list) backToChat(); else closePanel();
         }
       }}>
-        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={back} onNewChat={newChat} onClose={closePanel} onLeave={leave}
+        {list ? <ChatHistory heading={listHeading} filter={filter} model={model} edit={edit} onBack={backToChat} onNewChat={newChat} onClose={closePanel} onLeave={leave}
           reads={{ failed: history.failed, onRetry: retryChats }}
           onOpenTarget={onOpenTarget} /> : null}
         <div className="hub-assistant-slot" data-hub-assistant-slot="" hidden={list} inert={list}>

@@ -4,7 +4,6 @@ import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
 import { dsElev, dsFocus, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
-import { useDsEnterTransition } from "./enter-transition-model.js";
 
 export function TakeoverFrame({
   label,
@@ -19,7 +18,6 @@ export function TakeoverFrame({
   className?: string;
   children: ReactNode;
 }) {
-  const enter = useDsEnterTransition();
   const frame = useRef<HTMLElement>(null);
   useEffect(() => {
     const node = frame.current;
@@ -31,12 +29,11 @@ export function TakeoverFrame({
     <section
       ref={frame}
       tabIndex={-1}
-      {...enter}
       aria-label={label}
       className={cn(
         "flex min-h-0 flex-1 overflow-hidden outline-none",
         direction === "row" ? "flex-row" : "flex-col",
-        animateFrame && "data-[demo-enter=from]:translate-y-[calc(-1*var(--ds-travel-sm))] data-[demo-enter=from]:opacity-0 ds-motion-enter",
+        animateFrame && "starting:transform-[translateY(calc(-1*var(--ds-travel-sm)))] starting:opacity-0 ds-motion-enter",
         className,
       )}
     >

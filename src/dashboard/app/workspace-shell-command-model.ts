@@ -88,7 +88,7 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
   const { routeRef, setRoute } = input, { client, executor, scope, feedback } = input.commandScope;
   const refreshAfterCancel = useCancelRefresh(input);
   const labels = useRef(new Map<string, string>());
-  const [, refresh] = useState(0);
+  const { refreshRecovery } = input.commandScope;
   const execute = useCallback(async (request: DashboardCommandRequest, label: string): Promise<boolean> => {
     if (!labels.current.has(request.commandId)) labels.current.set(request.commandId, label);
     let confirmed = false;
@@ -101,18 +101,18 @@ function useShellExecution(input: ShellCommandInput, recordRefusal: ReturnType<t
       },
       publish: outcome => {
         confirmed = outcome.kind === "confirmed";
-        refresh(value => value + 1);
+        refreshRecovery();
         feedback(outcome);
         if (outcome.kind !== "confirmed") recordRefusal(request, label, outcome);
         else if (closesDeletedRun(request, outcome, routeRef.current.run)) setRoute({ ...routeRef.current, run: undefined, section: undefined });
       },
     };
     const execution = executor.execute(request, options);
-    refresh(value => value + 1);
+    refreshRecovery();
     await execution;
     if (confirmed) refreshAfterCancel(request);
     return confirmed;
-  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute, refreshAfterCancel]);
+  }, [scope, feedback, executor, client, recordRefusal, routeRef, setRoute, refreshAfterCancel, refreshRecovery]);
   return { execute, labels: labels.current };
 }
 

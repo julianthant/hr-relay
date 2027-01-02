@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 import { cn } from "../../lib/class-names.js";
 import { dsElev, dsLayer, dsMotion, dsRadius, dsText } from "../theme/tokens.js";
-import { useEntered, useRegisterModal } from "./overlay-model.js";
+import { overlayEntry, useRegisterModal } from "./overlay-model.js";
 
 export const ContextMenu = ContextMenuPrimitive.Root;
 export const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
@@ -23,7 +23,6 @@ export function ContextMenuContent(props: ContextMenuContentProps) {
 }
 
 function ContextMenuSurface({ label, className, children }: ContextMenuContentProps) {
-  const entered = useEntered();
   useRegisterModal("layer");
   return (
     <ContextMenuPrimitive.Content
@@ -35,9 +34,9 @@ function ContextMenuSurface({ label, className, children }: ContextMenuContentPr
         dsRadius.md,
         dsElev.mid,
         dsLayer.menu,
-        dsMotion.enter,
+        overlayEntry,
         "origin-[var(--radix-context-menu-content-transform-origin)]",
-        entered ? "opacity-100 scale-100" : "opacity-0 scale-[0.97]",
+        "starting:scale-[0.97]",
         className,
       )}
     >

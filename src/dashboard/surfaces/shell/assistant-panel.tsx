@@ -93,6 +93,8 @@ function queueCard({ queue, state }: Served, model: Model, { waiting, begin }: R
     onRemove={({ messageId }) => change(() => queue.removeQueued(messageId))} />;
 }
 
+const modelChoice = ({ models, chooseModel }: Served) => models && { models, choose: chooseModel };
+
 const waitingReply = ({ stoppingId }: Model, { state: { turnQueue } }: Served) => <AssistantReply>
   <div className="hub-typing" role="status">{stoppingId !== undefined && stoppingId === turnQueue?.activeId ? 'Stopping…' : 'Preparing a reply…'}</div>
 </AssistantReply>;
@@ -120,19 +122,23 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
   const loading = historyLoading === true;
-  const [local] = useState(() => draft ?? createSessionDraft(initialText ?? ''));
+  const [{ local, reportActivity }] = useState(() => ({
+    local: draft ?? createSessionDraft(initialText ?? ''),
+    reportActivity: assistantActivity.createReporter(),
+  }));
   const port = draft ?? local;
   const model = useAssistantPanel({ conversationPort, draft: port, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
-  const { conversation, transcript, atLatest, busy } = model;
+  const { conversation, transcript, atLatest, busy, closeCount } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
   const queued = turnQueue?.items ?? NO_ITEMS;
   const panel = useRef<HTMLElement>(null);
   const newTitle = automaticTitle(title, messages);
   useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
-  const waiting = replyWaits(state), phase = activityOf(state);
+  const waiting = replyWaits(state);
   const sessions = useMemo(() => new Map(state.sessions?.map(view => [view.runId, view])), [state.sessions]);
-  useEffect(() => { assistantActivity.report(phase); }, [phase]);
+  const phase = activityOf(state);
+  useEffect(() => reportActivity(phase), [reportActivity, phase]);
   const onSend: ComposerSend = async (value, onReceived) => {
     if (served.readOnlyReason !== undefined || model.refuseAttachments(value)) return 'stopped';
     onSendMessage?.();
@@ -145,11 +151,12 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const { onOpen } = model;
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
+    if (shown === false) closeCount.current += 1;
     const element = transcript.current;
     if (element && atLatest.current) element.scrollTop = element.scrollHeight;
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
-  }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown]);
+  }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown, closeCount]);
   const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
     {historyFailed && <ChatUnavailable onRetry={onRetry} />}
@@ -171,7 +178,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
-    model={{ loading, preference: modelPreference, accountNoticeShown: showsAccountNotice(served) }}
+    model={{ loading, preference: modelPreference, choice: modelChoice(served), accountNoticeShown: showsAccountNotice(served) }}
     draft={{ port, initialText, initialApproval: queueEdit.boxApproval, onEdit: value => served.onAction({ type: 'edit', value }) }}
     disabled={turn.state === 'unknown' || !served.canCompose} submission={{ onStop: stopReply(served, model), sending: busy, sendDisabled: turn.state === 'waiting',
       unsentFile: model.unsentFile }}>{card}</ComposerInput>;

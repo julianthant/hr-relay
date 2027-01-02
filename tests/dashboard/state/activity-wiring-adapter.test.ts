@@ -331,9 +331,10 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     await act(async () => root.render(createElement(Probe, { attempt: 0 })));
     assert.deepEqual(state!.browse, refusal);
     assert.equal(browseRead.mock.calls.length, 1);
+    assert.equal(populationRead.mock.calls.length, 2);
     populationRead.mockReturnValueOnce(refresh.promise);
     await act(async () => changeRunData(client, selected.report.from));
-    assert.equal(populationRead.mock.calls.length, 2);
+    assert.equal(populationRead.mock.calls.length, 3);
     assert.equal(state!.pending, true);
     assert.deepEqual(state!.browse, refusal);
     await act(async () => refresh.reject(new Error("synthetic population refusal")));
@@ -346,7 +347,6 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     assert.equal(state!.exportReady, false);
     await assert.rejects(state!.exportCsv(), { code });
     assert.equal(exportRead.mock.calls.length, 0);
-
     await act(async () => root.render(createElement(Probe, { attempt: 0, query: "other" })));
     assert.equal(state!.browse, undefined);
     assert.equal(browseRead.mock.calls.length, 1);
@@ -354,7 +354,7 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     assert.deepEqual(state!.browse, refusal);
     populationRead.mockReturnValueOnce(retryPopulation.promise);
     await act(async () => root.render(createElement(Probe, { attempt: 1 })));
-    assert.equal(populationRead.mock.calls.length, 3);
+    assert.equal(populationRead.mock.calls.length, 4);
     assert.equal(browseRead.mock.calls.length, 1);
     assert.equal(state!.pending, true);
     await act(async () => retryPopulation.reject(new Error("synthetic population retry refusal")));
@@ -369,7 +369,7 @@ it("keeps a selected Runs refusal after a passive population failure until an au
     populationRead.mockResolvedValueOnce(intermediate);
     browseRead.mockReturnValueOnce(oldBrowse.promise).mockReturnValueOnce(freshBrowse.promise);
     await act(async () => changeRunData(client, selected.report.from));
-    assert.equal(populationRead.mock.calls.length, 4);
+    assert.equal(populationRead.mock.calls.length, 5);
     assert.deepEqual(browseRead.mock.calls[1]?.slice(0, 2), [intermediate, browse]);
     assert.equal(state!.pending, true);
     assert.deepEqual(state!.browse, refusal);

@@ -146,7 +146,7 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
 
 type LaunchRuntime = Awaited<ReturnType<typeof sourceBoundHarness>>;
 
-function launchApp(h: LaunchRuntime) {
+export function launchApp(h: Pick<LaunchRuntime, "descriptor" | "database" | "clock" | "lifecycle" | "kernel" | "planner" | "authorityPath">) {
   const descriptor = h.descriptor;
   const app: DashboardApp = new Hono();
   app.onError((error, c) => { const failure = failureStatus(error); return c.json(failure.body, failure.status); });
@@ -181,7 +181,7 @@ function launchApp(h: LaunchRuntime) {
   return app;
 }
 
-function launchClient(app: DashboardApp) {
+export function launchClient(app: DashboardApp) {
   const submissions: unknown[] = []; const finalCommands: unknown[] = [];
   let lost: "request" | "response" | undefined;
   const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async (url, init) => {

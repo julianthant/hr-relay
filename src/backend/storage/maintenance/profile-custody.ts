@@ -1,3 +1,8 @@
+import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
+import { provedAbsentWriteAttempts } from "../../../rules/write-safety/settled-absence.js";
+import { authenticateStoredWriteResolution, readRunPages, timelineEvidenceRepositories } from "../sqlite/authority-run-evidence.js";
+import { runRecordFromRow } from "../sqlite/run-record-row.js";
+import { readUnresolvedRestoreWrites } from "../sqlite/restore-write-fences.js";
 import { fileStatus } from "../file-identity.js";
 import { PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { WORKFLOW_BROWSER_DIRECTORIES, type StoppedBrowserRoot } from "../browser-root-contract.js";
@@ -75,8 +80,40 @@ export function assertCredentialCopyResourcesClosed(facts: ReturnType<AuthorityD
     || facts.runs.some(run => run.lifecycle.state !== "terminal")) throw new Error("credential-maintenance-custody-unproved");
 }
 
-export function assertLogoutResourcesClosed(facts: ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>) {
-  assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused") });
+type WriteCustody = Pick<CredentialMembershipCustody, "runs" | "writeIntents" | "provedAbsentWriteAttempts">;
+
+function ownsWrite(run: WriteCustody["runs"][number], intent: WriteCustody["writeIntents"][number]) {
+  return "runId" in intent && run.envelope.runId === intent.runId && run.envelope.workflow === intent.workflowId
+    && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt;
+}
+
+export function logoutBlockingWrites(facts: WriteCustody) {
+  return facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present"
+    && !(intent.status === "retryable" && facts.runs.some(run => ownsWrite(run, intent) && endedWithProof(facts, run, intent))));
+}
+
+export function assertLogoutResourcesClosed(facts: CredentialMembershipCustody) {
+  assertCredentialCopyResourcesClosed({ ...facts, runs: facts.runs.filter(run => run.pause?.state !== "paused"),
+    writeIntents: logoutBlockingWrites(facts) });
+}
+
+export function hasUnresolvedDeletionWrite(path: string): boolean {
+  return withReadonlyAuthoritySnapshot(path, database => {
+    const unresolved = readUnresolvedRestoreWrites(database);
+    if (unresolved.length === 0) return false;
+    const { writeIntents, writeAttempts } = timelineEvidenceRepositories(database);
+    const intents = unresolved.flatMap(id => {
+      const intent = writeIntents.get(id);
+      if (intent?.status !== "retryable") return [];
+      if (intent.resolution !== undefined) authenticateStoredWriteResolution(database, intent);
+      return [intent];
+    });
+    if (intents.length !== unresolved.length) return true;
+    const runs = Array.from(readRunPages(database), runRecordFromRow);
+    const attempts = provedAbsentWriteAttempts({ readWriteAttempt: id => writeAttempts.get(id) }, intents);
+    return runs.some(run => run.lifecycle.state === "parked-write")
+      || logoutBlockingWrites({ runs, writeIntents: intents, provedAbsentWriteAttempts: attempts }).length > 0;
+  });
 }
 
 function endedWithProof(facts: Pick<CredentialMembershipCustody, "failedReadBackWriteAttempts" | "provedAbsentWriteAttempts">,
@@ -107,9 +144,7 @@ function cancelledWithProof(authority: AuthorityDatabase["authority"] | undefine
 export function assertShutdownResourcesClosed(facts: CredentialMembershipCustody, authority?: AuthorityDatabase["authority"]) {
   assertStoppedProfileResourcesClosed(facts);
   const unresolved = facts.writeIntents.filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
-  const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => "runId" in intent
-    && run.envelope.runId === intent.runId && run.envelope.workflow === intent.workflowId
-    && run.envelope.itemId === intent.itemId && run.envelope.attempt === intent.runAttempt
+  const owns = (run: typeof facts.runs[number], intent: typeof unresolved[number]) => ownsWrite(run, intent)
     && ((run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === intent.writeIntentId
       && run.lifecycle.intentGeneration === intent.generation)
       || endedWithProof(facts, run, intent) || endsAtNextClaim(facts, run, intent) || cancelledWithProof(authority, run, intent));

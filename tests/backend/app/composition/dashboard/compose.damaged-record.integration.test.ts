@@ -49,11 +49,19 @@ it("names the damaged run when the open workspace is asked to quit and to delete
     assert.ok(credential);
     const headers = { origin, "content-type": "application/json", "x-relay-session": credential };
 
+    const erase = () => fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers,
+      body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }) });
+    const unresolved = await erase();
+    assert.equal(unresolved.status, 409);
+    const refusal = PublicProfileStateSchema.parse(await unresolved.json());
+    assert.ok(refusal.state === "refused");
+    assert.equal(refusal.code, "PROFILE_DELETION_SAVE_UNRESOLVED");
+    assert.equal(refusal.busyCounts?.writes, 1);
+
     using raw = new DatabaseSync(profile.path);
     shiftAuditedVersion(raw, commandId, -1);
     const quit = await fetch(`${origin}/api/v1/application-lifecycle?quit=1`, { headers });
-    const deletion = await fetch(`${origin}/api/v1/profile/delete-account`, { method: "POST", headers,
-      body: JSON.stringify({ confirmed: true, expectedProfileId: active.profileId, expectedEpoch: active.epoch }) });
+    const deletion = await erase();
     shiftAuditedVersion(raw, commandId, 1);
 
     assert.deepEqual(QuitCheckSchema.parse(await quit.json()), { unreadableWriteRunId: WRITE_FIXTURE_RUN_ID });

@@ -6,7 +6,10 @@ import { afterEach, beforeEach, it, vi } from 'vitest';
 import { WorkbookLibraryEntrySchema } from '../../../../../src/models/dashboard/workbook-library.js';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 
-const wiring = vi.hoisted(() => ({ catalogLoading: false }));
+const wiring = vi.hoisted(() => {
+  const authority = {};
+  return { catalogLoading: false, adapter: { readAuthority: () => authority } };
+});
 const entry = WorkbookLibraryEntrySchema.parse({ libraryId: 'roster', version: 1, name: 'Roster.xlsx', updatedAt: '2026-11-01T00:00:00Z', rowCount: 1,
   worksheets: [{ id: 'people', name: 'People' }], metadata: { typeId: 'roster-type', sharePoint: null },
   type: { id: 'roster-type', name: 'Roster', keyFieldId: 'email', fields: ['email'], defaultWorkbookId: 'roster' },
@@ -16,7 +19,7 @@ const runOutput = WorkbookLibraryEntrySchema.parse({ ...entry, libraryId: 'run-o
   state: { ...entry.state, libraryId: 'run-output', origin: { kind: 'workflow', workflowLabel: 'Separations', workflowId: 'separations',
     runId: RUN_ID, partitionDay: '2026-11-01', rowCount: 1, rowSubject: 'person' } } });
 vi.mock('../../../../../src/dashboard/state/spreadsheet-wiring-adapter.js', () => ({
-  useSpreadsheetWiringAdapter: () => ({ adapter: {}, catalog: wiring.catalogLoading ? [] : [entry, runOutput], compatibility: undefined, catalogLoading: wiring.catalogLoading,
+  useSpreadsheetWiringAdapter: () => ({ adapter: wiring.adapter, catalog: wiring.catalogLoading ? [] : [entry, runOutput], compatibility: undefined, catalogLoading: wiring.catalogLoading,
     catalogError: undefined, openError: undefined, draft: undefined, pendingLibraries: [] }),
 }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');

@@ -72,6 +72,11 @@ export function missingAttempts(surface: OperationSurfaceWire, members: readonly
   return gaps.total === 0 ? undefined : gaps;
 }
 
+export function memberAttempt(item: QueueItemGroup, selectedRunId?: string): QueueSurfaceWire {
+  return item.attempts.find(attempt => attempt.runId === selectedRunId)
+    ?? item.attempts.find(attempt => attempt.needsSaveAnswer) ?? item.representative;
+}
+
 export function toggleCheckedByYou(previous: ReadonlySet<string>, runId: string): ReadonlySet<string> {
   const next = new Set(previous);
   if (next.has(runId)) next.delete(runId);

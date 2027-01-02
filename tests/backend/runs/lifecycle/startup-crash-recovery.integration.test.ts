@@ -291,7 +291,7 @@ it("lets Relay close after an ended run whose automatic check proved the save ab
   assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
   reconcileStartupCrash({ ...f, lifecycle: f.service });
   assert.doesNotThrow(() => assertShutdownResourcesClosed(read()));
-  assert.throws(() => assertLogoutResourcesClosed(read()), /credential-maintenance-custody-unproved/u);
+  assert.doesNotThrow(() => assertLogoutResourcesClosed(read()));
 
   using raw = new DatabaseSync(join(f.root, "state.db"));
   const guard = raw.prepare("SELECT sql FROM sqlite_schema WHERE name = 'write_attempts_immutable'").get();
@@ -302,6 +302,7 @@ it("lets Relay close after an ended run whose automatic check proved the save ab
   raw.exec(guard.sql);
   raw.exec("COMMIT");
   assert.equal(read().provedAbsentWriteAttempts, undefined);
+  assert.throws(() => assertLogoutResourcesClosed(read()), /credential-maintenance-custody-unproved/u);
   assert.throws(() => assertShutdownResourcesClosed(read()), /profile-shutdown-custody-unproved/u);
 });
 

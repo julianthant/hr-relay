@@ -1,4 +1,4 @@
-import { memo, type ReactNode, type RefObject } from "react";
+import { memo, useContext, type ReactNode, type RefObject } from "react";
 import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import type { DecisionOptionWire } from "../../../../models/dashboard/run-decision.js";
 import { ClickLine } from "../../shared/steps/click-line.js";
@@ -13,6 +13,7 @@ import type { LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots, RequiredCaptureStatus } from "./log-screenshots.js";
 import { submitPresentation } from "./log-screenshots-model.js";
 import { alwaysDrawn, BLOCK_ENTRIES, gapHeight, onlyScreenshots } from "./log-feed-text.js";
+import { LiveLogContext } from "./log-timeline-model.js";
 
 type EntryOf<K extends LogEntry["kind"]> = Extract<LogEntry, { kind: K }>;
 export type LogDecisionHandler = (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
@@ -27,10 +28,12 @@ function TimedRow({ time, children }: { time: string; children: ReactNode }) {
   </div>;
 }
 
-function logNote(entry: EntryOf<"note">) {
+function LogNote({ entry }: { entry: EntryOf<"note"> }) {
+  const spin = useContext(LiveLogContext) && entry.state === "active" && !entry.historicalStart;
   const Icon = entry.state === undefined ? undefined : STEP_STATE_ICON[entry.state];
-  return <NoteLine message={entry.message} tone={entry.tone} announce={entry.announce} announceKey={entry.id}
-    icon={Icon === undefined ? undefined : <Icon aria-hidden className="size-3.5 self-start translate-y-0.5" />} />;
+  return <NoteLine message={entry.message} tone={entry.tone}
+    icon={Icon === undefined ? undefined : <Icon aria-hidden
+      className={cn("size-3.5 self-start translate-y-0.5", spin && "animate-spin motion-reduce:animate-none")} />} />;
 }
 
 function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: LogDecisionHandler, onCancelRun?: CancelHandler) {
@@ -55,7 +58,7 @@ function fieldsEntry(entry: EntryOf<"fields">) {
 
 function noteEntry(entry: EntryOf<"note">, timeInStep: boolean) {
   const note = <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
-    {logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
+    <LogNote entry={entry} />{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
   </div>;
   return timeInStep ? note : <TimedRow time={entry.time}>{note}</TimedRow>;
 }

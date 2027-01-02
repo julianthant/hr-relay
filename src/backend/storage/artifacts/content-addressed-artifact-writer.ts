@@ -126,7 +126,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission,
 const activeWrites = new Map<string, Map<Promise<void>, RuntimeAdmission>>();
 const closedWriters = new WeakSet<RuntimeAdmission>();
 
-function beginWrite(admission: RuntimeAdmission) {
+export function beginArtifactWrite(admission: RuntimeAdmission) {
   if (closedWriters.has(admission)) throw new Error("artifact-writer-closed");
   const root = admission.artifactRoot;
   const pending = activeWrites.get(root) ?? new Map<Promise<void>, RuntimeAdmission>();
@@ -164,7 +164,7 @@ export function createContentAddressedArtifactWriter(
       return inspectRoot().then(() => { admission.assertReadable(); });
     },
     async stageDiagnostic(source: Uint8Array, metadata: ArtifactPutMetadata, retention: "ordinary" | "pinned") {
-      const finish = beginWrite(admission);
+      const finish = beginArtifactWrite(admission);
       try {
         return await stageDiagnostic(admission, options, { source, metadataInput: metadata, retention, finish });
       } catch (error) {
@@ -173,7 +173,7 @@ export function createContentAddressedArtifactWriter(
       }
     },
     async put(source: Uint8Array | Readable, metadata: ArtifactPutMetadata) {
-      const finish = beginWrite(admission);
+      const finish = beginArtifactWrite(admission);
       try { return await putArtifact(admission, options, source, metadata); }
       finally { finish(); }
     },

@@ -1,10 +1,9 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
 import { useToasts } from "../../ds/primitives/toast-model.js";
-import { publishAssistantModelChoice } from "./assistant-approval-model.js";
 import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assistant-launcher-model.js";
-import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
+import { createLocalHubChatsPort, useHubChats, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
 import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
@@ -19,7 +18,7 @@ type EditKind = "rename" | "delete";
 export type EditChat = (kind: EditKind, id: string) => void;
 export type ChatEditor = ReturnType<typeof useChatEditing>[0];
 export type HistoryFilter = ReturnType<typeof useHistoryList>[4];
-type PanelRef = ReturnType<typeof useHubPanelPosition>["element"];
+type PanelRef = RefObject<HTMLElement | null>;
 
 function keepsNativeKey(event: KeyboardEvent): boolean {
   const target = event.target;
@@ -35,8 +34,7 @@ function toggleFromKeyboard(panel: HTMLElement | null): void {
 }
 
 export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
-  const panelPosition = useHubPanelPosition(4);
-  const { element, reset } = panelPosition;
+  const panel = useRef<HTMLElement>(null);
   const opened = useAssistantOpen();
   useLogsTop(opened && !settingsOpen && (runAside === undefined || runAside.active));
   const revealed = useContext(FirstScreenRevealedContext);
@@ -46,15 +44,14 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
       if (!revealed || settingsOpen || event.defaultPrevented || event.isComposing || event.repeat || keepsNativeKey(event)) return;
       if (shortcutActionForEvent(event, preferences) !== "assistant") return;
       event.preventDefault();
-      panelPosition.reset();
-      if (runAside === undefined) toggleFromKeyboard(panelPosition.element.current);
+      if (runAside === undefined) toggleFromKeyboard(panel.current);
       else if (runAside.active) runAside.resume();
       else runAside.open();
     };
     document.addEventListener("keydown", toggle);
     return () => document.removeEventListener("keydown", toggle);
-  }, [settingsOpen, panelPosition, revealed, preferences, runAside]);
-  return [opened, element, reset] as const;
+  }, [settingsOpen, revealed, preferences, runAside]);
+  return [opened, panel] as const;
 }
 
 export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown, rows: Parameters<typeof useAssistantHistory>[3]) {
@@ -88,7 +85,7 @@ export function useShellChats(chatsPort: HubChatsPort | undefined, history: Assi
 }
 
 export function useChatEditing(model: ChatModel) {
-  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string]>();
+  const [editing, setEditing] = useState<readonly [kind: EditKind, id: string, revision: number | undefined]>();
   const [title, setTitle] = useState("");
   const [announcement, setAnnouncement] = useState("");
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -97,7 +94,7 @@ export function useChatEditing(model: ChatModel) {
     if (!chat) throw new Error("HUB_CHAT_UNAVAILABLE");
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setTitle(chat.title);
-    setEditing([kind, id]);
+    setEditing([kind, id, chat.revision]);
   };
   return [[editing, setEditing, title, setTitle, returnFocus] as const, edit, announcement, setAnnouncement] as const;
 }
@@ -115,7 +112,7 @@ function watchTakeover(element: HTMLElement, onSettings: () => void): AbortContr
   return watch;
 }
 
-function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, restoreFocus]: readonly [PanelRef, string | undefined, boolean, () => void]) {
+function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, conversationId, list, afterCommit]: readonly [PanelRef, string | undefined, boolean, () => void]) {
   const navigation = useRef([onOpenTarget, conversationId, list] as const);
   navigation.current = [onOpenTarget, conversationId, list];
   const focusComposer = useRef<string | undefined>(undefined);
@@ -142,7 +139,7 @@ function useComposerFocus(onOpenTarget: HubShellProps["onOpenTarget"], [panel, c
     const id = focusComposer.current;
     focusComposer.current = undefined;
     if (id !== undefined) restoreComposer(id);
-    restoreFocus();
+    afterCommit();
   });
   return onNavigation;
 }
@@ -154,17 +151,8 @@ export function useShellAssistant(shell: HubShellProps, history: ShellHistory, {
   const { toast } = useToasts();
   const onNavigation = useComposerFocus(shell.onOpenTarget, focus);
   const [, conversationId] = focus;
-  const { preference } = history;
-  const served = useAssistantController(useDashboardClient(), shell.authority, {
+  return useAssistantController(useDashboardClient(), shell.authority, {
     subjectRef: shell.subjectRef, view: shell.view, runLabel: shell.runLabel, shellMounted: false, chatId: conversationId, commands: shell.commands,
     history: history.store, preferenceChanged: history.preferenceChanged, readModels: readModels && history.store !== undefined, panelOpen, conversationOpen, toast, onNavigation,
   });
-  const { models, chooseModel } = served;
-  const choose = useRef(chooseModel);
-  choose.current = chooseModel;
-  useEffect(() => {
-    publishAssistantModelChoice(preference === undefined || models === undefined ? undefined : { preference, models, choose: next => choose.current(next) });
-    return () => publishAssistantModelChoice(undefined);
-  }, [preference, models]);
-  return served;
 }

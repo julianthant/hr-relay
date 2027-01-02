@@ -12,6 +12,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
+| Worker-claim admission for initial and retry fences | [`src/rules/write-safety/write-claim.ts`](../../src/rules/write-safety/write-claim.ts) |
 | One open write per person | `src/backend/runtime/writes/write-sequencer/open-subject-write.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
@@ -274,6 +275,13 @@ A selected repeat reaches fresh prepare, binding, fence, commit, and verificatio
 
 A competing fence winner can be reused only if it has settled `committed` or `observed-present` proof. An unresolved winner refuses another click.
 
+Both fences check the run's worker and claim generation, then read the worker slot. For a
+descendant run, the slot must be active and authenticate the descendant's home workflow.
+The run must be running, have no requested cancellation or pause, and match the intent's run
+attempt. The rule calls the current execution assertion last and maps typed execution loss to
+`lost`. The SQLite adapter supplies these reads inside the fence transaction and rolls back the
+fence savepoint on a lost claim.
+
 ### Probe policy and age
 
 A transaction node requires `probePolicy` and positive `probeToFenceMaxMs`:
@@ -358,7 +366,7 @@ Controller crash reconciliation parks unfinished `attempting` intents for operat
 
 A confirmed absence is stored in the same transaction as the new fence, so a crash before that fence leaves the original intent `parked` and the run waits for a new answer. A run stored by an earlier Relay version can hold a confirmed absence without a new fence. Crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. Recovery refuses a run that holds more than one intent neither committed nor observed present, unless a requested stop can end it as cancelled. None of these paths submits or records a save. Each park appends its own `write-parked` event, so one generation can hold several. The run page takes the latest one, and refuses the section unless its time matches the park of the run and every event is native and belongs to the same run, attempt, trace, workflow and node.
 
-A clean close accepts a `retryable` intent only after its run has ended, only under that exact run and run attempt, and only with the full stored proof. After **Not saved**, the proof is the audited answer and the evidence of the read that followed it. After an automatic check, it is the same settlement on the intent and its attempt, with distinct evidence. In both, the evidence names the same record and lies between the fence and the decision. Anything missing or different refuses the close. Sign-out and credential copies still refuse the intent.
+A clean close accepts a `retryable` intent only after its run has ended, only under that exact run and run attempt, and only with the full stored proof. After **Not saved**, the proof is the audited answer and the evidence of the read that followed it. After an automatic check, it is the same settlement on the intent and its attempt, with distinct evidence. In both, the evidence names the same record and lies between the fence and the decision. Anything missing or different refuses the close. Account deletion applies the same absence check before draining work, when it resumes after an interruption and before erasing the store. A save left parked by **Mark as failed** still blocks deletion. Credential copies and manual storage upgrades still refuse a `retryable` intent.
 
 Inline recovery of an attempting intent requires a current running claim and the original node, attempt and
 binding proof. It rebuilds the checker input from retained run evidence, refuses dependency

@@ -33,6 +33,10 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", id), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", id), edit === undefined)}</div>;
 }
 
+async function openChat(model: ChatModel, id: string, onLeave: () => void): Promise<void> {
+  if (await model.select(id)) onLeave();
+}
+
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
   if (chatList === "empty") return <EmptyState icon={<MessageSquare aria-hidden />} title="No chats yet" />;
@@ -40,8 +44,7 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
-      void model.select(chat.id);
-      onLeave();
+      void openChat(model, chat.id, onLeave);
     }, edit))}</section>;
   });
 }
@@ -88,9 +91,9 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
   const close = () => setEditing(undefined);
   const submit = () => {
     if (!writable || !editing || saving) return;
-    const id = editing[1];
+    const [, id, revision] = editing;
     setSaving(true);
-    void (rename ? model.rename(id, title) : model.remove(id)).then(saved => {
+    void (rename ? model.rename(id, title, revision) : model.remove(id, revision)).then(saved => {
       setSaving(false);
       close();
       if (saved) onSaved(id, rename);

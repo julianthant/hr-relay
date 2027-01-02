@@ -141,7 +141,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     restore();
     focus.refocus(event.target);
   }} className="-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] -mt-[var(--ds-dialog-body-pt)] flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
-    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
+    {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} ref={focus.fullscreenRef} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
       fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
       onPageChange={reviewPageChange(fullscreen.record, readOnly, onChange)} />}

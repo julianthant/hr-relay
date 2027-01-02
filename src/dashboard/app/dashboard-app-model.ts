@@ -13,6 +13,7 @@ export interface DashboardCommandBinding {
   readonly executor: CommandExecutor;
   readonly scope: CommandExecutionScope;
   readonly feedback: (outcome: CommandOutcome) => void;
+  readonly refreshRecovery?: () => void;
 }
 
 export function currentCommandConfirmation(

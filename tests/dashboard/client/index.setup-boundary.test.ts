@@ -30,12 +30,19 @@ it("independent Setup consumer reads production readiness and reruns/replays the
     settingsSchemaHash: fingerprint, projection: { generation: () => 1 }, actorLabel: () => "Fixture Operator",
     authorityMeta: () => ({ schemaVersion: 53, authorityGeneration: 1 }),
     workbookCompatibility: workflows => projectWorkbookCompatibility(workflows, []), preflightReport: () => preflight.readLatest(), })));
-  const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async (url, init) => app.request(url, { ...init, headers: { ...init?.headers, host: "localhost" } }) });
+  const calls: string[] = [];
+  const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async (url, init) => {
+    calls.push(`${init?.method ?? "GET"} ${url.slice("http://localhost".length)}`);
+    return app.request(url, { ...init, headers: { ...init?.headers, host: "localhost" } });
+  } });
   const ready = await client.readiness(); assert.ok(ready.state === "present"); assert.ok(ready.checks.every((check) => check.verdict === "pass"));
   unhealthy = true;
   const request = { commandId: "00000000-0000-4000-8000-000000000001", requestedBy: "local-operator", requestedAt: clock.now().toISOString(), source: "settings-surface",
     type: "rerun-preflight", target: { expectedConfigFingerprint: fingerprint } };
   const result = await client.rerunPreflight(request); assert.ok(result.report.results.some((r) => r.status === "fail"));
+  assert.deepEqual(calls, ["GET /api/v1/bootstrap", "POST /api/v1/preflight/rerun"]);
+  assert.equal(result.state, "completed");
+  assert.equal(result.commandId, request.commandId);
   const count = probes; assert.deepEqual(await client.rerunPreflight(request), result); assert.equal(probes, count);
   const blocked = await client.readiness(); assert.ok(blocked.state === "present"); assert.ok(blocked.checks.some((c) => c.verdict === "fail"));
   await assert.rejects(client.rerunPreflight({ ...request, commandId: "00000000-0000-4000-8000-000000000002", target: { expectedConfigFingerprint: "b".repeat(64) } }));

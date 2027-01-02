@@ -4,11 +4,12 @@ import { act, createElement, StrictMode } from "react";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { BOUNDED_READ_BUDGET_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { newEditableWorkbook } from "../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js";
 import { SEARCH_PAUSE_MS } from "../../../src/dashboard/state/search-wiring-adapter.js";
 import { createDashboardAppMount } from "../../support/helpers/dashboard/dashboard-app-mount.js";
-import { createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
+import { buttonsIn, createRunJourneyWorld } from "../../support/helpers/dashboard/run-journey-world.js";
 
 const world = createRunJourneyWorld();
 const screen = createDashboardAppMount();
@@ -109,6 +110,157 @@ it("holds a settled search at its first page while hidden and asks for the rest 
   assert.deepEqual(searches, [{ page: "first", shown: "visible" }, { page: "next", shown: "visible" }]);
   assert.deepEqual(relay.stored.runs(), settled);
   assert.equal(relay.stored.writeIntents(), 0);
+}, 180_000);
+
+it("cancels a status read that a return to the window replaces or closing the dashboard leaves behind", async () => {
+  const relay = await world.open();
+  const reads: { signal: AbortSignal | null | undefined; answered: boolean; consumed: boolean; release: () => void }[] = [];
+  const posts: { path: string; body: unknown }[] = [];
+  let hold = false;
+  const client = createDashboardClient({ baseUrl: relay.origin, surface: () => "queue", fetchImpl: async (url, init) => {
+    const { pathname, search } = new URL(url);
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    if (init?.method === "POST") posts.push({ path: pathname, body: init.body });
+    if (pathname !== "/api/v1/application-lifecycle" || search !== "") return fetch(url, { ...init, headers });
+    const gate = Promise.withResolvers<void>();
+    const read = { signal: init?.signal, answered: false, consumed: false, release: gate.resolve };
+    reads.push(read);
+    if (!hold) read.release();
+    const reply = await fetch(url, { ...init, headers });
+    const json = reply.json.bind(reply);
+    reply.json = async () => {
+      try {
+        await gate.promise;
+        read.signal?.throwIfAborted();
+        const body: unknown = await json();
+        return body;
+      } finally { read.consumed = true; }
+    };
+    read.answered = true;
+    return reply;
+  } });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const change = (state: DocumentVisibilityState) => act(async () => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  const hide = async () => {
+    const before = reads.length;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await change("hidden");
+    await act(async () => { vi.advanceTimersByTime(5_000); });
+    vi.useRealTimers();
+    assert.equal(reads.length, before);
+  };
+  const reveal = async () => {
+    const index = reads.length;
+    await change("visible");
+    const read = await relay.waitFor(() => reads[index]?.answered ? reads[index] : undefined, "the status answer on return");
+    assert.equal(reads.length, index + 1);
+    return read;
+  };
+  const consumed = async (read: (typeof reads)[number]) => {
+    await act(async () => read.release());
+    await relay.waitFor(() => read.consumed || undefined, "the status answer to be read");
+    await act(async () => undefined);
+  };
+  const shows = (text: string) => document.body.textContent?.includes(text);
+  try {
+    await screen.mountSurface(client, createElement(DashboardApp));
+    await relay.waitFor(() => document.querySelector('button[aria-label="Search"]'), "Search");
+    await consumed(await relay.waitFor(() => reads[0], "the first status read"));
+    assert.equal(reads.length, 1);
+
+    await hide();
+    hold = true;
+    const replaced = await reveal();
+    assert.ok(replaced.signal, "the status read carries a cancellation signal");
+    assert.equal(replaced.signal.aborted, false);
+    await hide();
+    assert.equal(replaced.signal.aborted, false);
+    hold = false;
+    const current = await reveal();
+    assert.equal(replaced.signal.aborted, true);
+    assert.equal(current.signal?.aborted, false);
+    await consumed(current);
+    await consumed(replaced);
+    assert.equal(shows("Relay quits after runs pause"), false);
+    assert.equal(shows("Reopen the app to pause or quit Relay"), false);
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true })));
+    await relay.waitFor(() => buttonsIn(document).find(button => button.textContent === "Quit" && !button.disabled), "Quit to be ready");
+    await relay.press(() => document.querySelector('[role="dialog"]'), /^Keep working$/u);
+    assert.equal(reads.length, 3);
+
+    await hide();
+    hold = true;
+    const abandoned = await reveal();
+    assert.equal(abandoned.signal?.aborted, false);
+    await screen.dispose();
+    assert.equal(abandoned.signal?.aborted, true);
+    await consumed(abandoned);
+    await change("hidden");
+    await change("visible");
+    assert.equal(reads.length, 4);
+    assert.deepEqual(posts.filter(({ path }) => path.startsWith("/api/v1/commands")), []);
+    assert.deepEqual(posts.filter(({ path, body }) => path === "/api/v1/debug/errors" && typeof body === "string" && /lifecycle/iu.test(body)), []);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally {
+    hold = false;
+    for (const read of reads) read.release();
+  }
+}, 180_000);
+
+it("cancels the startup attention check when the dashboard closes before its answer and reads again when reopened", async () => {
+  const relay = await world.open();
+  const checks: (AbortSignal | null | undefined)[] = [];
+  const posts: { path: string; body: unknown }[] = [];
+  const release = Promise.withResolvers<void>();
+  const decoded = Promise.withResolvers<void>();
+  const client = createDashboardClient({ baseUrl: relay.origin, surface: () => "queue", fetchImpl: async (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", relay.origin);
+    const { pathname, search } = new URL(url);
+    if (init?.method === "POST") posts.push({ path: pathname, body: init.body });
+    if (pathname !== "/api/v1/preflight" || search !== "" || checks.push(init?.signal) > 1) return fetch(url, { ...init, headers });
+    await release.promise;
+    const busy = Response.json({ state: "error", code: "PREFLIGHT_READ_UNAVAILABLE", message: "Synthetic busy check", retryable: true }, { status: 503 });
+    const json = busy.json.bind(busy);
+    busy.json = () => json().finally(() => decoded.resolve());
+    return busy;
+  } });
+  const children = createElement(DashboardApp);
+  const openDashboard = () => screen.mount(createElement(StrictMode, null, createElement(DashboardClientProvider, { client, children })));
+  try {
+    await openDashboard();
+    const pending = await relay.waitFor(() => checks[0], "the startup attention check");
+    assert.equal(checks.length, 1);
+    assert.equal(pending.aborted, false);
+    await screen.dispose();
+    assert.equal(pending.aborted, true, "closing the dashboard cancels its pending attention check");
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await act(async () => {
+      release.resolve();
+      await decoded.promise;
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(BOUNDED_READ_BUDGET_MS); });
+    vi.useRealTimers();
+    assert.equal(checks.length, 1);
+    assert.deepEqual(posts.filter(({ path, body }) => path === "/api/v1/debug/errors" && typeof body === "string" && /preflight/iu.test(body)), []);
+
+    await openDashboard();
+    await relay.waitFor(() => document.querySelector('button[aria-label="Search"]'), "Search after reopening");
+    const reopened = await relay.waitFor(() => checks[1], "the reopened attention check");
+    assert.equal(reopened.aborted, false);
+    assert.equal(checks.length, 2);
+    assert.deepEqual(posts.filter(({ path }) => path === "/api/v1/preflight/rerun" || path.startsWith("/api/v1/commands")), []);
+    assert.deepEqual(relay.stored.runs(), []);
+    assert.deepEqual(relay.stored.writeAttempts(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  } finally { release.resolve(); }
 }, 180_000);
 
 it("keeps a renamed spreadsheet out of Search until its failed catalog read recovers", async () => {

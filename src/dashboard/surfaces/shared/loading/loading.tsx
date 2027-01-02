@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Field, ResultRow, Skeleton } from "../../../ds/ui.js";
-import { dsBorder, dsRadius, dsText } from "../../../ds/theme/tokens.js";
+import { dsBorder, dsFocus, dsRadius, dsText } from "../../../ds/theme/tokens.js";
+import { DASHBOARD_LOGS_REGION_ID } from "../../settings/settings-model.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
 
@@ -56,10 +57,10 @@ export function LogFeedPadding({ children }: { children: ReactNode }) {
   return <div className="min-w-0 flex-1 overflow-hidden px-4 pb-6 pt-5">{children}</div>;
 }
 
-export function LogTimelineSkeleton() {
+export function LogTimelineSkeleton({ stepCount = 4 }: { stepCount?: number }) {
   return <div aria-hidden className="shrink-0 border-b border-ui-stroke px-4 py-2">
     <div className="log-strip">
-      {Array.from({ length: 4 }, (_, index) => <div key={index} className="log-cell">
+      {Array.from({ length: stepCount }, (_, index) => <div key={index} className="log-cell">
         <div className="group">
           <SkeletonText className="w-2/3 text-caption" />
           <Skeleton className="h-2.5" />
@@ -82,10 +83,15 @@ export function LogSkeleton() {
   </LoadingRegion>;
 }
 
-export function RunPanelSkeleton() {
-  return <section aria-label="Selected run logs" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel">
-    <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-3"><div className="flex min-h-6 min-w-0 items-center"><SkeletonText className="w-60 text-heading" /></div></header>
-    <LogTimelineSkeleton />
-    <div className="min-h-0 flex-1 overflow-hidden"><LogFeedPadding><LogSkeleton /></LogFeedPadding></div>
+export function RunPanelRegion({ children, regionRef }: { children?: ReactNode; regionRef?: Ref<HTMLElement> }) {
+  const loaded = children !== undefined;
+  return <section ref={regionRef} id={loaded ? DASHBOARD_LOGS_REGION_ID : undefined} tabIndex={loaded ? -1 : undefined} aria-label="Selected run logs"
+    className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel",
+      loaded && "font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
+    {children ?? <>
+      <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-3"><div className="flex min-h-6 min-w-0 items-center"><SkeletonText className="w-60 text-heading" /></div></header>
+      <LogTimelineSkeleton />
+      <div className="min-h-0 flex-1 overflow-hidden"><LogFeedPadding><LogSkeleton /></LogFeedPadding></div>
+    </>}
   </section>;
 }

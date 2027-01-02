@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { PNG } from "pngjs";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
+import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { admitProtectedInput } from "../../../../src/backend/runs/start/protected-input.js";
 import { createCredentialSecretSource, readAdmittedProfileIdentity } from "../../../../src/backend/runtime/settings/settings-runtime.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
+import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import type { RunInputStorage, RunRecord } from "../../../../src/models/run/record.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { LOCAL_OPERATOR_ACTOR_ID, PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
-import { systemClock } from "../../../../src/rules/time/clock.js";
+import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
+import { capturedInstantClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials } from "../../helpers/admission-fixture.js";
 import type { PrepareJourney } from "../../helpers/backend/dashboard-journey-process.js";
 import { runRecordOf } from "../../helpers/backend/dashboard-run-seeds.js";
@@ -35,12 +40,15 @@ function cancelSeededRun(store: AuthorityDatabase, run: RunRecord) {
     lifecycle: { state: "terminal", outcome: "cancelled", endedAt } }).state, "applied");
 }
 
-function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolean) {
+type SeedCaptures = (run: RunRecord, spanPath: string) => Promise<void>;
+
+async function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolean, seedCaptures?: SeedCaptures) {
   const { runId, workflow, traceId, attempt, enqueuedAt: at } = run.envelope;
   const writer = seedQueuedRun(store, run, "Person Lookup");
   const task = { kind: "task", ts: at, runId, workflow, traceId, attempt };
   const search = { ...task, spanPath: `${traceId}/searching#1` };
   writer.emit({ ...search, t: "span.started", parentSpanPath: traceId, name: "Search for person" });
+  await seedCaptures?.(run, search.spanPath);
   writer.emit({ ...search, t: "span.ended", outcome: "done" });
   writer.emit({ ...task, t: "span.started", spanPath: `${traceId}/search-identity#1`, parentSpanPath: traceId, name: "Resolve UCPath identity" });
   if (explicit) {
@@ -49,6 +57,33 @@ function seedEndedRun(store: AuthorityDatabase, run: RunRecord, explicit: boolea
     writer.emit({ ...stopped, t: "span.ended", outcome: "cancelled" });
   }
   cancelSeededRun(store, run);
+}
+
+function sameSecondCaptures(store: AuthorityDatabase, admission: Parameters<PrepareJourney>[0]["admission"], at: string): SeedCaptures {
+  const clock = capturedInstantClock(at);
+  const artifacts = createContentAddressedArtifactWriter({ admission });
+  const service = createDiagnosticCaptureService({ authority: store.authority, artifacts, clock, ids: systemIdFactory });
+  const notes = createNoteTimelineWriter({ repository: store.authority.timelineEvents, clock });
+  return async (run, spanPath) => {
+    const { runId, workflow, traceId, attempt, configFingerprint, contractFingerprint } = run.envelope;
+    const physicalSessionId = randomUUID();
+    const fields = Object.entries({ captureStage: "task-point", captureBoundary: "step", nodeId: "searching",
+      runAttempt: attempt, browserSessionId: physicalSessionId })
+      .map(([key, value]) => ({ key, value, classification: "safe-diagnostic", transform: "allow" }));
+    for (const width of [2, 3]) {
+      const png = new PNG({ width, height: 2 });
+      png.data.fill(255);
+      const bundle = await service.capture({ trigger: "operator-request", runId, requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+        configFingerprint, descriptorFingerprint: contractFingerprint, fields, attachments: [{
+          kind: "screenshot", sensitivity: "restricted", mediaType: "image/png", bytes: new Uint8Array(PNG.sync.write(png)), width, height: 2,
+        }] });
+      const [attachment] = bundle.attachments;
+      assert.ok(attachment);
+      notes.emitRunAction({ workflow, address: { runId, traceId, attempt, spanPath },
+        action: { kind: "screenshot", targetId: "ucpath.task-capture", value: `${bundle.bundleId}:${attachment.artifactId}`, physicalSessionId, at },
+      }, run);
+    }
+  };
 }
 
 const GATE_HISTORIES = ["current", "prior-open", "prior-resolved"] as const;
@@ -84,7 +119,7 @@ function seedCancelledGate(store: AuthorityDatabase, run: RunRecord, history: Ga
   cancelSeededRun(store, run);
 }
 
-export function endedLogsJourney() {
+export function endedLogsJourney({ captures = false }: { captures?: boolean } = {}) {
   const at = systemClock.now().toISOString();
   const runs = [true, false].map((explicit, i) =>
     ({ explicit, run: runRecordOf({ seed: 3977 + i, descriptor: personLookupDescriptor, enqueuedAt: at }) }));
@@ -93,7 +128,7 @@ export function endedLogsJourney() {
     run: runRecordOf({ seed: 3979 + index, workflow: separationsDescriptor.id, descriptor: separationsDescriptor,
       enqueuedAt: at, dryRun: true, attempt: history === "current" ? 1 : 2 }),
   }));
-  const prepare: PrepareJourney = profile => {
+  const prepare: PrepareJourney = async profile => {
     const { admission, path } = profile;
     const credentials = boundProfileCredentials(admission);
     using store = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "ended-logs-journey" }, { clock: systemClock, credentials });
@@ -106,9 +141,10 @@ export function endedLogsJourney() {
       seedCancelledGate(store, { ...run, input, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, history);
     }
     for (const { explicit, run } of runs) {
-      seedEndedRun(store, { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, explicit);
+      await seedEndedRun(store, { ...run, envelope: { ...run.envelope, configFingerprint: config.fingerprint } }, explicit,
+        captures && explicit ? sameSecondCaptures(store, admission, at) : undefined);
     }
   };
-  return { runs: runs.map(({ explicit, run }) => ({ explicit, runId: run.envelope.runId })),
+  return { at, runs: runs.map(({ explicit, run }) => ({ explicit, runId: run.envelope.runId })),
     gateRuns: gateRuns.map(({ history, run }) => ({ history, runId: run.envelope.runId })), prepare };
 }

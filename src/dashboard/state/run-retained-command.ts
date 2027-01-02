@@ -1,3 +1,4 @@
+import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import type { RetainedCommandAttempt } from "../app/commands/command-executor.js";
 import { attemptUnresolved, commandAttemptView } from "../app/commands/command-outcome.js";
@@ -33,6 +34,12 @@ export function retainedDecision(newest: RetainedDecision | undefined, facts: Ru
   const kept = attemptUnresolved(attempt) || outcome !== undefined && (view.view !== "landed" || envelope.family === "start") && matchesDecision(facts, envelope);
   return kept ? { envelope, state: runCommandState(view), replaying: view.view === "pending" && outcome !== undefined,
     feedback: outcome !== undefined && "feedback" in outcome ? outcome.feedback.text : undefined } : undefined;
+}
+
+export function confirmRetainedSave(binding: DashboardCommandBinding | undefined, shown: RunCommandAttempt | undefined, detail: RunDetailWire | undefined): RunCommandAttempt | undefined {
+  if (binding === undefined || shown?.state !== "uncertain" || detail?.cancelledSaveSettlement?.commandId !== shown.envelope.commandId) return undefined;
+  return binding.executor.confirmCancelledSave(detail, binding.scope)
+    ? { owner: shown.owner, envelope: shown.envelope, state: "settled" } : undefined;
 }
 
 function sampleRefused(newest: RetainedDecision | undefined): boolean {

@@ -1068,6 +1068,12 @@ it checks enrollment, the authenticated witness, the absence of a pending transi
 the live generation and schema before marking the failure proved. Only a successful health pass
 allows another recovery. A timeout, failed closure, missing proof or second consecutive
 admission exit blocks health writes and leaves shutdown uncertain.
+
+The private lock ends when its callback returns, even if the returned promise is still pending.
+The lock owner checks the file identity and bytes before release. The unlink operation uses
+the path, so it can target a replacement installed after the final check. The observer leaves
+a surviving lock in place even if its bytes match and the worker has closed.
+
 The error's causes carry the worker's exit code
 or signal and up to 16 bounded cause tokens from the worker, without messages, paths or record data.
 For a runtime control refusal, the dashboard shutdown report keeps the fixed `runtime-control`
@@ -1436,8 +1442,14 @@ logout, withdraws and opens the workspace. Startup records the decision only whe
 operation is readable, belongs to the intent, has no settlement or a `prepared` one, and no registry
 publication is pending. Otherwise it records nothing and the logout runs again.
 
-A logout that reached `commit-intent` cannot prove that nothing was committed. While the cause of
-that failure lasts, every startup refuses. When it ends, the next startup finishes the deletion.
+At `commit-intent`, the next startup can withdraw the deletion if the stopped database matches
+the logout’s `before` fingerprint and differs from its `after` fingerprint. Relay verifies the
+database owner, source file, registry, session and stopped-store witness before withdrawal.
+An idle logout can have identical fingerprints. In that case Relay records withdrawal only if
+SQLite still has the original transaction open after the failure and Relay rolls it back.
+The next startup checks the notice and the stopped database against the logout before opening.
+A lost commit acknowledgement or a rollback on a later retry cannot prove the original outcome.
+Relay stays closed while settlement fails. A logout marked `done` must finish publication.
 
 Startup settles the deletion before it makes up a noted quit-time backup, so a deleted person leaves
 that note and a withdrawn deletion gets its backup.

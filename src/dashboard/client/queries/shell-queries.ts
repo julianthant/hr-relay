@@ -15,7 +15,7 @@ import type { DashboardTransport } from "../transport.js";
 
 
 export interface ShellQueries {
-  applicationLifecycle(): Promise<ApplicationLifecycle>;
+  applicationLifecycle(signal?: AbortSignal): Promise<ApplicationLifecycle>;
 
   quitCheck(signal?: AbortSignal): Promise<QuitCheck>;
 
@@ -29,7 +29,10 @@ export interface ShellQueries {
 }
 
 export function createShellQueries(transport: DashboardTransport): ShellQueries { return Object.freeze({
-    async applicationLifecycle() { return parseOrThrow(ApplicationLifecycleSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle")); },
+    async applicationLifecycle(signal?: AbortSignal) {
+      return parseOrThrow(ApplicationLifecycleSchema, "GET /api/v1/application-lifecycle", await (signal === undefined
+        ? transport.requestJson("/api/v1/application-lifecycle") : transport.requestJson("/api/v1/application-lifecycle", { signal })));
+    },
 
     async quitCheck(signal?: AbortSignal) { return parseOrThrow(QuitCheckSchema, "GET /api/v1/application-lifecycle", await transport.requestJson("/api/v1/application-lifecycle?quit=1", { signal })); },
 

@@ -19,7 +19,7 @@ function restoreGlobal(key: string, original: PropertyDescriptor | undefined) {
   if (original === undefined) Reflect.deleteProperty(globalThis, key); else Object.defineProperty(globalThis, key, original);
 }
 
-export async function withScopedDom<T>(options: ScopedDomOptions, element: () => ReactElement, body: (mounted: ScopedDom) => Promise<T>): Promise<T> {
+export async function withScopedDom<T>(options: ScopedDomOptions, element: () => ReactElement | Promise<ReactElement>, body: (mounted: ScopedDom) => Promise<T>): Promise<T> {
   const saved = snapshotScopedDomGlobals();
   const dom = new JSDOM(options.html, { url: options.url, pretendToBeVisual: true });
   const globals = populateGlobal(globalThis, dom.window, { bindFunctions: true });
@@ -32,7 +32,7 @@ export async function withScopedDom<T>(options: ScopedDomOptions, element: () =>
     if (host === null) throw new Error("the scoped DOM html needs a #root element");
     const mounted = createRoot(host);
     root = mounted;
-    await act(async () => mounted.render(element()));
+    await act(async () => mounted.render(await element()));
     return await body({ dom, host, root: mounted });
   } finally {
     try {

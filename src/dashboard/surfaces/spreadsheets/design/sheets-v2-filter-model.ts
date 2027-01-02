@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { newestFirst, operatorTags, searchProps, tableOf, tagsOf, workflowTags, type Sheet } from './sheets-v2-model.js';
+import { operatorTags, searchProps, tableOf, tagsOf, workflowTags, type Sheet } from './sheets-v2-model.js';
 
+const newestFirst = (sheets: readonly Sheet[]): readonly Sheet[] => sheets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 const CREATED_ROWS = 8;
 export interface SheetFold { readonly limit: number; readonly expanded: boolean; readonly onToggle: () => void }
 
