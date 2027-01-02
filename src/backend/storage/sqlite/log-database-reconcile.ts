@@ -61,7 +61,7 @@ export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): G
 }
 
 function evidenceMoves(cursors: number[], range: StatementSync) {
-  const moves = new Map<number, number>();
+  const moves = new Map<number, TimelineEventRecord["cursor"]>();
   const before = new Map<number, number[]>();
   let next = Infinity, first = Infinity, last = 0, index = 0;
   for (const cursor of cursors.reverse()) {
@@ -74,8 +74,8 @@ function evidenceMoves(cursors: number[], range: StatementSync) {
     last = Math.max(last, cursor);
   }
   if (before.size === 0) return moves;
-  const slots = range.all(first, last).map(row => LogPositionSchema.parse(row).cursor);
-  const pending = new Set(slots);
+  const slots = range.all(first, last).map(row => TimelineEventRecordSchema.shape.cursor.parse(row.cursor));
+  const pending = new Set<number>(slots);
   for (const cursor of pending) {
     for (const source of [...(before.get(cursor)?.reverse() ?? []), cursor]) {
       const target = slots[index++];
@@ -85,7 +85,7 @@ function evidenceMoves(cursors: number[], range: StatementSync) {
   }
   return moves;
 }
-function restoreEvidenceOrder(log: Sidecar, moves: Map<number, number>, take: StatementSync) {
+function restoreEvidenceOrder(log: Sidecar, moves: ReturnType<typeof evidenceMoves>, take: StatementSync) {
   for (const start of moves.keys()) {
     let record: TimelineEventRecord | undefined = timelineEventFromRow(take.get(start));
     while (record !== undefined) {

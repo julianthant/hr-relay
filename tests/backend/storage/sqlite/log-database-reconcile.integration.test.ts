@@ -48,8 +48,8 @@ it.each(["runtime reconcile", "writer thread replacement"])("keeps the live proj
         database.authority.runs.enqueue(run);
         const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
         emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
-        for (const gate of ["earlier", "later"]) emitter.emit({ t: "gate.opened", ts: clock.now().toISOString(),
-          runId, workflow, traceId, attempt, spanPath: traceId, gate });
+        ["earlier", "later"].forEach(gate => emitter.emit({ t: "gate.opened", ts: clock.now().toISOString(),
+          runId, workflow, traceId, attempt, spanPath: traceId, gate }));
       } finally { captured.unbind(); }
       expect(captured.mutations).toHaveLength(3);
       writer.publish(captured.mutations[0]);
@@ -96,12 +96,12 @@ it.each(["missing", "delayed"] as const)("restores Logs to run record order when
       logs.reconcile("startup");
       const captured = captureLogs(database);
       try {
-        for (const run of [RunRecordSchema.parse(QUEUED_RUN), retry]) {
+        [RunRecordSchema.parse(QUEUED_RUN), retry].forEach(run => {
           database.withAuthorityTransaction(({ runs, timelineEvents }) => {
             expect(runs.enqueue(run).state).toBe("inserted");
             createTimelineEmitter({ repository: timelineEvents, clock }).emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Run queued" }));
           });
-        }
+        });
         const { workflow, runId, attempt, traceId } = retry.envelope;
         createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }).emitNote({
           workflow, address: { runId, attempt, traceId, spanPath: traceId }, level: "step", message: "Retry started",
@@ -114,8 +114,7 @@ it.each(["missing", "delayed"] as const)("restores Logs to run record order when
       if (delivery === "delayed") expect(logs.apply(captured.mutations.slice(0, 1)).results).toEqual(["inserted"]);
       const reader = openTimelineLogReader(stateRoot, profile.admission.profileBinding, 100);
       try {
-        const delivered = [{ ...second, cursor: 1 }, { ...note, cursor: 2 }];
-        if (delivery === "delayed") delivered.push({ ...first, cursor: 3 });
+        const delivered = [{ ...second, cursor: 1 }, { ...note, cursor: 2 }, ...(delivery === "delayed" ? [{ ...first, cursor: 3 }] : [])];
         expect(readTimelineRecords(reader).records).toEqual(delivered);
         logs.reconcile("startup");
         const expected = { cursor: 3, records: [...authority.records, { ...note, cursor: 3 }] };
