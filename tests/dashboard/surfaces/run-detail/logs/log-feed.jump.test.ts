@@ -187,3 +187,28 @@ it.each(["scroll", "search"] as const)("keeps the operator's %s of retained logs
     expect(list.scrollToIndex).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); }
 });
+
+it.each([[false, 150], [true, 50]] as const)("brings the log back after a placeholder at the reading place, scrolled %s", async (scrolled, top) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const steps = pendingSteps(200);
+  const region = () => host.querySelector<HTMLElement>('[role="region"]');
+  try {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return new DOMRect(0, this.tagName === "SECTION" ? 150 - (this.closest<HTMLElement>('[role="region"]')?.scrollTop ?? 0) : 0, 100, 100);
+    });
+    await act(async () => root.render(createElement(LogFeed, { steps })));
+    const first = region();
+    expect(first?.scrollTop).toBe(150);
+    if (scrolled) await act(async () => {
+      first!.scrollTop = 50;
+      first!.dispatchEvent(new Event("scroll"));
+    });
+    await act(async () => root.render(createElement(LogFeed, { steps: [], area: { placeholder: createElement("p", null, "Loading logs") } })));
+    assert.ok(region() === null);
+    await act(async () => root.render(createElement(LogFeed, { steps })));
+    assert.ok(region() !== first);
+    expect(region()?.scrollTop).toBe(top);
+  } finally { await act(async () => root.unmount()); }
+});

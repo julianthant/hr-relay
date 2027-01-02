@@ -443,7 +443,7 @@ It stays still during waits, pauses, refreshes and historical review, and when m
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search, the view button and More.
 More offers the other view, log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The header and `LogFeed` stay mounted while a loading or unavailable message replaces the log lines, so an open More menu or header dialog stays open when a run ends.
+The header and `LogFeed` stay mounted while a loading or unavailable message replaces the log lines, so an open More menu or header dialog stays open when a run ends. The lines come back where staff were reading, or at the opening step when they had not moved.
 The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
 of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
 not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
