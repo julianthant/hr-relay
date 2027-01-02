@@ -64,7 +64,7 @@ it("opens a long log at its pending decision, behind explicit destinations and a
   } finally { await act(async () => root.unmount()); }
 });
 
-function jumpButton(host: HTMLElement) {
+function findJumpButton(host: HTMLElement) {
   return [...host.querySelectorAll("button")].find(button => button.textContent === "Jump to latest");
 }
 
@@ -77,13 +77,14 @@ it("offers Jump to latest once a windowed log has its height, before any scroll"
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(LogFeed, { steps })));
-    expect(jumpButton(host)).toBeUndefined();
+    const jumpButton = () => findJumpButton(host);
+    expect(jumpButton()).toBeUndefined();
     const scroller = host.querySelector('[role="region"]')!;
     assert.ok(observe.mock.calls[0]?.[0] === scroller);
     Object.defineProperty(scroller, "scrollHeight", { value: 5000 });
     Object.defineProperty(scroller, "clientHeight", { value: 500 });
     await act(async () => list.heightChanged?.(5000));
-    expect(jumpButton(host)).toBeDefined();
+    expect(jumpButton()).toBeDefined();
     expect(disconnect).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
@@ -134,12 +135,12 @@ it("does not reapply a decision anchor when the log grows or search closes", asy
     Object.defineProperty(region, "clientHeight", { value: 500 });
     Object.defineProperty(region, "scrollHeight", { value: 650, configurable: true });
     await act(async () => region.dispatchEvent(new Event("scroll")));
-    assert.ok(jumpButton(host) === undefined);
+    assert.ok(findJumpButton(host) === undefined);
     await act(async () => {
       region.scrollTop = 50;
       region.dispatchEvent(new Event("scroll"));
     });
-    assert.ok(jumpButton(host) !== undefined);
+    assert.ok(findJumpButton(host) !== undefined);
     Object.defineProperty(region, "scrollHeight", { value: 5000 });
     await act(async () => root.render(createElement(LogFeed, { steps: pendingSteps(201), navigation })));
     expect(list.initialIndex).toBeUndefined();
@@ -147,7 +148,7 @@ it("does not reapply a decision anchor when the log grows or search closes", asy
     await act(async () => list.heightChanged?.(5000));
     assert.ok(host.querySelector('[role="region"]') === region);
     expect(region.scrollTop).toBe(50);
-    assert.ok(jumpButton(host) !== undefined);
+    assert.ok(findJumpButton(host) !== undefined);
     expect(list.scrollToIndex).not.toHaveBeenCalled();
     await act(async () => tools?.setQuery("Read"));
     await act(async () => tools?.setQuery(""));
