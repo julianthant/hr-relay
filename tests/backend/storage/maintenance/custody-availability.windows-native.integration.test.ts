@@ -13,7 +13,7 @@ import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/a
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import { AuthorityBackupService, verifiedBackupFiles, verifyBackupManifestAtPath } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import * as backups from "../../../../src/backend/storage/sqlite/backup-service.js";
 import { inspectOpenDatabase, openAuthorityBackupSourceReadOnly } from "../../../../src/backend/storage/sqlite/backup-inspection.js";
 import { StorageMaintenanceCustodyUnavailableError, type StorageMaintenanceOperation } from "../../../../src/backend/storage/maintenance/custody-availability.js";
 import { initializeRegisteredPersonStores, upgradeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
@@ -40,6 +40,7 @@ import { restoreSchema19RunSettlementFixture } from "../../../support/fixtures/s
 import { TimelineAppendSchema } from "../../../../src/models/events/timeline.js";
 import { WRITE_INTENT_ATTEMPTING } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { parkedUnknown } from "./custody-availability.custody-files.js";
+import * as roots from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import * as attempts from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
 import * as custody from "../../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import * as restore from "../../../../src/backend/storage/maintenance/startup-store-restore.js";
@@ -112,8 +113,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const directory = join(f.stateRoot, "backups", "authority");
     const donor = join(f.workspace, "donor.db");
     const timestamp = "2026-11-04T02:00:01.000Z";
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     copyFileSync(f.path, donor);
     {
       using database = new DatabaseSync(donor);
@@ -186,8 +186,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["killed writer", "torn frame", "checkpoint", "log only"])("reads the last Windows commit after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const log = scenario === "log only";
     const source = log ? join(f.stateRoot, "timeline.db") : f.path;
     const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1" : "UPDATE database_states SET updated_at='2026-11-04T02:00:01.000Z' WHERE id=1";
@@ -229,8 +228,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
       assert.fail(`Windows backup setup failed. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
@@ -257,8 +255,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["commit", "new WAL", "WAL at manifest move", "WAL after manifest move", "WAL with manifest substitution"])(
     "checks Windows attempt ownership after a late %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
@@ -301,10 +298,10 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const directory = installBackup(f, recoveryBackup);
       const name = readdirSync(directory).find(entry => entry.endsWith(".manifest.json"));
       assert.ok(name);
-      const verified = await verifyBackupManifestAtPath(f.admission, join(directory, name));
+      const verified = await backups.verifyBackupManifestAtPath(f.admission, join(directory, name));
       assert.equal(verified.manifest.createdAt, createdAt);
       assert.equal(verified.manifest.verification.observedAt, createdAt);
-      assert.equal(verifiedBackupFiles(verified).length, 3);
+      assert.equal(backups.verifiedBackupFiles(verified).length, 3);
     });
     it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
       await using f = await openProfile();
@@ -316,29 +313,33 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
   });
-  it.each(["repair", "unproved acquisition"])("checks Windows startup backup custody after %s", async scenario => {
+  it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
     await using f = await openProfile();
     f.admission.release(); f.machine.release();
-    const directory = join(f.stateRoot, "backups", "authority");
-    const prefix = ".authority-" + randomUUID(), folder = join(directory, prefix + ".logs.tmp");
+    const directory = join(f.stateRoot, "backups", "authority"), prefix = ".authority-" + randomUUID();
+    const folder = join(directory, prefix + ".logs.tmp");
     createPrivateDirectory(folder, { recursive: true, mode: 0o700 });
     attempts.windowsAttempt(folder, new Map());
-    const retry = scenario === "repair", failure = new Error("synthetic custody refusal");
+    const retry = scenario !== "busy census", failure = new Error("synthetic " + scenario);
     using repair = vi.spyOn(restore, "repairRegisteredPerson").mockResolvedValue(undefined);
-    let initial: ReturnType<typeof custody.windowsBackupScope>;
-    using recovery = vi.spyOn(attempts, "recoverWindowsAttempts").mockImplementationOnce(() => { initial = custody.windowsBackupScope(); return 0; });
+    using recovery = vi.spyOn(attempts, "recoverWindowsAttempts");
     using inspection = vi.spyOn(AuthorityDatabase.stopped, "inspectRegisteredPersonAtStartup");
-    using scope = vi.spyOn(custody, "withWindowsBackupCustody");
-    if (retry) inspection.mockImplementationOnce(() => { throw new Error("synthetic inspection failure"); });
-    else scope.mockRejectedValueOnce(failure);
-    const startup = initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
-    if (retry) await startup;
-    else await assert.rejects(startup, error => error instanceof Error && error.cause === failure);
+    using warnings = vi.spyOn(process.stderr, "write");
+    let initial: ReturnType<typeof custody.windowsBackupScope>;
+    using cleanup = vi.spyOn(backups, "reconcileStartupAuthorityStages");
+    using census = vi.spyOn(roots, "windowsClosureCensus");
+    if (scenario === "inspection") {
+      recovery.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); return 0; });
+      inspection.mockImplementationOnce(() => { throw failure; });
+    } else if (scenario === "cleanup") cleanup.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); throw failure; });
+    else census.mockImplementationOnce(() => () => { throw new Error("windows-root-busy"); });
+    await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     assert.equal(repair.mock.calls.length, Number(retry));
-    assert.equal(recovery.mock.calls.length, retry ? 2 : 0);
-    assert.ok(retry || inspection.mock.calls.length === 0);
+    assert.ok(retry ? repair.mock.calls[0]?.[2] === failure : inspection.mock.calls.length > 0);
+    assert.ok(!retry || initial?.active === false);
+    assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("Backup clean-up is not finished.")).length, Number(!retry));
+    assert.equal(recovery.mock.calls.length, scenario === "inspection" ? 2 : 1);
     assert.deepEqual(readdirSync(directory).sort(), retry ? [] : [prefix + ".attempt", prefix + ".logs.tmp"]);
-    if (retry) assert.ok(initial?.active === false);
     assert.equal(custody.windowsBackupScope(), undefined);
   });
   it.each([false, true])("reconciles a crashed Windows attempt with replacement %s", async replaced => {
@@ -383,7 +384,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const credential = join(f.stateRoot, "credentials", "protected.json");
     const sources = databaseFiles(f.stateRoot);
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
-    const service = new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
+    const service = new backups.AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
     assert.throws(() => service.request({ trigger: "schema-migration", requiredGeneration: database.getMeta().authorityGeneration }), StorageMaintenanceCustodyUnavailableError);
     assert.throws(() => openAuthorityBackupSourceReadOnly(f.admission, f.path), StorageMaintenanceCustodyUnavailableError);
     await assert.rejects(database.backup.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
@@ -531,8 +532,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.equal(existsSync(marker), true); assert.equal(existsSync(oldest.path), true);
       f.admission.assertLive();
       f.lifetime.assertHeld();
-      f.admission.release();
-      f.machine.release();
+      f.admission.release(); f.machine.release();
       const sources = databaseFiles(f.stateRoot);
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       assert.deepEqual(databaseFiles(f.stateRoot), sources);

@@ -104,7 +104,6 @@ async function inspectProfiles(context: StartupRun) {
       repaired += reconcileStartupAuthorityStages(machine, profileId, operation);
     });
   for (const profileId of profiles) {
-    let inspecting = process.platform !== "win32";
     try {
       await withStoppedMachineStorage(workspace, lifetime, async machine => {
         logStartupUpgradeStage(workspace, clock, "inspection");
@@ -112,11 +111,10 @@ async function inspectProfiles(context: StartupRun) {
           throw new StorageMaintenanceCustodyUnavailableError("backup-retirement");
         }
         await reconcileStages(machine, profileId);
-        inspecting = true;
         inspectStartupStore(machine, profileId, AuthorityDatabase.stopped.inspectRegisteredPersonAtStartup(machine, profileId, dependencies.startupBuild()));
       });
     } catch (error) {
-      if (!inspecting || hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
+      if (hasUnprovedSourceClosure(error) || error instanceof StorageMaintenanceCustodyUnavailableError) throw error;
       try {
         await repairRegisteredPerson(context, profileId, error);
         await withStoppedMachineStorage(workspace, lifetime, machine => reconcileStages(machine, profileId));
