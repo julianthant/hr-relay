@@ -162,18 +162,18 @@ export function useWorkbookRows(read: WorkbookRowsRead) {
   const [loaded, setLoaded] = useState<WorkbookRowsLoad>();
   useEffect(() => {
     if (!enabled || !ready || version === undefined || keyFieldId === undefined || selectedSheetIds === undefined) return;
-    let current = true;
+    const controller = new AbortController();
     setLoaded(previous => ({ token, state: "loading", choices: previous?.choices ?? [], error: null }));
-    void client.workbookOpen(libraryId).then(view => {
-      if (!current) return;
+    void client.workbookOpen(libraryId, controller.signal).then(view => {
+      if (controller.signal.aborted) return;
       if (view.libraryId !== libraryId || view.version !== version) throw schemaError("Saved spreadsheet", "spreadsheet revision mismatch");
       const workbook = encodeEditableWorkbook(view.workbook);
       setLoaded({ token, state: "ready", choices: selectedSheetIds.flatMap(sheetId => workbookRowChoices(workbook, keyFieldId, sheetId)), error: null });
     }).catch((error: unknown) => {
       const text = ERROR_CATALOG[workbookReadFailureCode(error)].text;
-      if (current) setLoaded(previous => ({ token, state: "error", choices: previous?.choices ?? [], error: text }));
+      if (!controller.signal.aborted) setLoaded(previous => ({ token, state: "error", choices: previous?.choices ?? [], error: text }));
     });
-    return () => { current = false; };
+    return () => controller.abort();
   }, [client, token, enabled, ready, libraryId, version, keyFieldId, selectedSheetIds]);
   const state = workbookRowsState(enabled, ready, loaded, token);
   return { authority: token, state, choices: loaded?.choices ?? [], error: state === "error" ? loaded?.error ?? null : null };
