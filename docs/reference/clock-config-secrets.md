@@ -596,7 +596,9 @@ handle close blocks the operation. An owner missing from the
 command snapshot or two process opens that both report an invalid process ID break the clear
 streak. Access denial alone never qualifies for that retry.
 
-Before backup work begins, one PowerShell process compiles the reader in memory. Startup and
+The first process query in a backup scope starts PowerShell and compiles the reader in memory.
+Reconciliation with no interrupted attempt starts no reader. A failed start defers cleanup and
+leaves the attempt in place. Backup still requires a successful census. Reader startup and
 each request have separate ten-second deadlines. Every request takes a fresh command and owner
 snapshot and checks mappings again. Relay closes the host when the backup scope ends. If the
 worker fails to exit within ten seconds, Relay terminates it and reports failure. No compiled

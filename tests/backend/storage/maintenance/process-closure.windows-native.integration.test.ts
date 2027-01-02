@@ -120,7 +120,8 @@ function injectReaderFault(script: string, fault: string) {
   if (fault === "missing") return script.replace("$prefix = $volume", "$starts.Clear()\n$prefix = $volume");
   if (fault === "command exiting") return script
     .replace("$command = $p.CommandLine", "$command = if ($p.ProcessId -eq $PID) { $null } else { $p.CommandLine }")
-    .replace("uint wait = WaitForSingleObject(handle, 0);", "uint wait = WaitForSingleObject(handle, 0); if (Stage == 41) { code = 0; wait = 258; }");
+    .replace("long before, after;", "long before, after; Stage = 36;")
+    .replace("uint wait = WaitForSingleObject(handle, 0);", "uint wait = WaitForSingleObject(handle, 0); if (Stage == 36) { code = 0; wait = 258; }");
   if (fault === "unsignalled" || fault === "wait failure") return script.replace("uint wait = WaitForSingleObject(handle, 0);",
     `uint wait = WaitForSingleObject(handle, 0); if (Stage == 51) { code = 0; wait = ${fault === "unsignalled" ? "258" : "0xffffffff"}; }`);
   return script.replace("OpenProcess(0x100400, false, id)", "IntPtr.Zero")

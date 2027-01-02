@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import type { MessagePort } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { windowsCommandState } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { withWindowsQueryHost } from "../../../../src/backend/storage/maintenance/windows-query-host.js";
-import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 
 const worker = Object.assign(new EventEmitter(), {
+  start: vi.fn<(ready: Int32Array) => void>(),
   postMessage: vi.fn(),
   terminate: vi.fn(async () => 1),
 });
@@ -12,14 +14,23 @@ const worker = Object.assign(new EventEmitter(), {
 vi.mock("node:worker_threads", async importOriginal => ({
   ...await importOriginal<typeof import("node:worker_threads")>(),
   Worker: class {
-    constructor() { return worker; }
+    constructor(_path: URL, options: { workerData: Int32Array }) {
+      worker.start(options.workerData);
+      return worker;
+    }
   },
 }));
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  worker.postMessage.mockImplementation(message => {
-    if (message === "close") worker.emit("exit", 0);
+  worker.start.mockImplementation(ready => { Atomics.store(ready, 0, 1); });
+  worker.postMessage.mockImplementation((message: string | { ready: Int32Array; port: MessagePort }) => {
+    if (typeof message === "string") worker.emit("exit", message === "abort" ? 1 : 0);
+    else {
+      message.port.postMessage({ status: 0, stdout: "clear" });
+      message.port.close();
+      Atomics.store(message.ready, 0, 1);
+    }
   });
 });
 
@@ -29,37 +40,43 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("keeps backup work outside reader startup until compilation succeeds", async () => {
-  const work = vi.fn(async () => "done");
-  const result = withWindowsQueryHost(work);
-  await vi.advanceTimersByTimeAsync(9_999);
-  expect(work).not.toHaveBeenCalled();
-  expect(worker.postMessage).not.toHaveBeenCalled();
-  worker.emit("message", "compiled");
-  assert.equal(await result, "done");
-  expect(work).toHaveBeenCalledOnce();
-  expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("close");
+it("starts one reader on demand with separate waits for compilation and each query", async () => {
+  using wait = vi.spyOn(Atomics, "wait");
+  await withWindowsQueryHost(async () => {
+    expect(worker.start).not.toHaveBeenCalled();
+    for (let index = 0; index < 2; index++) {
+      assert.deepEqual(windowsCommandState("root", "volume"), { protected: "clear" });
+    }
+  });
+  expect(worker.start).toHaveBeenCalledOnce();
+  assert.deepEqual(wait.mock.calls.map(call => call[3]), [10_000, 10_000, 10_000]);
+  expect(worker.postMessage).toHaveBeenCalledTimes(3);
+  expect(worker.postMessage).toHaveBeenLastCalledWith("close");
   assert.equal(vi.getTimerCount(), 0);
 });
 
-it.each(["55", "timeout", "spawn"])("refuses startup before backup work at %s", async stage => {
-  const work = vi.fn(async () => undefined);
-  const refusal = assert.rejects(withWindowsQueryHost(work), (error: unknown) =>
-    error instanceof Error && error.message === "windows-root-unproved" && custodyFailureStage(error) === `process-query ${stage}`);
-  if (stage === "timeout") await vi.advanceTimersByTimeAsync(10_000);
-  else if (stage === "55") worker.emit("exit", 55);
-  else worker.emit("message", "clear");
-  await refusal;
-  expect(work).not.toHaveBeenCalled();
+it.each(["55", "timeout", "spawn"])("refuses the first query at startup stage %s without sending it", async stage => {
+  using wait = vi.spyOn(Atomics, "wait");
+  if (stage === "timeout") wait.mockReturnValueOnce("timed-out");
+  else worker.start.mockImplementationOnce(ready => { Atomics.store(ready, 0, stage === "55" ? 55 : -1); });
+  await withWindowsQueryHost(async () => {
+    const failures: string[] = [];
+    assert.equal(windowsCommandState("root", "volume", failure => failures.push(failure)), "unproved");
+    assert.deepEqual(failures, [stage]);
+    assert.throws(() => windowsCommandState("root", "volume"), /windows-query-host-closed/u);
+  });
+  expect(worker.start).toHaveBeenCalledOnce();
+  expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("abort");
 });
 
 it("terminates a stuck worker and refuses an unconfirmed close", async () => {
-  worker.postMessage.mockImplementationOnce(() => undefined);
-  const refusal = assert.rejects(withWindowsQueryHost(async () => undefined), { message: "windows-query-host-failed" });
-  worker.emit("message", "compiled");
+  const refusal = assert.rejects(withWindowsQueryHost(async () => {
+    assert.deepEqual(windowsCommandState("root", "volume"), { protected: "clear" });
+    worker.postMessage.mockImplementationOnce(() => undefined);
+  }), { message: "windows-query-host-failed" });
   await vi.advanceTimersByTimeAsync(0);
   await vi.advanceTimersByTimeAsync(9_999);
-  expect(worker.postMessage).toHaveBeenCalledExactlyOnceWith("close");
+  expect(worker.postMessage).toHaveBeenLastCalledWith("close");
   expect(worker.terminate).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   await refusal;

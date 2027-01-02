@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { backupFailure, checkTraceCleanup, traceBackup, watchPayloadReads } from "./custody-availability.windows-diagnostics.js";
+import { backupFailure, checkReaderStartup, checkTraceCleanup, traceBackup, watchPayloadReads } from "./custody-availability.windows-diagnostics.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -300,10 +300,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     await checkBackupFailure(f, profiles.profileId, scenario);
   });
+  it.each([false, true])("starts the Windows reader only for interrupted cleanup %s", async interrupted => {
+    await using f = await openProfile();
+    await checkReaderStartup(f, clock, interrupted);
+  });
   it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release();
-    f.machine.release();
+    f.admission.release(); f.machine.release();
     const directory = join(f.stateRoot, "backups", "authority"), prefix = ".authority-" + randomUUID();
     const folder = join(directory, prefix + ".logs.tmp");
     createPrivateDirectory(folder, { recursive: true, mode: 0o700 });

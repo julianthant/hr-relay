@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import nativeFs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { join } from "node:path";
 import { onTestFailed, onTestFinished, vi } from "vitest";
+import * as entry from "../../../../src/backend/app/host/backend-entry.js";
+import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { startupStandingForProfile } from "../../../../src/backend/storage/maintenance/startup-person-stores.js";
+import { windowsAttempt } from "../../../../src/backend/storage/maintenance/windows-backup-attempt.js";
+import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
+import type { Clock } from "../../../../src/rules/time/clock.js";
+import type { WindowsProfileCopy } from "../../../support/helpers/windows-profile-template.js";
 import { profileProcessQuery, queryOutcomes } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
@@ -26,6 +35,32 @@ const stages = new Set(["inventory", "process-query", "protected-set-drift", "re
 
 function maskedStage(value: unknown) {
   return typeof value === "string" && stages.has(value) ? value : "unknown";
+}
+
+export async function checkReaderStartup(f: WindowsProfileCopy, clock: Clock, interrupted: boolean) {
+  const profileId = f.admission.profileBinding.profileId;
+  f.admission.release();
+  f.machine.release();
+  const directory = join(f.stateRoot, "backups", "authority");
+  const prefix = ".authority-" + randomUUID();
+  createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
+  if (interrupted) {
+    const folder = join(directory, prefix + ".logs.tmp");
+    createPrivateDirectory(folder, { mode: 0o700 });
+    windowsAttempt(folder, new Map());
+  }
+  const original = entry.backendEntry;
+  const reader = (module: string | URL) => /\/windows-query-worker\.[jt]s$/u.test(String(module));
+  using launches = vi.spyOn(entry, "backendEntry").mockImplementation(module => {
+    if (!reader(module)) return original(module);
+    throw new Error("synthetic reader launch failure");
+  });
+  using warnings = vi.spyOn(process.stderr, "write");
+  await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+  assert.equal(launches.mock.calls.filter(([module]) => reader(module)).length, Number(interrupted));
+  assert.deepEqual(startupStandingForProfile(f.lifetime, profileId), { standing: "open" });
+  assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("Backup clean-up is not finished.")).length, Number(interrupted));
+  assert.deepEqual(nativeFs.readdirSync(directory).sort(), interrupted ? [prefix + ".attempt", prefix + ".logs.tmp"] : []);
 }
 
 export function checkTraceCleanup() {
