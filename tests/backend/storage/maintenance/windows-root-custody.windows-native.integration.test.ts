@@ -177,13 +177,13 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     run(() => { observations.push(calls.mock.calls.length); });
     assert.deepEqual(observations, [2]);
     assert.equal(calls.mock.calls.length, 4);
-    const missing = { ...clear, status: 60, stdout: "" };
-    const timeout = { ...missing, status: null, error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) };
+    const refused = (status: number | null) => ({ ...clear, status, stdout: "" });
+    const timeout = { ...refused(null), error: Object.assign(new Error("query"), { code: "ETIMEDOUT" }) };
     for (const [answers, stage] of [
-      [[missing], "process-query 60"],
-      [[{ ...missing, status: 61 }], "process-query 61"],
+      [[refused(60)], "process-query 60"], [[clear, refused(60)], "process-query 60"],
+      [[refused(61)], "process-query 61"],
+      [[refused(62)], "process-query 62"], [[clear, refused(62)], "process-query 62"],
       [[clear, timeout], "process-query timeout"],
-      [[clear, missing], "process-query 60"],
       [[clear, clear, { ...clear, stdout: "clear|42:124:3" }], "protected-set-drift"],
     ] as const) {
       calls.mockClear();
