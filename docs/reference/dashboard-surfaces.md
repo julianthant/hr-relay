@@ -1182,6 +1182,9 @@ failed check with no remedy shows Failed alone. Opening a Fix does not repair an
 off until every check was read and none failed. An Account remedy follows the requested control
 if it loads later and the operator has left focus alone. Returning from Account reads readiness
 again and requires an explicit Start, with the current step selection and Rerun source retained.
+Closing or hiding the dialog, or starting a newer check, cancels the readiness, settings and workflow
+reads still in progress. A check request already sent is not cancelled. If the settings or workflow
+read fails before that request, Relay cancels the other one and shows the first failure.
 
 Test OCR and Clear run history have no dashboard control. Storage repairs itself at startup before
 ordinary runtime admission; Settings rendering performs no repair or backup, and automatic backup
