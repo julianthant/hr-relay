@@ -302,7 +302,10 @@ it.each(shortcutPlatforms)('shows and edits the saved binding on $platform', asy
     expect(host.textContent).toContain(label);
     const search = host.querySelector<HTMLInputElement>('input[aria-label="Search shortcuts"]')!;
     for (const [query, row] of [[label, 'Open assistant'], [send, 'Send shortcut'], ['', 'Search']]) {
-      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, query); search.dispatchEvent(new Event('input', { bubbles: true })); });
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, query);
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+      });
       expect(host.querySelector('.ds-result-row .ds-field-label')?.textContent).toBe(row);
     }
     await click(byLabel(host, 'Send shortcut'));

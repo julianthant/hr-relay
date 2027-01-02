@@ -104,7 +104,11 @@ it.each([
     }
     assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
     f.lifetime.assertHeld();
-  } finally { context?.mockRestore(); warnings.mockRestore(); await f.close(); }
+  } finally {
+    context?.mockRestore();
+    warnings.mockRestore();
+    await f.close();
+  }
 });
 
 const shutdownBackupAfterProbe = (probeClosed: typeof profileBrowserClosure.probeClosed) => createShutdownBackupLaunch({

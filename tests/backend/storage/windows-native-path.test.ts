@@ -14,7 +14,10 @@ const native = vi.hoisted(() => ({
   address: vi.fn<() => bigint>(),
 }));
 vi.mock("node:module", async load => ({ ...await load<typeof import("node:module")>(),
-  createRequire: () => (name: string) => { assert.equal(name, "koffi"); return native; },
+  createRequire: () => (name: string) => {
+    assert.equal(name, "koffi");
+    return native;
+  },
 }));
 vi.mock("node:fs", async load => ({ ...await load<typeof import("node:fs")>(),
   lstatSync: () => ({ isSymbolicLink: () => false }),
@@ -34,15 +37,21 @@ afterEach(() => {
 
 function sid(...authorities: number[]): Buffer {
   const bytes = Buffer.alloc(8 + authorities.length * 4);
-  bytes[0] = 1; bytes[1] = authorities.length; bytes[7] = 5;
+  bytes[0] = 1;
+  bytes[1] = authorities.length;
+  bytes[7] = 5;
   authorities.forEach((value, index) => bytes.writeUInt32LE(value, 8 + index * 4));
   return bytes;
 }
 
 function acl(principal: Buffer, mask: number): Buffer {
   const bytes = Buffer.alloc(16 + principal.length);
-  bytes[0] = 2; bytes.writeUInt16LE(bytes.length, 2); bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(8 + principal.length, 10); bytes.writeUInt32LE(mask, 12); principal.copy(bytes, 16);
+  bytes[0] = 2;
+  bytes.writeUInt16LE(bytes.length, 2);
+  bytes.writeUInt16LE(1, 4);
+  bytes.writeUInt16LE(8 + principal.length, 10);
+  bytes.writeUInt32LE(mask, 12);
+  principal.copy(bytes, 16);
   return bytes;
 }
 
@@ -61,8 +70,15 @@ function nativeWorld() {
   const memory = new Map<bigint, Buffer>();
   const opened: unknown[] = [], closed: unknown[] = [], freed: unknown[] = [];
   const calls: Readonly<Record<string, NativeCall>> = {
-    CreateFileW: () => { const handle = BigInt(opened.length + 1); opened.push(handle); return handle; },
-    CloseHandle: args => { closed.push(args[0]); return 1; },
+    CreateFileW: () => {
+      const handle = BigInt(opened.length + 1);
+      opened.push(handle);
+      return handle;
+    },
+    CloseHandle: args => {
+      closed.push(args[0]);
+      return 1;
+    },
     GetFileInformationByHandle: () => 1,
     GetFileInformationByHandleEx: () => 1,
     GetVolumeInformationByHandleW: args => {
@@ -70,9 +86,20 @@ function nativeWorld() {
       args[6].write("NTFS", "utf16le");
       return 1;
     },
-    GetSecurityInfo: args => { output(args[3], OWNER); output(args[5], DACL); output(args[7], DESCRIPTOR); return 0; },
-    GetSecurityDescriptorControl: args => { output(args[1], 4); return 1; },
-    LocalFree: args => { freed.push(args[0]); return null; },
+    GetSecurityInfo: args => {
+      output(args[3], OWNER);
+      output(args[5], DACL);
+      output(args[7], DESCRIPTOR);
+      return 0;
+    },
+    GetSecurityDescriptorControl: args => {
+      output(args[1], 4);
+      return 1;
+    },
+    LocalFree: args => {
+      freed.push(args[0]);
+      return null;
+    },
   };
   native.load.mockReturnValue({ func: declaration => (...args) => {
     const call = calls[/(\w+)\(/u.exec(declaration)?.[1] ?? ""];
@@ -89,7 +116,8 @@ function nativeWorld() {
   return {
     opened, closed, freed, retained: tools.handles.retained,
     read(owner: Buffer, dacl: Buffer) {
-      memory.set(OWNER, owner); memory.set(DACL, dacl);
+      memory.set(OWNER, owner);
+      memory.set(DACL, dacl);
       return tools.handles.usingHandle(tools.handles.open("C:\\fixture"), handle => tools.facts(handle).security);
     },
   };

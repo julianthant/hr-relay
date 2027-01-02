@@ -48,7 +48,8 @@ it("keeps three verified shutdown backups for a signed-out person and preserves 
     f.admission.release(); f.machine.release();
     for (let index = 0; index < 5; index++) { clock.advanceWall(1000); await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock); }
     const names = readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
-    assert.equal(names.length, windows ? 3 : 4); assert.equal(names.filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length, 3);
+    assert.equal(names.length, windows ? 3 : 4);
+    assert.equal(names.filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length, 3);
     assert.deepEqual(readdirSync(directory).sort(), names.flatMap(manifest => {
       const name = manifest.slice(0, -".manifest.json".length);
       return [manifest, name, ...backupLogPaths(name)];
@@ -117,7 +118,8 @@ it("finishes an interrupted shutdown backup retirement at the next startup befor
     }) : vi.spyOn(nativeFs, "unlinkSync").mockImplementation(path => {
       interrupt(path);
       unlink(path);
-    }); syncBuiltinESMExports();
+    });
+    syncBuiltinESMExports();
     try {
       clock.advanceWall(1000);
       await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock));

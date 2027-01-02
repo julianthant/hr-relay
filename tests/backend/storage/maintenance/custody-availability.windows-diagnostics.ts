@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { channel } from "node:diagnostics_channel";
-import { onTestFailed, onTestFinished } from "vitest";
+import nativeFs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { onTestFailed, onTestFinished, vi } from "vitest";
 import { profileProcessQuery, queryOutcomes } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { custodyFailureStage } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { testProcessImport } from "../../../support/compiled-process.js";
@@ -176,4 +178,28 @@ export async function checkCloseFailure(workspace: string) {
     process.exit(0);
   `, workspace], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 }));
   assert.doesNotMatch(stderr, /Backup not made|Backup made/u);
+}
+
+const payloadObserver: { reads?: ReturnType<typeof spyOnOpenSync>; watchers: number } = { watchers: 0 };
+function spyOnOpenSync() {
+  const reads = vi.spyOn(nativeFs, "openSync");
+  syncBuiltinESMExports();
+  return reads;
+}
+export function watchPayloadReads(paths: readonly string[]) {
+  const watched = new Set(paths), reads = payloadObserver.reads ??= spyOnOpenSync(), start = reads.mock.calls.length;
+  payloadObserver.watchers += 1;
+  let open = true;
+  return {
+    assertUnread() { assert.deepEqual(reads.mock.calls.slice(start).filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
+    close() {
+      if (!open) return;
+      open = false;
+      payloadObserver.watchers -= 1;
+      if (payloadObserver.watchers > 0) return;
+      payloadObserver.reads = undefined;
+      reads.mockRestore();
+      syncBuiltinESMExports();
+    },
+  };
 }

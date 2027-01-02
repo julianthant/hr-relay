@@ -18,7 +18,10 @@ interface ShortcutAnswer {
   readonly showsConflict?: (latest: readonly string[]) => boolean;
 }
 
-function ShortcutField({ name, chord, saved, disabled, autoFocus, onChange }: { disabled: boolean; name: string; chord: string; saved: boolean; autoFocus: boolean; onChange: (chord: string) => void }) {
+function ShortcutField({ name, chord, saved, disabled, autoFocus, onChange }: {
+  disabled: boolean; name: string; chord: string; saved: boolean; autoFocus: boolean;
+  onChange: (chord: string) => void
+}) {
   const active = activeKeys(usePersonPreferences().value.shortcuts);
   const inactive = saved && !isActive(active, chord);
   const field = useRef<HTMLInputElement>(null);

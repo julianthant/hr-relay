@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { backupFailure, checkTraceCleanup, traceBackup } from "./custody-availability.windows-diagnostics.js";
+import { backupFailure, checkTraceCleanup, traceBackup, watchPayloadReads } from "./custody-availability.windows-diagnostics.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
 import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -65,29 +65,6 @@ function workspaceSnapshot(root: string): Record<string, string> {
   visit(root);
   return entries;
 }
-const payloadObserver: { reads?: ReturnType<typeof spyOnOpenSync>; watchers: number } = { watchers: 0 };
-function spyOnOpenSync() {
-  const reads = vi.spyOn(nativeFs, "openSync");
-  syncBuiltinESMExports();
-  return reads;
-}
-function watchPayloadReads(paths: readonly string[]) {
-  const watched = new Set(paths), reads = payloadObserver.reads ??= spyOnOpenSync(), start = reads.mock.calls.length;
-  payloadObserver.watchers += 1;
-  let open = true;
-  return {
-    assertUnread() { assert.deepEqual(reads.mock.calls.slice(start).filter(args => watched.has(String(args[0]))), [], "maintenance payload opened before refusal"); },
-    close() {
-      if (!open) return;
-      open = false;
-      payloadObserver.watchers -= 1;
-      if (payloadObserver.watchers > 0) return;
-      payloadObserver.reads = undefined;
-      reads.mockRestore();
-      syncBuiltinESMExports();
-    },
-  };
-}
 function databaseFiles(root: string) {
   return readdirSync(root).filter(name => /^(state|timeline|dashboard)\.db(?:-|$)/u.test(name)).sort().map(name => {
     const path = join(root, name);
@@ -113,7 +90,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     const directory = join(f.stateRoot, "backups", "authority");
     const donor = join(f.workspace, "donor.db");
     const timestamp = "2026-11-04T02:00:01.000Z";
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     copyFileSync(f.path, donor);
     {
       using database = new DatabaseSync(donor);
@@ -186,7 +164,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["killed writer", "torn frame", "checkpoint", "log only"])("reads the last Windows commit after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const log = scenario === "log only";
     const source = log ? join(f.stateRoot, "timeline.db") : f.path;
     const sql = log ? "UPDATE activity_timing_revision SET revision=revision+1 WHERE id=1" : "UPDATE database_states SET updated_at='2026-11-04T02:00:01.000Z' WHERE id=1";
@@ -228,7 +207,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   async function captureBackup(at: typeof clock) {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const settled = await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, at).catch((error: unknown) =>
       assert.fail(`Windows backup setup failed. ${custody.backupRefusalMessage(error)} ${backupFailure(error).stage ?? "unknown"}`));
     assert.deepEqual(settled, new Set([profiles.profileId]));
@@ -255,7 +235,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   it.each(["commit", "new WAL", "WAL at manifest move", "WAL after manifest move", "WAL with manifest substitution"])(
     "checks Windows attempt ownership after a late %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const directory = installBackup(f, priorBackup), previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
@@ -315,7 +296,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
   });
   it.each(["inspection", "cleanup", "busy census"])("checks Windows startup backup custody after %s", async scenario => {
     await using f = await openProfile();
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     const directory = join(f.stateRoot, "backups", "authority"), prefix = ".authority-" + randomUUID();
     const folder = join(directory, prefix + ".logs.tmp");
     createPrivateDirectory(folder, { recursive: true, mode: 0o700 });
@@ -329,10 +311,17 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     using cleanup = vi.spyOn(backups, "reconcileStartupAuthorityStages");
     using census = vi.spyOn(roots, "windowsClosureCensus");
     if (scenario === "inspection") {
-      recovery.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); return 0; });
+      recovery.mockImplementationOnce(() => {
+        initial = custody.windowsBackupScope();
+        return 0;
+      });
       inspection.mockImplementationOnce(() => { throw failure; });
-    } else if (scenario === "cleanup") cleanup.mockImplementationOnce(() => { initial = custody.windowsBackupScope(); throw failure; });
-    else census.mockImplementationOnce(() => () => { throw new Error("windows-root-busy"); });
+    } else if (scenario === "cleanup") {
+      cleanup.mockImplementationOnce(() => {
+        initial = custody.windowsBackupScope();
+        throw failure;
+      });
+    } else census.mockImplementationOnce(() => () => { throw new Error("windows-root-busy"); });
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     assert.equal(repair.mock.calls.length, Number(retry));
     assert.ok(retry ? repair.mock.calls[0]?.[2] === failure : inspection.mock.calls.length > 0);
@@ -409,7 +398,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     await using f = await openProfile();
     using trace = traceBackup("runtime-start");
     const port = f.lifetime.port;
-    f.admission.release(); f.machine.release();
+    f.admission.release();
+    f.machine.release();
     await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
     const machine = acquireEntrypointAdmission(f.workspace, "exclusive", f.lifetime);
     const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: machine,
@@ -532,7 +522,8 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.equal(existsSync(marker), true); assert.equal(existsSync(oldest.path), true);
       f.admission.assertLive();
       f.lifetime.assertHeld();
-      f.admission.release(); f.machine.release();
+      f.admission.release();
+      f.machine.release();
       const sources = databaseFiles(f.stateRoot);
       await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
       assert.deepEqual(databaseFiles(f.stateRoot), sources);
