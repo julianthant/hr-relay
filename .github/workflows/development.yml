@@ -25,6 +25,7 @@ jobs:
       smoke-matrix: ${{ steps.smoke-matrix.outputs.matrix }}
       changed: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.packaging }}
       windows: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows }}
+      windows_setup: ${{ !startsWith(github.ref_name, 'task/') && 'false' || steps.packages.outputs.windows_setup }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,6 +49,47 @@ jobs:
               - 'package.json'
               - 'package-lock.json'
               - 'tests/electron/**'
+            windows_setup:
+              - 'electron/backend-launch.ts'
+              - 'electron/dashboard-window.ts'
+              - 'electron/forced-stop.ts'
+              - 'electron/main.ts'
+              - 'electron/windows-tray.ts'
+              - 'electron/electron-builder.json'
+              - 'scripts/build/backend.ts'
+              - 'scripts/build/output-lock.ts'
+              - 'scripts/build/package-runtime.ts'
+              - 'scripts/build/windows-*.ts'
+              - 'scripts/ci/npm-command.ts'
+              - 'scripts/dev/launcher-*.ts'
+              - 'scripts/dev/relay.ts'
+              - 'scripts/dev/relay-backend.ts'
+              - 'scripts/dev/relay-broker.ts'
+              - 'scripts/dev/secure-env-bootstrap.ts'
+              - 'src/**/!(mac-*|*-macos.*)'
+              - 'fast-duo/src/**'
+              - 'fast-duo/*-manifest.json'
+              - 'fast-duo/LICENSE'
+              - 'fast-duo/THIRD_PARTY_NOTICES.md'
+              - 'config/dashboard-workflow-sources.json'
+              - 'config/runtime-isolation.json'
+              - 'config/test-data.json'
+              - 'tests/support/fixtures/documents/synthetic-sample.pdf'
+              - 'tests/support/helpers/owned-child.ts'
+              - 'tests/support/helpers/owned-child-deadline.ts'
+              - 'tests/support/helpers/windows-package.ps1'
+              - 'tests/scripts/build/windows-package.windows-native.integration.test.ts'
+              - 'scripts/test/ci-files.ts'
+              - 'scripts/test/ci-run.sh'
+              - 'scripts/test/test-settings.*'
+              - '.github/actions/setup-node/action.yml'
+              - '.github/workflows/development.yml'
+              - 'tsconfig.json'
+              - 'vite.dashboard.config.ts'
+              - 'vitest.config.ts'
+              - '.node-version'
+              - 'package.json'
+              - 'package-lock.json'
             windows:
               - 'relay.cmd'
               - 'scripts/dev/relay*.ts'
@@ -533,9 +575,39 @@ jobs:
           export TEMP="$temp" TMP="$temp" TMPDIR="$temp"
           scripts/test/ci-run.sh integration windows 1/1 --maxWorkers=1 --no-file-parallelism
 
+  windows-setup:
+    needs: [changes, checks]
+    if: needs.changes.outputs.windows_setup == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *task-merge
+      - uses: ./.github/actions/setup-node
+      - *test-settings
+      - name: Build and install one Windows x64 Setup as a standard user
+        shell: bash
+        run: |
+          temp=$(node -p "require('node:fs').realpathSync.native(require('node:os').tmpdir())")
+          export TEMP="$temp" TMP="$temp" TMPDIR="$temp"
+          scripts/test/ci-run.sh integration windows-setup 1/1 --maxWorkers=1 --no-file-parallelism
+      - uses: actions/upload-artifact@v7
+        with:
+          name: relay-windows-x64-unsigned-proof
+          path: dist/windows-package/Relay-*-win-x64-Setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
   development:
     name: development
-    needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows]
+    needs: [changes, checks, docs, red-on-base, ubuntu, smoke, mac-package, mac-update-pair, windows, windows-setup]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -553,6 +625,15 @@ jobs:
           case "$WINDOWS_CHANGED:$WINDOWS_RESULT" in
             true:success | false:skipped) ;;
             *) echo "::error::Windows proof result does not match the path filter"; exit 1 ;;
+          esac
+      - name: Require the Windows Setup proof
+        env:
+          WINDOWS_SETUP_CHANGED: ${{ needs.changes.outputs.windows_setup }}
+          WINDOWS_SETUP_RESULT: ${{ needs.windows-setup.result }}
+        run: |
+          case "$WINDOWS_SETUP_CHANGED:$WINDOWS_SETUP_RESULT" in
+            true:success | false:skipped) ;;
+            *) echo "::error::Windows Setup proof result does not match the path filter"; exit 1 ;;
           esac
       - name: Require every fast proof
         env:
